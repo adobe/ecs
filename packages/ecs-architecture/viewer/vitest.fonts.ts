@@ -13,8 +13,8 @@ import { beforeAll } from "vitest";
 beforeAll(async () => {
     document.documentElement.style.setProperty("--map-sans", "Inter");
     document.documentElement.style.setProperty("--map-mono", "'JetBrains Mono'");
-    await Promise.all([
-        "13px Inter", "italic 13px Inter", "600 13px Inter", "italic 600 13px Inter", "700 13px Inter",
-        "12px 'JetBrains Mono'", "600 12px 'JetBrains Mono'",
-    ].map(font => document.fonts.load(font)));
+    const fonts = ["13px Inter", "italic 13px Inter", "600 13px Inter", "italic 600 13px Inter", "700 13px Inter", "12px 'JetBrains Mono'", "600 12px 'JetBrains Mono'"];
+    await Promise.all(fonts.map(font => document.fonts.load(font)));
+    const missing = fonts.filter(font => !document.fonts.check(font));
+    if (missing.length > 0) throw new Error(`The browser tests' fonts didn't load: ${missing.join(", ")}.`);
 });
