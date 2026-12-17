@@ -371,20 +371,20 @@ const entityOf = System.create({ readonly: true, lookup: { byId: { index: byNode
 
 /**
  * The views drawn of each app's document: as it loads, and the todo sample's with its view folded and with todos'
- * sub-features expanded; and how many crossings each has, as its tracks were last ordered.
+ * sub-features expanded; and how many crossings each has, as its tracks were last ordered, in the fonts the tests bring.
  */
 const views: readonly { readonly name: string; readonly app: string; readonly crossings: number; readonly change?: (world: World) => Promise<void> }[] = [
-    { name: "the todo sample", app: "ecs-todo-vanillajs", crossings: 589 },
-    { name: "the todo sample, its view folded", app: "ecs-todo-vanillajs", crossings: 470, change: async world => void await world.run(toggleLayer, { layer: "view" }) },
+    { name: "the todo sample", app: "ecs-todo-vanillajs", crossings: 222 },
+    { name: "the todo sample, its view folded", app: "ecs-todo-vanillajs", crossings: 166, change: async world => void await world.run(toggleLayer, { layer: "view" }) },
     {
-        name: "the todo sample, todos' sub-features expanded", app: "ecs-todo-vanillajs", crossings: 682, change: async world => {
+        name: "the todo sample, todos' sub-features expanded", app: "ecs-todo-vanillajs", crossings: 234, change: async world => {
             const entity = (await world.run(entityOf))("folder:features/todos");
             if (entity !== undefined) await world.run(toggleFeature, { entity });
         },
     },
     { name: "the particles sample", app: "ecs-particles-webgpu", crossings: 9 },
-    { name: "the voxel editor", app: "ecs-voxel-editor", crossings: 18297 },
-    { name: "the viewer itself", app: "ecs-architecture", crossings: 2196 },
+    { name: "the voxel editor", app: "ecs-voxel-editor", crossings: 20488 },
+    { name: "the viewer itself", app: "ecs-architecture", crossings: 2053 },
 ];
 
 describe("drawLinks", () => {
@@ -422,8 +422,7 @@ describe("drawLinks", () => {
             expect(offMidline).toEqual([]);
         });
 
-        // Skipped in CI for the voxel editor: Linux's fonts lay it out so a horizontal track runs too close (FOLLOWUPS.md).
-        it.skipIf(inject("ci") && view.app === "ecs-voxel-editor")(`keeps ${view.name}'s links off the borders they run alongside, on the midlines of narrow gaps, on tracks apart, along the top and bottom too, across borders only out of and into rows and through ports, clear of the header, and lets the page scroll to each`, async () => {
+        it(`keeps ${view.name}'s links off the borders they run alongside, on the midlines of narrow gaps, on tracks apart, along the top and bottom too, across borders only out of and into rows and through ports, clear of the header, and lets the page scroll to each`, async () => {
             const text = inject("documents")[view.app];
             if (text === undefined) throw new Error(`No document of ${view.app}.`);
             // The document `ecs-architecture map --json` wrote.
@@ -440,7 +439,6 @@ describe("drawLinks", () => {
             expect(edgeStackedOf()).toEqual([]);
             const drawn = globalThis.document.querySelector("map-links")?.links ?? [];
             // No more crossings than when its tracks were last ordered.
-            console.log("CROSSINGS", view.name, linkCrossingsOf(drawn.map(link => ({ points: link.points, net: netOf(link) }))));
             expect(linkCrossingsOf(drawn.map(link => ({ points: link.points, net: netOf(link) })))).toBeLessThanOrEqual(view.crossings);
             const header = headerOf();
             expect((globalThis.document.querySelector("map-links")?.links ?? []).flatMap(link => runsOf(link.points)).filter(run =>

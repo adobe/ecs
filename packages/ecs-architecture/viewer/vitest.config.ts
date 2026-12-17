@@ -29,6 +29,7 @@ export default defineConfig({
                     ...timeouts,
                     name: "browser",
                     globalSetup: ["vitest.documents.ts"],
+                    setupFiles: ["vitest.fonts.ts"],
                     include: ["src/**/*.browser.test.ts"],
                     fileParallelism: false,
                     sequence: { groupOrder: 1 },

@@ -62,7 +62,9 @@ expansion, `expanded`.
 `pnpm dev`, in the package, serves the viewer with the todo sample's document, from
 `packages/ecs-todo-vanillajs/dist/architecture.json`, as its `map.js`; `?map=/maps/<package>.json` loads any package's,
 such as `?map=/maps/ecs-voxel-editor.json`. Write a package's document with `pnpm exec ecs-architecture map --json` in
-it. `pnpm build` writes `dist/viewer/`; `pnpm run architecture` draws the viewer itself, in `dist/architecture/`.
+it. `pnpm build` writes `dist/viewer/`; `pnpm run architecture` draws the viewer itself, in `dist/architecture/`. The
+browser tests lay maps out in fonts they bring, Inter and JetBrains Mono, in place of the system's (`--map-sans` and
+`--map-mono`), so a layout, and the crossings each test counts, are the same on every machine.
 
 ## What it shows
 
