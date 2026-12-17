@@ -7,6 +7,44 @@ in the browser beside its prose.
 
 The [API reference](https://opensource.adobe.com/ecs/api/) documents every type and function.
 
+## Usage
+
+`npm install @adobe/ecs`. It requires its build plugin, which registers the declarations and compiles the systems:
+
+```ts
+// vite.config.ts
+import { Compiler } from "@adobe/ecs/compiler";
+export default defineConfig({ plugins: [Compiler.plugin()] });
+```
+
+Declare components as TypeScript types, then spawn and run systems in a world:
+
+```ts
+import { System, Vec3, World } from "@adobe/ecs";
+
+const position = Symbol();
+const velocity = Symbol();
+
+declare module "@adobe/ecs" {
+    interface Components {
+        [position]: { type: Vec3 };
+        [velocity]: { type: Vec3 };
+    }
+}
+
+const spawn = System.create(({ commands }) => {
+    commands.spawn([position, velocity])({ [position]: [0, 0, 0], [velocity]: [1, 0, 0] });
+});
+
+const move = System.create({ components: { with: [position, velocity] } }, row => {
+    row[position] = Vec3.add(row[position], row[velocity]);
+});
+
+await using world = World.create();
+await world.run(spawn);
+await world.run(move);
+```
+
 ## Performance
 
 [![Overall ranking against C++ and Rust ECSs, one thread, 1M entities](https://raw.githubusercontent.com/adobe/ecs/main/packages/ecs-benchmark/results/ranking.svg)](https://github.com/adobe/ecs/blob/main/packages/ecs-benchmark/README.md)
