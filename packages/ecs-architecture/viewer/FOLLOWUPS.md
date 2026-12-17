@@ -1,4 +1,4 @@
-# ecs-architecture-viewer follow-ups
+# Architecture viewer follow-ups
 
 Open items awaiting a decision or work. Remove an item once it's decided or done.
 

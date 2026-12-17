@@ -45,11 +45,11 @@ const mapPlugin = (path: string): Plugin => {
         resolved.logger.warn(`architecture map: ${found}`);
         return undefined;
     };
-    const viewerOf = (found: App, resolved: ResolvedConfig): string | undefined => {
-        const viewer = viewerFolder(found.folder, found.name);
+    const viewerOf = (resolved: ResolvedConfig): string | undefined => {
+        const viewer = viewerFolder();
         if (viewer === undefined && !warned) {
             warned = true;
-            resolved.logger.warn('architecture map: install @adobe/ecs-architecture-viewer as a devDependency to see the map.');
+            resolved.logger.warn('architecture map: the viewer isn\'t built: run @adobe/ecs-architecture\'s build to see the map.');
         }
         return viewer;
     };
@@ -61,13 +61,13 @@ const mapPlugin = (path: string): Plugin => {
         },
         configureServer(server) {
             if (config === undefined || app === undefined) return;
-            serve(server, base, app, viewerOf(app, config));
+            serve(server, base, app, viewerOf(config));
         },
         closeBundle: {
             order: 'post',
             async handler() {
                 if (config === undefined || app === undefined || config.command !== 'build' || config.build.ssr !== false) return;
-                const viewer = viewerOf(app, config);
+                const viewer = viewerOf(config);
                 if (viewer === undefined) return;
                 const out = join(resolve(config.root, config.build.outDir), 'architecture');
                 rmSync(out, { recursive: true, force: true });

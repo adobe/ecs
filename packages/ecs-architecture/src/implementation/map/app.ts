@@ -1,6 +1,7 @@
 // © 2026 Adobe. MIT License. See /LICENSE for details.
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, relative, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import type { Config } from '../../config.js';
 import { architectureOf, type ArchitectureDocument } from '../../map.js';
 import { configOf } from '../cli/config-of.js';
@@ -76,20 +77,11 @@ export const documentOfApp = async (app: App, web: boolean): Promise<Architectur
     return source === undefined ? document : { ...document, links: { source } };
 };
 
-/** The name of the viewer package, whose built `dist` the map is drawn by. */
-export const viewerPackage = '@adobe/ecs-architecture-viewer';
-
-/**
- * The built `dist` of the `@adobe/ecs-architecture-viewer` an app named `name` at `folder` installs, or the viewer's
- * own, if it's installed and built.
- */
-export const viewerFolder = (folder: string, name: unknown): string | undefined => {
-    if (name === viewerPackage) return existsSync(join(folder, 'dist', 'index.html')) ? join(folder, 'dist') : undefined;
-    for (let dir = folder; ; dir = dirname(dir)) {
-        const dist = join(dir, 'node_modules', ...viewerPackage.split('/'), 'dist');
-        if (existsSync(join(dist, 'index.html'))) return dist;
-        if (dirname(dir) === dir) return undefined;
-    }
+/** The viewer this package builds into `dist/viewer`, which draws every map; undefined until it's built. */
+export const viewerFolder = (): string | undefined => {
+    const own = packageFolderOf(dirname(fileURLToPath(import.meta.url)));
+    const viewer = own === undefined ? undefined : join(own, 'dist', 'viewer');
+    return viewer !== undefined && existsSync(join(viewer, 'index.html')) ? viewer : undefined;
 };
 
 /** The script setting `globalThis.architectureMap` to a document, the `map.js` the viewer's page loads. */

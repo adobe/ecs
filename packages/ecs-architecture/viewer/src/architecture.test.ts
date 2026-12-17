@@ -4,11 +4,11 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
 
-const packageRoot = dirname(dirname(fileURLToPath(import.meta.url)));
-const cli = join(packageRoot, "node_modules", ".bin", "ecs-architecture");
+const packageRoot = dirname(dirname(dirname(fileURLToPath(import.meta.url))));
+const cli = join(packageRoot, "bin", "ecs-architecture.js");
 
 /** What `ecs-architecture` prints for `args` in this package, as an app runs it; a failing command throws, printing it. */
-const run = (...args: string[]): string => execFileSync(cli, args, { cwd: packageRoot, encoding: "utf8" });
+const run = (...args: string[]): string => execFileSync(process.execPath, [cli, ...args], { cwd: packageRoot, encoding: "utf8" });
 
 it("follows the architecture standard", () => {
     expect(run("check")).toMatch(/^architecture ok/);

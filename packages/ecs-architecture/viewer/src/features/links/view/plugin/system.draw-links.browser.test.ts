@@ -384,7 +384,7 @@ const views: readonly { readonly name: string; readonly app: string; readonly cr
     },
     { name: "the particles sample", app: "ecs-particles-webgpu", crossings: 9 },
     { name: "the voxel editor", app: "ecs-voxel-editor", crossings: 18297 },
-    { name: "the viewer itself", app: "ecs-architecture-viewer", crossings: 2196 },
+    { name: "the viewer itself", app: "ecs-architecture", crossings: 2196 },
 ];
 
 describe("drawLinks", () => {

@@ -12,7 +12,7 @@ pnpm exec ecs-architecture agents
 ## Architecture map
 
 An app draws its architecture map with one plugin in its Vite config, in place of `Compiler.plugin()`, which it
-includes, and `@adobe/ecs-architecture-viewer` installed as a devDependency beside this package:
+includes. The map is drawn by this package's [viewer](viewer/README.md):
 
 ```ts
 import { Architecture } from "@adobe/ecs-architecture/vite";
@@ -54,8 +54,7 @@ Run in the app's package folder:
 - `ecs-architecture map [--out <folder>] [--web]` writes the app's architecture map to `dist/architecture/`, or the folder
   `--out` names: open `dist/architecture/index.html`, from disk, in a browser. It draws the app's folders and modules,
   the components, resources and indexes they declare, their systems, custom elements and plugins, and the links between them,
-  with `@adobe/ecs-architecture-viewer`, which the app installs as a devDependency beside this package; the folder holds
-  the viewer's built files and `map.js`, setting `globalThis.architectureMap` to the app's architecture document.
+  with this package's viewer; the folder holds the viewer's built files and `map.js`, setting `globalThis.architectureMap` to the app's architecture document.
   An app adds `"architecture": "ecs-architecture map"` to its scripts. Its links open the source in VS Code, or, with
   `--web` or where `CI` is set, on GitHub, as a build's do.
 - `ecs-architecture map --json [<file>] [--web]` writes the architecture document alone, below, to

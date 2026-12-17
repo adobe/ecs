@@ -7,12 +7,12 @@ import { fileURLToPath } from "node:url";
 import { afterAll, expect, it } from "vitest";
 import { build } from "vite";
 
-const packageRoot = fileURLToPath(new URL("..", import.meta.url));
+const viewerRoot = fileURLToPath(new URL("..", import.meta.url));
 const outDir = realpathSync(mkdtempSync(join(tmpdir(), "ecs-architecture-viewer-")));
 afterAll(() => rmSync(outDir, { recursive: true, force: true }));
 
 it("builds a page, a style sheet and a classic script, by fixed names, that load from disk beside a map.js", async () => {
-    await build({ configFile: join(packageRoot, "vite.config.ts"), logLevel: "silent", build: { outDir, emptyOutDir: true } });
+    await build({ configFile: join(viewerRoot, "vite.config.ts"), logLevel: "silent", build: { outDir, emptyOutDir: true } });
     expect(readdirSync(outDir).sort()).toEqual(["architecture", "index.html", "viewer-worker.js", "viewer.css", "viewer.js"]);
     // Its own map, which no map copies, as a map copies only the files at the top of the build.
     const map = readdirSync(join(outDir, "architecture"), { withFileTypes: true });

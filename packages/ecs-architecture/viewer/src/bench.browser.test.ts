@@ -32,7 +32,7 @@ const views: readonly { readonly name: string; readonly app: string; readonly ch
     },
     { name: "particles", app: "ecs-particles-webgpu" },
     { name: "voxel", app: "ecs-voxel-editor" },
-    { name: "viewer", app: "ecs-architecture-viewer" },
+    { name: "viewer", app: "ecs-architecture" },
 ];
 
 /** How many times each map is timed; the median of each phase is reported. */

@@ -1,6 +1,7 @@
 // © 2026 Adobe. MIT License. See /LICENSE for details.
 import { Compiler } from "@adobe/ecs/compiler";
 import { playwright } from "@vitest/browser-playwright";
+import { fileURLToPath } from "node:url";
 import { defineConfig } from "vitest/config";
 
 /** A test's timeout only guards against a hang, which no test asserts on: long enough for a machine busy elsewhere. */
@@ -9,6 +10,7 @@ const timeouts = { testTimeout: 30000, hookTimeout: 30000 };
 // Two groups, one after the other: `*.test.ts` in node, files in parallel; then `*.browser.test.ts` in chromium, a
 // file at a time.
 export default defineConfig({
+    root: fileURLToPath(new URL(".", import.meta.url)),
     test: {
         projects: [
             {

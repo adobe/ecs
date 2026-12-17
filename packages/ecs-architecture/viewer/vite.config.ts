@@ -4,9 +4,9 @@ import { existsSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { defineConfig, type Connect, type Plugin } from "vite";
 
-const packageRoot = fileURLToPath(new URL(".", import.meta.url));
-/** The folder of packages beside this one, whose `dist/architecture.json` the dev server offers. */
-const packages = fileURLToPath(new URL("..", import.meta.url));
+const viewerRoot = fileURLToPath(new URL(".", import.meta.url));
+/** The folder of packages, this one's and those beside it, whose `dist/architecture.json` the dev server offers. */
+const packages = fileURLToPath(new URL("../..", import.meta.url));
 /** The document the dev page shows when its url names none: the todo sample's. */
 const defaultMap = "ecs-todo-vanillajs";
 
@@ -42,23 +42,24 @@ const shell: Plugin = {
     name: "architecture-viewer-shell",
     apply: "build",
     generateBundle() {
-        this.emitFile({ type: "asset", fileName: "index.html", source: readFileSync(`${packageRoot}shell.html`, "utf8") });
+        this.emitFile({ type: "asset", fileName: "index.html", source: readFileSync(`${viewerRoot}shell.html`, "utf8") });
     },
 };
 
 /**
- * Serves the dev page, `index.html`, with the sibling packages' documents; builds the viewer into `dist` as
+ * Serves the dev page, `index.html`, with the packages' documents; builds the viewer into the package's `dist/viewer` as
  * `viewer.js` and `viewer.css`, with fixed names, and its page, `index.html`, which loads them and `map.js`. The ECS's
  * worker script, which the viewer never starts, as it runs its world on the page's thread, is `viewer-worker.js`; a
  * classic script has no `import.meta`, which only starting a worker reads. The viewer's own map goes in
- * `dist/architecture/`, which no map copies, as a map copies only the files at the top of `dist`.
+ * `dist/viewer/architecture/`, which no map copies, as a map copies only the files at the top of `dist/viewer`.
  */
 export default defineConfig({
+    root: viewerRoot,
     plugins: [Architecture.plugin(), { name: "architecture-maps", configureServer: maps }, shell],
     worker: { rolldownOptions: { output: { entryFileNames: "viewer-worker.js" } } },
     build: {
         rolldownOptions: { transform: { define: { "import.meta": "{}" } } },
-        outDir: fileURLToPath(new URL("dist", import.meta.url)),
+        outDir: fileURLToPath(new URL("../dist/viewer", import.meta.url)),
         emptyOutDir: true,
         cssCodeSplit: false,
         lib: {
