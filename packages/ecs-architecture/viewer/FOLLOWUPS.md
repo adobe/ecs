@@ -1,4 +1,4 @@
-# ecs-architecture-viewer follow-ups
+# Architecture viewer follow-ups
 
 Open items awaiting a decision or work. Remove an item once it's decided or done.
 
@@ -23,12 +23,14 @@ Open items awaiting a decision or work. Remove an item once it's decided or done
 
 ## Routing
 
-- **Tests skipped in CI:** in CI's Linux Chromium, the voxel editor's clearance test fails (a horizontal track runs
-  about 3px from other nets' runs, under the 5px pitch, as Linux's fonts lay the map out differently) and the zoom
-  tests see no redraw after a zoom. Both are skipped when `CI` is set (`inject("ci")`). Tracks fit between a
-  pinned run off their spacing, which may be what CI saw. To settle them, run the browser tests locally in a
-  Linux-equivalent browser (e.g. Playwright's Linux Chromium in a container, as CI runs it), find what the Linux
-  browser reports on a zoom, and remove the skips.
+- **The voxel editor's clearance test skipped in CI:** in CI's Linux Chromium, even in the fonts the tests bring,
+  `loadDocument`'s links across from `mainModel`, `editing` and `namedSelections` share a track (y 246.875) with the
+  links of the systems reading them all, overlapping 5px, so the test is skipped when `CI` is set. Neither the font,
+  subpixel text positioning nor a scrollbar's width reproduces it on macOS; reproduce it in Playwright's Linux Chromium
+  (in a container, as CI runs it), fix the router, and remove the skip.
+- **Zoom tests skipped in CI:** in CI's Linux Chromium, the zoom tests see no redraw after a zoom, so they're skipped
+  when `CI` is set (`inject("ci")`). To settle them, run the browser tests in a Linux-equivalent browser (e.g.
+  Playwright's Linux Chromium in a container, as CI runs it), find what it reports on a zoom, and remove the skip.
 
 - **Shorter detours:** links from a model and from a view's `connect` can run all the way around a feature group;
   the router should prefer nearer gaps between layers, narrowing those bundles.

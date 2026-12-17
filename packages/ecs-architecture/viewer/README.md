@@ -1,23 +1,23 @@
-# @adobe/ecs-architecture-viewer
+# The architecture viewer
 
-A viewer for the documents `@adobe/ecs-architecture` writes of an `@adobe/ecs` app: its folders, its components and
+The viewer of the documents `@adobe/ecs-architecture` writes of an `@adobe/ecs` app: its folders, its components and
 resources, its systems, its custom elements and its plugins, and the links between them. It's an app on `@adobe/ecs`
-itself, following the architecture standard, so `ecs-architecture map` draws it too: its build writes its own map to
-`dist/architecture/`, which the site publishes, and which no app's map copies, as a map copies only the files at the top
-of `dist`.
+itself, following the architecture standard, its source this folder's `src`, which the package's `ecsArchitecture.source`
+names, so `ecs-architecture map` draws it too. The package's build writes it to `dist/viewer/`, and its own map to
+`dist/viewer/architecture/`, which the site publishes, and which no app's map copies, as a map copies only the files at
+the top of `dist/viewer`.
 
 ## Using it
 
-An app installs it as a devDependency beside `@adobe/ecs-architecture`, whose `Architecture.plugin()` in its Vite config
-shows the map at `/architecture/` on the dev server and writes it in `dist/architecture/` with every build. Without
-Vite, it runs `ecs-architecture map`, as its `architecture` script:
+An app's `Architecture.plugin()` in its Vite config shows the map at `/architecture/` on the dev server and writes it in
+`dist/architecture/` with every build. Without Vite, it runs `ecs-architecture map`, as its `architecture` script:
 
 ```json
 "scripts": { "architecture": "ecs-architecture map" },
-"devDependencies": { "@adobe/ecs-architecture": "^0.7.0", "@adobe/ecs-architecture-viewer": "^0.1.0" }
+"devDependencies": { "@adobe/ecs-architecture": "^0.8.0" }
 ```
 
-That writes `dist/architecture/`: this package's built files, `index.html`, `viewer.js`, `viewer.css` and
+That writes `dist/architecture/`: the viewer's built files, `index.html`, `viewer.js`, `viewer.css` and
 `viewer-worker.js` (the ECS's worker script, which the viewer never starts), and `map.js`, giving the app's document:
 
 ```js
@@ -59,10 +59,12 @@ expansion, `expanded`.
 
 ## Developing it
 
-`pnpm dev` serves the viewer with the todo sample's document, from `../ecs-todo-vanillajs/dist/architecture.json`, as
-its `map.js`; `?map=/maps/<package>.json` loads any sibling package's, such as `?map=/maps/ecs-voxel-editor.json`.
-Write a package's document with `pnpm exec ecs-architecture map --json` in it. `pnpm build` writes `dist/`;
-`pnpm run architecture` draws the viewer itself, in `dist/architecture/`.
+`pnpm dev`, in the package, serves the viewer with the todo sample's document, from
+`packages/ecs-todo-vanillajs/dist/architecture.json`, as its `map.js`; `?map=/maps/<package>.json` loads any package's,
+such as `?map=/maps/ecs-voxel-editor.json`. Write a package's document with `pnpm exec ecs-architecture map --json` in
+it. `pnpm build` writes `dist/viewer/`; `pnpm run architecture` draws the viewer itself, in `dist/architecture/`. The
+browser tests lay maps out in fonts they bring, Inter and JetBrains Mono, in place of the system's (`--map-sans` and
+`--map-mono`), so a layout, and the crossings each test counts, are the same on every machine.
 
 ## What it shows
 

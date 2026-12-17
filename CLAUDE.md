@@ -81,6 +81,11 @@ publicly from the start: `private: false`, `publishConfig` with `"access": "publ
 `LICENSE` among its files, as `ecs-gpu`'s are. Don't add a `publish-public`
 or similar script. `scripts/check-workspace-conventions.mjs` (`pnpm run check:workspace`, run in CI) enforces these.
 
+A package is released by raising its version: once CI passes on `main`, `.github/workflows/publish.yml` publishes every
+package whose version isn't on npm yet, through npm's trusted publishing, with no token. A new library is published by
+hand once, so npm knows it, and then trusts the workflow: its settings on npmjs.com name `adobe/ecs`, `publish.yml` and
+the `npm` environment.
+
 ## Checks
 
 Before every push, delete every `*.tsbuildinfo` under `packages`, then run `pnpm run check:workspace`, `pnpm run build`

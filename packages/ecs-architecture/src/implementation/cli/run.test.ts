@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, w
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import { viewerFolder } from '../map/app.js';
 import { run } from './run.js';
 
 const folders: string[] = [];
@@ -87,15 +88,13 @@ describe('ecs-architecture agents', () => {
 });
 
 describe('ecs-architecture map', () => {
-    it('copies the installed viewer\'s build into dist/architecture/ beside map.js, the document', async () => {
+    it('copies the viewer\'s build into dist/architecture/ beside map.js, the document', async () => {
         const root = repository(valid);
-        const viewer = join(root, 'node_modules', '@adobe', 'ecs-architecture-viewer', 'dist');
-        mkdirSync(viewer, { recursive: true });
-        writeFileSync(join(viewer, 'index.html'), '<html></html>');
-        writeFileSync(join(viewer, 'viewer.js'), '');
+        const viewer = viewerFolder();
+        if (viewer === undefined) throw new Error('Build @adobe/ecs-architecture first: its tests draw maps with its built viewer.');
         const app = join(root, 'app');
         expect(await run(['map'], app, {})).toEqual({ output: `wrote ${join('dist', 'architecture', 'index.html')}\n`, code: 0 });
-        expect(readFileSync(join(app, 'dist', 'architecture', 'viewer.js'), 'utf8')).toBe('');
+        expect(readFileSync(join(app, 'dist', 'architecture', 'viewer.js'), 'utf8')).toBe(readFileSync(join(viewer, 'viewer.js'), 'utf8'));
         const script = readFileSync(join(app, 'dist', 'architecture', 'map.js'), 'utf8');
         expect(script).toMatch(/^globalThis\.architectureMap = \{"format":1,"name":"app"/);
         expect(script).toContain(`"links":{"source":${JSON.stringify(`vscode://file${join(app, 'src')}/{file}:{line}`)}}`);
@@ -103,12 +102,9 @@ describe('ecs-architecture map', () => {
         expect(existsSync(join(app, 'site', 'map.js'))).toBe(true);
     });
 
-    it('says to install the viewer when it isn\'t, and writes the document alone with --json, to an absolute path as given', async () => {
+    it('writes the document alone with --json, to an absolute path as given', async () => {
         const root = repository(valid);
         const app = join(root, 'app');
-        const missing = await run(['map'], app);
-        expect(missing.code).toBe(2);
-        expect(missing.output).toContain('install @adobe/ecs-architecture-viewer');
         expect(await run(['map', '--json'], app)).toEqual({ output: `wrote ${join('dist', 'architecture.json')}\n`, code: 0 });
         expect(JSON.parse(readFileSync(join(app, 'dist', 'architecture.json'), 'utf8'))).toMatchObject({ format: 1, name: 'app', root: 'folder:.' });
         const elsewhere = join(root, 'elsewhere', 'map.json');

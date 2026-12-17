@@ -16,8 +16,7 @@ const usage = `Usage: ecs-architecture <command> [options], in the app's package
 
   check [--format text|github|json]   report what breaks the standard, 1 if anything does
   map [--out <folder>] [--web]        write the app's architecture map, to open from disk, as dist/architecture/index.html,
-                                      with the viewer @adobe/ecs-architecture-viewer installed beside it; its links open
-                                      the source in VS Code, or, with --web or CI set, on GitHub
+                                      its links open the source in VS Code, or, with --web or CI set, on GitHub
   map --json [<file>] [--web]         write its architecture document, dist/architecture.json
   agents [--check]                    write the agent rules at the repository's root, or say which are out of date
 `;
@@ -73,9 +72,9 @@ const runCheck = async (options: readonly string[], source: string, config: Conf
 const runMap = async (options: readonly string[], app: App, web: boolean): Promise<Outcome> => {
     const { folder } = app;
     const jsonAt = options.indexOf('--json');
-    const viewer = jsonAt < 0 ? viewerFolder(folder, app.name) : undefined;
+    const viewer = jsonAt < 0 ? viewerFolder() : undefined;
     if (jsonAt < 0 && viewer === undefined) {
-        return { output: 'Can\'t find the built viewer: install @adobe/ecs-architecture-viewer as a devDependency beside @adobe/ecs-architecture. map --json writes the document alone.\n', code: 2 };
+        return { output: 'The viewer isn\'t built: run @adobe/ecs-architecture\'s build. map --json writes the document alone.\n', code: 2 };
     }
     const document = await documentOfApp(app, web);
     if (viewer === undefined) {

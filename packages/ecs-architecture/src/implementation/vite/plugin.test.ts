@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { build, createServer, type ViteDevServer } from 'vite';
 import { afterEach, describe, expect, it } from 'vitest';
+import { viewerFolder } from '../map/app.js';
 import { plugin } from './plugin.js';
 
 const folders: string[] = [];
@@ -17,8 +18,15 @@ afterEach(async () => {
 const component = (name: string): string =>
     `export const ${name} = Symbol();\n\ndeclare module '@adobe/ecs' {\n    interface Components {\n        [${name}]: { type: number };\n    }\n}\n`;
 
-/** An app's package, its page in `src`, with the viewer installed beside it, unless `viewer` is false. */
-const appFolder = (viewer = true): string => {
+/** The page of the viewer this package builds, which every map is drawn by. */
+const viewerPage = (): string => {
+    const viewer = viewerFolder();
+    if (viewer === undefined) throw new Error('Build @adobe/ecs-architecture first: its tests draw maps with its built viewer.');
+    return readFileSync(join(viewer, 'index.html'), 'utf8');
+};
+
+/** An app's package, its page in `src`. */
+const appFolder = (): string => {
     // The temporary folder as Vite resolves it, through any link, as macOS's is.
     const folder = realpathSync(mkdtempSync(join(tmpdir(), 'ecs-architecture-vite-')));
     folders.push(folder);
@@ -28,12 +36,6 @@ const appFolder = (viewer = true): string => {
     writeFileSync(join(folder, 'src', 'main.ts'), 'document.title = "app";\n');
     writeFileSync(join(folder, 'src', 'features', 'thing', 'model', 'index.ts'), "export * from './component.thing.js';\n");
     writeFileSync(join(folder, 'src', 'features', 'thing', 'model', 'component.thing.ts'), component('thing'));
-    if (viewer) {
-        const dist = join(folder, 'node_modules', '@adobe', 'ecs-architecture-viewer', 'dist');
-        mkdirSync(dist, { recursive: true });
-        writeFileSync(join(dist, 'index.html'), '<html>viewer</html>');
-        writeFileSync(join(dist, 'viewer.js'), '// viewer');
-    }
     return folder;
 };
 
@@ -46,7 +48,7 @@ describe('Architecture.plugin', () => {
         const folder = appFolder();
         await built(folder);
         expect(existsSync(join(folder, 'dist', 'index.html'))).toBe(true);
-        expect(readFileSync(join(folder, 'dist', 'architecture', 'index.html'), 'utf8')).toBe('<html>viewer</html>');
+        expect(readFileSync(join(folder, 'dist', 'architecture', 'index.html'), 'utf8')).toBe(viewerPage());
         const script = readFileSync(join(folder, 'dist', 'architecture', 'map.js'), 'utf8');
         expect(script).toMatch(/^globalThis\.architectureMap = \{"format":1,"name":"app"/);
         expect(script).toContain('"links":{"source":"https://github.com/adobe/things/blob/main/apps/app/src/{file}#L{line}"}');
@@ -54,11 +56,7 @@ describe('Architecture.plugin', () => {
         expect(script).not.toContain(folder);
     });
 
-    it('builds the app alone when the viewer isn\'t installed, or the map is off', async () => {
-        const folder = appFolder(false);
-        await built(folder);
-        expect(existsSync(join(folder, 'dist', 'index.html'))).toBe(true);
-        expect(existsSync(join(folder, 'dist', 'architecture'))).toBe(false);
+    it('leaves the map out when it\'s off', async () => {
         expect(plugin({ map: false }).some(each => each.name === 'ecs-architecture-map')).toBe(false);
     });
 
@@ -71,8 +69,8 @@ describe('Architecture.plugin', () => {
         const origin = `http://localhost:${typeof address === 'object' && address !== null ? address.port : 0}`;
         const redirected = await fetch(`${origin}/architecture?view=x`, { redirect: 'manual' });
         expect(redirected.headers.get('location')).toBe('/architecture/?view=x');
-        expect(await (await fetch(`${origin}/architecture/`)).text()).toBe('<html>viewer</html>');
-        expect(await (await fetch(`${origin}/architecture/viewer.js`)).text()).toBe('// viewer');
+        expect(await (await fetch(`${origin}/architecture/`)).text()).toBe(viewerPage());
+        expect((await fetch(`${origin}/architecture/viewer.js`)).headers.get('content-type')).toBe('text/javascript');
         const script = await (await fetch(`${origin}/architecture/map.js`)).text();
         expect(script).toContain(`"links":{"source":"vscode://file${join(folder, 'src')}/{file}:{line}"}`);
         expect(script).toContain('globalThis.architectureLive = "/architecture/events";');

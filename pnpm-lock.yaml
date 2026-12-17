@@ -78,34 +78,15 @@ importers:
       '@adobe/ecs':
         specifier: workspace:*
         version: link:../ecs
+      '@fontsource/inter':
+        specifier: ^5.3.2
+        version: 5.3.2
+      '@fontsource/jetbrains-mono':
+        specifier: ^5.3.1
+        version: 5.3.1
       '@oxc-parser/binding-wasm32-wasip1':
         specifier: 0.155.0
         version: 0.155.0
-      '@types/node':
-        specifier: 25.9.9
-        version: 25.9.9
-      ecs-guide-checks:
-        specifier: workspace:*
-        version: link:../ecs-guide-checks
-      typescript:
-        specifier: 5.9.3
-        version: 5.9.3
-      vite:
-        specifier: 8.3.8
-        version: 8.3.8(@types/node@25.9.9)(yaml@2.9.1)
-      vitest:
-        specifier: 5.1.0
-        version: 5.1.0(@types/node@25.9.9)(@vitest/browser-playwright@5.1.0)(@vitest/coverage-v8@5.1.0)(@vitest/ui@5.1.0)(vite@8.3.8(@types/node@25.9.9)(yaml@2.9.1))
-
-  packages/ecs-architecture-viewer:
-    dependencies:
-      '@adobe/ecs':
-        specifier: workspace:*
-        version: link:../ecs
-    devDependencies:
-      '@adobe/ecs-architecture':
-        specifier: workspace:*
-        version: link:../ecs-architecture
       '@types/node':
         specifier: 25.9.9
         version: 25.9.9
@@ -115,6 +96,9 @@ importers:
       '@webgpu/types':
         specifier: 0.1.74
         version: 0.1.74
+      ecs-guide-checks:
+        specifier: workspace:*
+        version: link:../ecs-guide-checks
       playwright:
         specifier: 1.65.1
         version: 1.65.1
@@ -137,9 +121,6 @@ importers:
       '@adobe/ecs-architecture':
         specifier: workspace:*
         version: link:../ecs-architecture
-      '@adobe/ecs-architecture-viewer':
-        specifier: workspace:*
-        version: link:../ecs-architecture-viewer
       '@types/node':
         specifier: 25.9.9
         version: 25.9.9
@@ -202,9 +183,6 @@ importers:
       '@adobe/ecs-architecture':
         specifier: workspace:*
         version: link:../ecs-architecture
-      '@adobe/ecs-architecture-viewer':
-        specifier: workspace:*
-        version: link:../ecs-architecture-viewer
       '@types/node':
         specifier: 25.9.9
         version: 25.9.9
@@ -334,9 +312,6 @@ importers:
       '@adobe/ecs-architecture':
         specifier: workspace:*
         version: link:../ecs-architecture
-      '@adobe/ecs-architecture-viewer':
-        specifier: workspace:*
-        version: link:../ecs-architecture-viewer
       '@types/node':
         specifier: 25.9.9
         version: 25.9.9
@@ -430,9 +405,6 @@ importers:
       '@adobe/ecs-architecture':
         specifier: workspace:*
         version: link:../ecs-architecture
-      '@adobe/ecs-architecture-viewer':
-        specifier: workspace:*
-        version: link:../ecs-architecture-viewer
       '@types/node':
         specifier: 25.9.9
         version: 25.9.9
@@ -464,9 +436,6 @@ importers:
       '@adobe/ecs-architecture':
         specifier: workspace:*
         version: link:../ecs-architecture
-      '@adobe/ecs-architecture-viewer':
-        specifier: workspace:*
-        version: link:../ecs-architecture-viewer
       '@types/node':
         specifier: 25.9.9
         version: 25.9.9
@@ -504,9 +473,6 @@ importers:
       '@adobe/ecs-architecture':
         specifier: workspace:*
         version: link:../ecs-architecture
-      '@adobe/ecs-architecture-viewer':
-        specifier: workspace:*
-        version: link:../ecs-architecture-viewer
       '@types/node':
         specifier: 25.9.9
         version: 25.9.9
@@ -593,6 +559,12 @@ packages:
 
   '@emnapi/wasi-threads@2.2.0':
     resolution: {integrity: sha512-JP7OYH38Q7+pyTAe14raZHLQIK7BDKbdwji+Xi3pcd/6QkJYQH3SX4wu6EplGrGJWRepoNzedfm0G3B9Z4e9Rw==}
+
+  '@fontsource/inter@5.3.2':
+    resolution: {integrity: sha512-I+pXQo1WKffhFiryhbijhnUhoTYAy5WXaAXrRWe7VzMFEKUyQEnSrbNB3IogsYpw1rD0RUNm5SzrV5CCuBMQ7w==}
+
+  '@fontsource/jetbrains-mono@5.3.1':
+    resolution: {integrity: sha512-3OfoLKmS/+uhTMWUhJRlrzkw/1L0fFQ76nMa6KEa4XooF2vI1h8kFIf2G7LOt9GMiYnXWHBfFKwDjrpjqy/5bQ==}
 
   '@gerrit0/mini-shiki@3.23.0':
     resolution: {integrity: sha512-bEMORlG0cqdjVyCEuU0cDQbORWX+kYCeo0kV1lbxF5bt4r7SID2l9bqsxJEM0zndaxpOUT7riCyIVEuqq/Ynxg==}
@@ -1417,6 +1389,10 @@ snapshots:
   '@emnapi/wasi-threads@2.2.0':
     dependencies:
       tslib: 2.9.1
+
+  '@fontsource/inter@5.3.2': {}
+
+  '@fontsource/jetbrains-mono@5.3.1': {}
 
   '@gerrit0/mini-shiki@3.23.0':
     dependencies:

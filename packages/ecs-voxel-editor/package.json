@@ -29,7 +29,6 @@
   },
   "devDependencies": {
     "@adobe/ecs-architecture": "workspace:*",
-    "@adobe/ecs-architecture-viewer": "workspace:*",
     "@types/node": "^25.6.0",
     "@vitest/browser-playwright": "^5.0.5",
     "@webgpu/types": "^0.1.61",
