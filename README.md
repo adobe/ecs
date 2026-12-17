@@ -2,6 +2,16 @@
 
 A high-performance, multithreaded Entity Component System for web-based applications, simulations and games.
 
+**[Read the guide](https://opensource.adobe.com/ecs/samples/#ecs-guide)**: each chapter's program edited, checked and run
+in the browser beside its prose.
+
+## Performance
+
+[![Overall ranking against C++ and Rust ECSs, one thread, 1M entities](https://raw.githubusercontent.com/adobe/ecs/main/packages/ecs-benchmark/results/ranking.svg)](https://github.com/adobe/ecs/blob/main/packages/ecs-benchmark/README.md)
+
+The scenarios of a C++ ECS benchmark suite, against EnTT, Flecs, Bevy and others, ranked overall. Every scenario, on
+one thread and on many, is on the [performance page](https://github.com/adobe/ecs/blob/main/packages/ecs-benchmark/README.md).
+
 ## Packages
 
 - **[`@adobe/ecs`](packages/ecs)**: the ECS and its build plugin, `@adobe/ecs/compiler`.
