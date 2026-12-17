@@ -1,6 +1,11 @@
 {
   "name": "@adobe/ecs-architecture",
   "version": "0.8.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/adobe/ecs.git",
+    "directory": "packages/ecs-architecture"
+  },
   "description": "The architecture standard for @adobe/ecs applications: its checker and the agent rules for it",
   "license": "MIT",
   "type": "module",

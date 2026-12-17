@@ -57,15 +57,11 @@ decisions about ecs here rather than in a personal memory, so every machine and 
 - **One-off systems created at runtime aren't a large source of expected runtime;** regressions confined to them are
   acceptable.
 
-## Repository
-
-- **adobe/data's `ecs/` folder is the source of truth** for this package and its samples. Make every change there.
-
 ## Checks
 
-- **Check every package under `ecs/`:** the samples build and test against this package. Before a push,
-  delete every `*.tsbuildinfo` under `ecs/packages`, then run `pnpm run build` (`tsc -b`, so it typechecks too) and
-  `pnpm test` in `ecs/`.
+- **Check every package:** the samples build and test against this package. Before a push,
+  delete every `*.tsbuildinfo` under `packages`, then run `pnpm run build` (`tsc -b`, so it typechecks too) and
+  `pnpm test` at the root.
 
 ## Follow-ups
 

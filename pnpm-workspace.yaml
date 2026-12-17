@@ -18,9 +18,7 @@ allowBuilds:
 minimumReleaseAgeExclude:
   - minimatch@11.0.10
 overrides:
-  # The tools both this workspace and the repository root's build with, pinned alike in both, so each builds and tests
-  # with what the other does; the root's scripts/check-workspace-conventions.mjs checks they agree, and that both
-  # lockfiles resolve them alike.
+  # The tools every package builds and tests with.
   typescript: 5.9.3
   '@webgpu/types': 0.1.74
   '@types/node@^25': 25.9.9

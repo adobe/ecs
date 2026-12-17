@@ -11,11 +11,11 @@ is the sample's own: `#ecs-guide/resources` opens the guide at its chapter.
 A sample with an architecture map, which its build writes to its `dist/architecture/`, has an App / Architecture
 switch beside "Open alone". `#<package>/architecture` shows the map, and what follows is the map's own query:
 `#ecs-todo-vanillajs/architecture?focus=features/todos` opens it at that view, and as the map changes its view, the
-address follows. The site publishes each map beside its sample's page, at `ecs/samples/<package>/architecture/`, by the
+address follows. The site publishes each map beside its sample's page, at `samples/<package>/architecture/`, by the
 sample's `pages` field; the dev server shows the one each sample last built, and no switch for a sample with none.
 
 `pnpm build` writes the same layout to `dist`, with relative urls, so it works wherever it's served from; its `pages`
-field publishes it to the site's `ecs/samples`. The build's root page opens the sample browser with the hash it's given.
+field publishes it to the site's `samples`. The build's root page opens the sample browser with the hash it's given.
 Every page the build writes registers `isolation-worker.ts`, a service worker giving every response the headers that
 isolate a page across origins, when the page isn't isolated, and loads again under it: so shared memory and the
 samples' workers work on a host that can't send those headers, such as GitHub Pages (`publish.ts`). A page loaded past

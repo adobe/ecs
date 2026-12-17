@@ -5,13 +5,13 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/adobe/data.git",
-    "directory": "ecs/packages/ecs-gpu-views"
+    "url": "git+https://github.com/adobe/ecs.git",
+    "directory": "packages/ecs-gpu-views"
   },
   "type": "module",
   "private": true,
   "pages": [
-    { "from": "dist/architecture", "to": "ecs/samples/ecs-gpu-views/architecture" }
+    { "from": "dist/architecture", "to": "samples/ecs-gpu-views/architecture" }
   ],
   "scripts": {
     "build": "tsc && vite build",

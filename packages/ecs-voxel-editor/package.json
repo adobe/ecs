@@ -5,13 +5,13 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/adobe/data.git",
-    "directory": "ecs/packages/ecs-voxel-editor"
+    "url": "git+https://github.com/adobe/ecs.git",
+    "directory": "packages/ecs-voxel-editor"
   },
   "type": "module",
   "private": true,
   "pages": [
-    { "from": "dist/architecture", "to": "ecs/samples/ecs-voxel-editor/architecture" }
+    { "from": "dist/architecture", "to": "samples/ecs-voxel-editor/architecture" }
   ],
   "scripts": {
     "build": "tsc && vite build",

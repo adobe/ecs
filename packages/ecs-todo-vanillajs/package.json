@@ -5,13 +5,13 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/adobe/data.git",
-    "directory": "ecs/packages/ecs-todo-vanillajs"
+    "url": "git+https://github.com/adobe/ecs.git",
+    "directory": "packages/ecs-todo-vanillajs"
   },
   "type": "module",
   "private": true,
   "pages": [
-    { "from": "dist/architecture", "to": "ecs/samples/ecs-todo-vanillajs/architecture" }
+    { "from": "dist/architecture", "to": "samples/ecs-todo-vanillajs/architecture" }
   ],
   "scripts": {
     "build": "tsc && vite build",

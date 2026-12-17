@@ -5,13 +5,13 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/adobe/data.git",
-    "directory": "ecs/packages/ecs-particles-webgpu"
+    "url": "git+https://github.com/adobe/ecs.git",
+    "directory": "packages/ecs-particles-webgpu"
   },
   "type": "module",
   "private": true,
   "pages": [
-    { "from": "dist/architecture", "to": "ecs/samples/ecs-particles-webgpu/architecture" }
+    { "from": "dist/architecture", "to": "samples/ecs-particles-webgpu/architecture" }
   ],
   "scripts": {
     "build": "tsc && vite build",

@@ -1,6 +1,11 @@
 {
   "name": "@adobe/ecs-gpu",
   "version": "0.0.7",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/adobe/ecs.git",
+    "directory": "packages/ecs-gpu"
+  },
   "description": "WebGPU devices, surfaces, render targets, views and frame passes for @adobe/ecs",
   "license": "MIT",
   "type": "module",

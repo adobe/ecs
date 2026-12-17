@@ -1,6 +1,11 @@
 {
   "name": "@adobe/ecs-persistence",
   "version": "0.4.1",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/adobe/ecs.git",
+    "directory": "packages/ecs-persistence"
+  },
   "description": "Saving, loading and copying the entities of @adobe/ecs worlds, as binary columns",
   "license": "MIT",
   "type": "module",

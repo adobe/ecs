@@ -5,7 +5,6 @@
 // copying a folder of the package (built by its `build` or `docs` script) to a path of the site, "." for the root.
 //
 // The site's root page is the repository's README, rendered, so its relative links reach what the packages publish.
-// The README is this repository's alone: adobe/data, which mirrors the packages, has a root page of its own.
 //
 // usage: node scripts/collect-pages.mjs <site directory>
 

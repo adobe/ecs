@@ -247,7 +247,7 @@ it("switches the todo sample to its architecture map, its address following the 
         expect(await page.locator("#alone").getAttribute("href")).toBe("../ecs-todo-vanillajs/architecture/");
         // A node's note links its file by the document's template.
         const source = await map.locator("map-row").first().evaluate(() => Reflect.get(Object(Reflect.get(Object(Reflect.get(globalThis, "architectureMap")), "links")), "source"));
-        expect(source).toMatch(/^https:\/\/github\.com\/adobe\/data\/blob\/[0-9a-f]{40}\/ecs\/packages\/ecs-todo-vanillajs\/src\/\{file\}#L\{line\}$/);
+        expect(source).toMatch(/^https:\/\/github\.com\/adobe\/ecs\/blob\/[0-9a-f]{40}\/packages\/ecs-todo-vanillajs\/src\/\{file\}#L\{line\}$/);
         await map.locator("map-row").first().evaluate(() => history.pushState(null, "", "?focus=features/todos"));
         await page.waitForFunction(() => location.hash === "#ecs-todo-vanillajs/architecture?focus=features/todos");
         expect(await page.locator("#alone").getAttribute("href")).toMatch(/\/ecs-todo-vanillajs\/architecture\/\?focus=features\/todos$/);

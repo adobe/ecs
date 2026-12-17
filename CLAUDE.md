@@ -3,13 +3,9 @@
 The ECS (`packages/ecs`, published as `@adobe/ecs`) and its samples. Each package's own CLAUDE.md guides work in it;
 `packages/ecs/CLAUDE.md` holds the ECS's rules, which its samples follow too.
 
-## Where changes are made
+## Dependency overrides
 
-Make every change here, in adobe/data's `ecs` folder, which publishes the ECS and its site. A private repository
-holding a copy of this folder is updated from it from time to time, and takes no changes of its own.
-
-Overrides of dependencies take effect only at a workspace's root, so keep any these packages need scoped to the
-dependency they fix (`"parent>child"`), in adobe/data's root `package.json`.
+Keep any override these packages need scoped to the dependency it fixes (`"parent>child"`), in `pnpm-workspace.yaml`.
 
 ## Writing
 
@@ -60,10 +56,8 @@ circular-await chain and the bundled graph deadlocks silently, while native ESM 
 
 The root and CI never name individual packages. They invoke uniform recursive scripts (`pnpm -r run <script>`), which
 pnpm runs in dependency order and skips for packages that don't define the script. Each package owns *how* it does each
-step, so a new package needs no edit to any central list but `pnpm-workspace.yaml`, which lists packages explicitly:
-both this workspace's and the repository root's, whose CI builds and tests it with the root's lockfile as well as this
-one's. The tools both workspaces build with are pinned alike in both files' `overrides`; the root's
-`scripts/check-workspace-conventions.mjs` checks the lists, the pins and both lockfiles agree.
+step, so a new package needs no edit to any central list but `pnpm-workspace.yaml`, which lists packages explicitly.
+The tools every package builds with are pinned in its `overrides`.
 
 Standard script names a package may define:
 
@@ -94,8 +88,7 @@ and `pnpm test` at the root, on a machine with a GPU and several hardware thread
 not the tests a change seems to touch: a version bump alone changes every id the tests check (`@adobe/ecs@<version>/…`).
 CI passing doesn't replace this run. CI's runners have no GPU and few threads, and their software WebGPU is too slow, so
 with `CI` set the browsers start without WebGPU and the tests that need a GPU skip (`ECS_GPU=1` runs them anyway), as
-do the flaky ones below: the local run is the only one that covers them. After syncing into adobe/data, run the synced
-packages' suites there too.
+do the flaky ones below: the local run is the only one that covers them.
 
 CI runs no flaky test. A test that fails on CI and passes on a rerun is skipped there (`it.skipIf(process.env["CI"] !==
 undefined)`, with a comment pointing at its entry in `packages/ecs/followups.md`), still run locally, and enabled on CI

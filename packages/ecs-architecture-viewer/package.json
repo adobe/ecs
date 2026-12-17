@@ -5,14 +5,14 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/adobe/data.git",
-    "directory": "ecs/packages/ecs-architecture-viewer"
+    "url": "git+https://github.com/adobe/ecs.git",
+    "directory": "packages/ecs-architecture-viewer"
   },
   "type": "module",
   "sideEffects": false,
   "private": false,
   "pages": [
-    { "from": "dist/architecture", "to": "ecs/samples/ecs-architecture-viewer/architecture" }
+    { "from": "dist/architecture", "to": "samples/ecs-architecture-viewer/architecture" }
   ],
   "independentVersion": true,
   "publishConfig": {

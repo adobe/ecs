@@ -25,15 +25,15 @@ A high-performance, multithreaded Entity Component System for web-based applicat
 
 ## Online
 
-- [API reference](ecs/)
-- [Sample browser](ecs/samples/): [GPU Views](ecs/samples/#ecs-gpu-views), [Guide](ecs/samples/#ecs-guide),
-  [GPU Particles](ecs/samples/#ecs-particles-webgpu), [Todos](ecs/samples/#ecs-todo-vanillajs),
-  [Transferred Sprites](ecs/samples/#ecs-transfers-canvas), [Voxel Editor](ecs/samples/#ecs-voxel-editor)
+- [API reference](api/)
+- [Sample browser](samples/): [GPU Views](samples/#ecs-gpu-views), [Guide](samples/#ecs-guide),
+  [GPU Particles](samples/#ecs-particles-webgpu), [Todos](samples/#ecs-todo-vanillajs),
+  [Transferred Sprites](samples/#ecs-transfers-canvas), [Voxel Editor](samples/#ecs-voxel-editor)
 - Architecture maps, each a sample's features, data, systems and elements, linked to its source:
-  [GPU Views](ecs/samples/ecs-gpu-views/architecture/), [GPU Particles](ecs/samples/ecs-particles-webgpu/architecture/),
-  [Todos](ecs/samples/ecs-todo-vanillajs/architecture/), [Transferred Sprites](ecs/samples/ecs-transfers-canvas/architecture/),
-  [Voxel Editor](ecs/samples/ecs-voxel-editor/architecture/), [Benchmark](ecs/samples/ecs-benchmark/architecture/),
-  [Architecture viewer](ecs/samples/ecs-architecture-viewer/architecture/)
+  [GPU Views](samples/ecs-gpu-views/architecture/), [GPU Particles](samples/ecs-particles-webgpu/architecture/),
+  [Todos](samples/ecs-todo-vanillajs/architecture/), [Transferred Sprites](samples/ecs-transfers-canvas/architecture/),
+  [Voxel Editor](samples/ecs-voxel-editor/architecture/), [Benchmark](samples/ecs-benchmark/architecture/),
+  [Architecture viewer](samples/ecs-architecture-viewer/architecture/)
 
 ## Development
 

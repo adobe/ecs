@@ -5,13 +5,13 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/adobe/data.git",
-    "directory": "ecs/packages/ecs-transfers-canvas"
+    "url": "git+https://github.com/adobe/ecs.git",
+    "directory": "packages/ecs-transfers-canvas"
   },
   "type": "module",
   "private": true,
   "pages": [
-    { "from": "dist/architecture", "to": "ecs/samples/ecs-transfers-canvas/architecture" }
+    { "from": "dist/architecture", "to": "samples/ecs-transfers-canvas/architecture" }
   ],
   "scripts": {
     "build": "tsc && vite build",

@@ -5,13 +5,13 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/adobe/data.git",
-    "directory": "ecs/packages/ecs-benchmark"
+    "url": "git+https://github.com/adobe/ecs.git",
+    "directory": "packages/ecs-benchmark"
   },
   "type": "module",
   "private": true,
   "pages": [
-    { "from": "dist/architecture", "to": "ecs/samples/ecs-benchmark/architecture" }
+    { "from": "dist/architecture", "to": "samples/ecs-benchmark/architecture" }
   ],
   "scripts": {
     "build": "tsc && vite build && ecs-architecture map --web",

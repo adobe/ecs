@@ -1,6 +1,11 @@
 {
   "name": "@adobe/ecs",
   "version": "0.9.9",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/adobe/ecs.git",
+    "directory": "packages/ecs"
+  },
   "description": "Adobe ECS",
   "license": "MIT",
   "type": "module",
@@ -9,7 +14,7 @@
   "pages": [
     {
       "from": "docs",
-      "to": "ecs"
+      "to": "api"
     }
   ],
   "independentVersion": true,
