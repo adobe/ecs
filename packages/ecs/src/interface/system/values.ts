@@ -13,10 +13,21 @@ export type ResourceValues = { readonly [K in Resource.Key]: Resource<K> };
 /** Every resource's value, a typed array read-only. */
 export type ReadonlyResourceValues = { readonly [K in Resource.Key]: ReadonlyArrays<Resource<K>> };
 
-/** `Read` values are read-only, `Write` values writable. */
+/**
+ * An array of numbers as a system writing it holds it: its elements written in place, its length fixed, so it's
+ * replaced whole to change that, by any array of its numbers.
+ */
+type ElementsWritten<E> = ReadonlyArray<E> & { [index: number]: E };
+
+/** A value as a system writing it holds it: an array of numbers with its elements writable, any other as declared. */
+type Written<T> = T extends readonly unknown[]
+    ? number extends T["length"] ? [T[number]] extends [Entity] ? T : [T[number]] extends [number] ? ElementsWritten<T[number]> : T : T
+    : T;
+
+/** `Read` values are read-only, `Write` values writable, arrays of numbers element by element. */
 export type Values<Read, Write, Keys extends PropertyKey, Types> =
     { readonly [K in Exclude<Read, Write> & Keys]: Types[K & keyof Types] }
-    & { -readonly [K in Write & Keys]: Types[K & keyof Types] };
+    & { -readonly [K in Write & Keys]: Written<Types[K & keyof Types]> };
 
 /** An index declaration's key. */
 export type KeyOf<D> = D extends { readonly key: infer K extends readonly Component.Key[] } ? K : readonly Component.Key[];

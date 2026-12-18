@@ -9,7 +9,7 @@ import { describeFailure } from './failure.js';
 import { identify as identifyModule, moduleIdOf, moduleLabelOf, type PackageOf } from './identify.js';
 import { buildId, kernelHash, parseKernelId, serveUrl } from './kernel-id.js';
 import { createLinker, type LinkHost, type Linker } from './link.js';
-import { reductionsIn, registeredReductionsIn, registeredSharedIn, sharedIn, type AugmentationHost } from './augmentations.js';
+import { arraysIn, reductionsIn, registeredArraysIn, registeredReductionsIn, registeredSharedIn, sharedIn, type AugmentationHost } from './augmentations.js';
 import type { InputHost } from './input-schemas.js';
 import { inputPass, mayHaveInput } from './passes.js';
 import { copyForImporter, namespaceCopyOf, nodeCopies, packagePathOf, typesFileOf } from './paths.js';
@@ -104,10 +104,32 @@ const sharedOfFile = (file: string): ReadonlySet<string> => {
     return registeredSharedIn(parseTypes(code, { lang }, file));
 };
 
+const noArrays: ReadonlySet<string> = new Set();
+
+/**
+ * The components and resources a file declares arrays of numbers: read from a TypeScript file's source, and from the
+ * registrations a JavaScript file's build gave them, as a library's `dist` ships them.
+ */
+const arraysOfFile = (file: string): ReadonlySet<string> => {
+    const extension = file.slice(file.lastIndexOf(".") + 1);
+    const lang = loaders[extension] ?? (extension === "js" || extension === "mjs" ? "js" : undefined);
+    if (parseTypes === null || lang === undefined) return noArrays;
+    let code: string;
+    try {
+        code = readFileSync(file, "utf8");
+    }
+    catch {
+        return noArrays;
+    }
+    if (lang === "ts" || lang === "tsx") return code.includes("declare module") ? arraysIn(parseTypes(code, { lang }, file)) : noArrays;
+    return code.includes("array") ? registeredArraysIn(parseTypes(code, { lang }, file)) : noArrays;
+};
+
 /** Resolves imports through the build, from whichever transform runs. */
 const buildHost = (resolver: () => Rollup.PluginContext): LinkHost => ({
     reductions: reductionsOf,
     shared: sharedOfFile,
+    arrays: arraysOfFile,
     resolve: async (specifier, importer) => {
         const resolved = await resolver().resolve(specifier, importer, { skipSelf: true });
         if (resolved === null) return { error: `${specifier} can't be resolved from ${importer}` };

@@ -1,6 +1,6 @@
 // © 2026 Adobe. MIT License. See /LICENSE for details.
 import { declarationOf, firstKeyOf, keyOfId, labelOf } from '../../interface/registry/index.js';
-import { layoutOf, viewsOf, type Layout, type Views } from '../../interface/registry/layout.js';
+import { isRecorded, layoutOf, viewsOf, type Layout, type Views } from '../../interface/registry/layout.js';
 import { alias, writeOf } from './archetype.js';
 import { parseShared } from './shared.js';
 import { emptyViews } from './arrays.js';
@@ -14,7 +14,7 @@ import {
 } from './layout-directory.js';
 import { blockShift, chunkShift } from './kernel.js';
 import { coveringBuffer, pageBytes, pagesWord } from './memory.js';
-import { createStringReader } from './strings.js';
+import { createRecordReader } from './records.js';
 import type { Mirror, Mirrored } from './mirror.js';
 import type { Row, RowArchetype, RowHost, RowStorage } from './rows.js';
 import type { Key } from './state.js';
@@ -69,7 +69,7 @@ export const createThreadDirectory = (memory: WebAssembly.Memory, mirror: Mirror
     const noMirrored: readonly (Mirrored | null | undefined)[] = [];
     const thread = mirror?.thread ?? -1;
     /** The records strings' columns name, which this thread reads. */
-    const strings = createStringReader(memory);
+    const strings = createRecordReader(memory);
     /**
      * Moved on whenever a view `archetypeAt` gave a row may have been made again: the world replaced an archetype's
      * arrays, the views were dropped, or the mirror rebuilt. Index lookups' rows stay bound while it stays the same, so
@@ -171,8 +171,8 @@ export const createThreadDirectory = (memory: WebAssembly.Memory, mirror: Mirror
             component,
             layout,
             ...writeOf(layout),
-            views: (layout.kind === "linear" || layout.kind === "string") && (flags & linearFlag) !== 0 ? viewsOf(buffer, words[base + storageColumn], capacity * layout.stride) : emptyViews,
-            strings: layout.kind === "string" ? strings : null,
+            views: (layout.kind === "linear" || isRecorded(layout)) && (flags & linearFlag) !== 0 ? viewsOf(buffer, words[base + storageColumn], capacity * layout.stride) : emptyViews,
+            strings: isRecorded(layout) ? strings : null,
             // Rows only this thread's systems write: a mirror's column, or one of its own while the mirror has none.
             values: own ? mirrored?.byComponent[component]?.values ?? [] : noValues,
             tags: own ? new Uint32Array(buffer, words[base + storageColumn], capacity) : noTags,

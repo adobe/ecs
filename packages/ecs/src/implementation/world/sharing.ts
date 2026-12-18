@@ -20,7 +20,7 @@ import { lineWords } from './protocol.js';
 import { claimThreads, releaseThreads } from './remote.js';
 import { createTaskChannel, type TaskChannel } from './remote-systems.js';
 import { endStops } from './stop-lists.js';
-import { dropRecords, keepRecords } from './strings.js';
+import { dropRecords, keepRecords } from './records.js';
 import { idOf, type Key, type State } from './state.js';
 import { heldInput, type HeldInput } from './transfers.js';
 

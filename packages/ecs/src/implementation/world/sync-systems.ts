@@ -17,7 +17,7 @@ import type { EnteredSystem, ExitedSystem } from '../../interface/system/sync-sy
 import { declaredOf, declaresTrait, labelOf, newestKeyOf, threadOf, threadOfDeclaration } from '../../interface/registry/index.js';
 import { holdsValuesOf } from './where.js';
 import type { ResolvedChanges } from '../../interface/system/sync-system.js';
-import type { Layout } from '../../interface/registry/layout.js';
+import { isRecorded, type Layout } from '../../interface/registry/layout.js';
 import type { TaskChannel } from './remote-systems.js';
 import { resourceOffsetsOf, writeStops, type StopsOf } from './stop-lists.js';
 import { acquireLookups, refreshUses, type IndexLookups } from './indexes.js';
@@ -164,11 +164,11 @@ export const placeSyncSystem = (state: State, runner: SyncSystemRunner, channel:
         const id = idOf(state, key);
         const layout = state.layouts[id];
         if (layout.kind === "object") objects.push(id);
-        // A string's stops hold copies of its records, which the thread may read past their entity's sync point.
-        else if (layout.kind === "linear" || layout.kind === "string") {
+        // A string's or array's stops hold copies of its records, which the thread may read past their entity's sync point.
+        else if (layout.kind === "linear" || isRecorded(layout)) {
             linear.push(id);
             strides.push(layout.stride);
-            copies.push(layout.kind === "string");
+            copies.push(isRecorded(layout));
         }
     }
     // Its string and linear resources, in the order the thread's context reads them, copied as of before apply.
@@ -181,7 +181,7 @@ export const placeSyncSystem = (state: State, runner: SyncSystemRunner, channel:
     for (const key of new Set<Key>(syncSystem.declaration.resources?.read ?? [])) {
         const id = idOf(state, key);
         const layout = state.layouts[id];
-        if (layout.kind === "string") {
+        if (isRecorded(layout)) {
             stringResources.push(id);
             stringStarts.push(state.starts[id]);
         }

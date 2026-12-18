@@ -3,7 +3,7 @@ import type { SyncSystem } from '../../interface/system/sync-system.js';
 import { viewsOf, type Layout } from '../../interface/registry/layout.js';
 import { pushReleased, type Released } from './entities.js';
 import type { Memory } from './memory.js';
-import type { StringStore } from './strings.js';
+import type { RecordStore } from './records.js';
 import { logRanThroughWord, logStopsWord, type MoveLog } from './move-log.js';
 import { entityWords, rowWord } from './entities.js';
 
@@ -113,7 +113,7 @@ export type StopWriter = {
     readonly memory: Memory;
     readonly log: MoveLog;
     /** The world's records of strings, which stops copy. */
-    readonly strings: StringStore | null;
+    readonly strings: RecordStore | null;
     /** Exited systems with stops this sync point, in order, whose block is written once every exited system ran. */
     readonly staged: StopsOf[];
     readonly written: Written[];
@@ -121,7 +121,7 @@ export type StopWriter = {
     unwoken: boolean;
 };
 
-export const createStopWriter = (memory: Memory, log: MoveLog, strings: StringStore | null): StopWriter => ({ memory, log, strings, staged: [], written: [], unwoken: false });
+export const createStopWriter = (memory: Memory, log: MoveLog, strings: RecordStore | null): StopWriter => ({ memory, log, strings, staged: [], written: [], unwoken: false });
 
 /**
  * Indexes of entities despawned with stops of joined threads' exited systems: by index, how many threads haven't
@@ -145,7 +145,7 @@ const hold = (holds: Holds, index: number): void => {
  * rows its words there name, keeping each copy in `copied`. Copying may grow the memory, which leaves `u32` over the
  * block as it was: it's shared.
  */
-const copyStrings = (strings: StringStore, copied: number[], u32: Uint32Array, at: number, count: number, archetypeWords: number, rowWords: number, id: number, archetypes: StopSource["archetypes"]): void => {
+const copyStrings = (strings: RecordStore, copied: number[], u32: Uint32Array, at: number, count: number, archetypeWords: number, rowWords: number, id: number, archetypes: StopSource["archetypes"]): void => {
     let archetype = -1;
     let handles: Uint32Array | undefined;
     for (let i = 0; i < count; i++) {

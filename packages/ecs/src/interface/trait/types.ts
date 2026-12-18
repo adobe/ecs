@@ -5,7 +5,7 @@ import type { Entity } from '../entity/entity.js';
 import type { IsNode, IsTransferable } from '../platform/platform.js';
 import type { Resource } from '../resource/resource.js';
 import type { Reduction } from '../resource/reduction.js';
-import type { IsComparable, IsString, IsStruct } from '../schema/is-struct.js';
+import type { IsComparable, IsNumberArray, IsString, IsStruct } from '../schema/is-struct.js';
 import type { TypedArrays } from '../schema/schema.js';
 import type { Thread } from '../thread/thread.js';
 
@@ -13,11 +13,11 @@ import type { Thread } from '../thread/thread.js';
 type ValueOf<N> = N extends Component.Key ? Component<N> : N extends Resource.Key ? Resource<N> : never;
 
 /**
- * Whether each component's and resource's value is a struct, `"string"` for a string, computed once so a check is a
+ * Whether each component's and resource's value is a struct, `"string"` for a string, `"array"` for an array of numbers, computed once so a check is a
  * lookup. Its keys are remapped (`as K`) so a generic key's lookup stays one: resolved as `IsStruct` of a generic value,
  * as a registration resolves its contextual type, it recurses without end.
  */
-type Structs = { readonly [K in Component.Key | Resource.Key as K]: IsString<ValueOf<K>> extends true ? "string" : IsStruct<ValueOf<K>> };
+type Structs = { readonly [K in Component.Key | Resource.Key as K]: IsString<ValueOf<K>> extends true ? "string" : IsNumberArray<ValueOf<K>> extends true ? "array" : IsStruct<ValueOf<K>> };
 
 /**
  * The value each trait allows on the component or resource `N`. Augment it, with this exact type parameter, to
@@ -48,10 +48,10 @@ export interface Traits<N extends Component.Key | Resource.Key> {
         ? [Resource<N>] extends [boolean] ? "&" | "|" | "^" : Structs[N] extends true ? Reduction : never
         : never;
     /**
-     * The logical thread an object lives on, `"world"` without it. Not on a struct, a string or a typed array, which
-     * live in shared memory. A DOM `Node` lives on `"main"`, and says so.
+     * The logical thread an object lives on, `"world"` without it. Not on a struct, a string, an array of numbers or a
+     * typed array, which live in shared memory. A DOM `Node` lives on `"main"`, and says so.
      */
-    readonly thread: Structs[N] extends true | "string" ? never
+    readonly thread: Structs[N] extends true | "string" | "array" ? never
         : [ValueOf<N>] extends [TypedArrays[keyof TypedArrays]] ? never
         : N extends Component.Key ? Components[N] extends { readonly shared: true } ? never : IsNode<ValueOf<N>> extends true ? "main" : Thread
         : IsNode<ValueOf<N>> extends true ? "main" : Thread;

@@ -160,6 +160,15 @@ const find = (node: Node, scope: Module, kernel: Module, link: Link | null, want
     return followResolved(resolved, kernel, link, reference, wanted, new Set());
 };
 
+/**
+ * The definition of the key a node of `module` names, an identifier or a namespace member chain, as `file\0binding`;
+ * null where it names no key the build can read. Throws a `Pending` while what it imports is loading.
+ */
+export const keyDefinitionOf = (node: Node, module: Module, link: Link | null): string | null => {
+    const found = find(node, module, module, link, "either");
+    return "key" in found ? found.key : null;
+};
+
 /** The identity of what a binding of `module` defines: its module and name, through imports; null where it can't be followed. */
 const definition = (module: Module, name: string, binding: ModuleBinding, link: Link | null): string | null => {
     if (binding.kind !== "import" && binding.kind !== "importNamespace") return `${module.file}\0${name}`;

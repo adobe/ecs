@@ -39,13 +39,14 @@ declare module "@adobe/ecs" {
 const register = (key: unknown, declaration: object): void => registerComponent(key, declaration);
 
 describe("registering a component", () => {
-    it("records the declaration, and its thread: none for a struct or a string, else its own or \"world\"", () => {
+    it("records the declaration, and its thread: none for a struct, a string or an array of numbers, else its own or \"world\"", () => {
         expect(declarationOf(parent)).toEqual({ type: Entity.schema, reference: "owner" });
         expect(kindOf(parent)).toBe("component");
         expect(threadOfDeclaration({ type: Entity.schema })).toBe(null);
         expect(threadOfDeclaration({ type: { const: true } })).toBe(null);
         expect(threadOfDeclaration({ type: { type: "object", properties: { at: { type: "number" } } } })).toBe(null);
-        expect(threadOfDeclaration({ type: { type: "array", items: { type: "number" } } })).toBe("world");
+        expect(threadOfDeclaration({ type: { type: "array", items: { type: "number" } } })).toBe(null);
+        expect(threadOfDeclaration({ type: { type: "array", items: { type: "string" } } })).toBe("world");
         expect(threadOfDeclaration({ type: { type: "object", properties: { at: { type: "number" } }, required: [] } })).toBe("world");
         expect([parent, label, placed, position].map(name => threadOfDeclaration(declarationOf(name) ?? {}))).toEqual([null, null, "typesComponentTest", null]);
         expect(threadOfDeclaration({ type: { anyOf: [{ const: "edit" }, { const: "view" }] } })).toBe(null);
@@ -92,6 +93,9 @@ describe("registering a component", () => {
         expect(() => register(Symbol("typesComponentTest/placedTag"), { type: { const: true }, thread: "main" })).toThrow("a struct lives in shared memory");
         expect(() => register(Symbol("typesComponentTest/placedText"), { type: { type: "string" }, thread: "main" })).toThrow("a string lives in shared memory, so it has no thread");
         expect(() => register(Symbol("typesComponentTest/placedMode"), { type: { anyOf: [{ const: "edit" }, { const: "view" }] }, thread: "main" })).toThrow("a string lives in shared memory");
+        expect(() => register(Symbol("typesComponentTest/placedWeights"), { type: { type: "array", items: { type: "number", precision: 1 } }, thread: "main" })).toThrow("an array of numbers lives in shared memory, so it has no thread");
+        expect(() => register(Symbol("typesComponentTest/placedLevels"), { type: { anyOf: [{ type: "array", items: { type: "integer", minimum: 0, maximum: 255 } }, { type: "null" }] }, thread: "main" })).toThrow("an array of numbers lives in shared memory");
+        expect(() => register(Symbol("typesComponentTest/placedFriends"), { type: { type: "array", items: { type: "integer", format: "entity" } }, thread: "main" })).not.toThrow();
         expect(() => register(Symbol("typesComponentTest/emptyThread"), { thread: "" })).toThrow("thread is a thread's name");
         expect(() => register(Symbol("typesComponentTest/dataTransfer"), { type: { type: "string" }, transfer: true })).toThrow("a value with a schema is data, which isn't Transferable");
         expect(() => register(Symbol("typesComponentTest/falseTransfer"), { transfer: false })).toThrow("transfer is true");

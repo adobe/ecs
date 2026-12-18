@@ -3,10 +3,11 @@ import { newer, within } from './ticks.js';
 import type { Leaf } from '../../interface/system/leaf.js';
 import type { Failure } from './failures.js';
 import { declarationOf, firstKeyOf } from '../../interface/registry/index.js';
-import { layoutOf, type Layout } from '../../interface/registry/layout.js';
+import { isRecorded, layoutOf, type Layout } from '../../interface/registry/layout.js';
 import { accessOf, type Schedule } from '../../interface/registry/schedule.js';
 import { stampChanged, type Archetype } from './archetype.js';
 import { readCell } from './cells.js';
+import type { RecordStore } from './records.js';
 import { kernelOf } from './attach-kernel.js';
 import { indexOf, locate, entityArchetype, entityRow } from './entities.js';
 import { failureOf } from './failures.js';
@@ -125,7 +126,7 @@ export const linearOf = (state: State, ids: readonly number[]): { readonly ids: 
     const strides: number[] = [];
     for (const id of ids) {
         const layout: Layout = state.layouts[id];
-        if (layout.kind !== "linear" && layout.kind !== "string") continue;
+        if (layout.kind !== "linear" && !isRecorded(layout)) continue;
         linear.push(id);
         strides.push(layout.stride);
     }
@@ -312,6 +313,20 @@ const filtersOf = (tail: Copied, archetype: Archetype): Filter[] => {
  * archetype, row and entity with its linear reads, a run of rows at a time, into a snapshot laid out for as many rows
  * as it could hold.
  */
+/** Replaces `count` handles from word `first` of the world's memory by copies of their records, each let go at once. */
+const copyHandles = (strings: RecordStore, state: State, first: number, count: number): void => {
+    let words = new Uint32Array(state.memory.memory.buffer);
+    for (let i = 0; i < count; i++) {
+        const handle = words[first + i];
+        if (handle === 0) continue;
+        const copy = strings.copy(handle);
+        // A copy may grow the memory, which replaces its buffer.
+        if (words.buffer !== state.memory.memory.buffer) words = new Uint32Array(state.memory.memory.buffer);
+        words[first + i] = copy;
+        strings.retire(copy);
+    }
+};
+
 const writeSnapshot = (state: State, tail: Copied, from: number): void => {
     const { control } = tail;
     const head = headOf(state, tail);
@@ -373,6 +388,13 @@ const writeSnapshot = (state: State, tail: Copied, from: number): void => {
         const cell = findResource(state, state.keys[tail.resources[k]]);
         const stride = tail.resourceStrides[k];
         if (cell !== undefined) u8.set(cell.storage.views.u8.subarray(cell.row * stride, (cell.row + 1) * stride), offset + layout.resources[k]);
+    }
+    // An array's record may be written in place by the writer this copy runs before, so the snapshot names copies of
+    // its records, let go now and freed at the second sync point from now, which the tail doesn't outlive.
+    const { strings } = state;
+    if (strings !== null) {
+        for (let k = 0; k < tail.linear.length; k++) if (state.layouts[tail.linear[k]].kind === "array") copyHandles(strings, state, (offset + layout.columns[k]) >> 2, at);
+        for (let k = 0; k < tail.resources.length; k++) if (state.layouts[tail.resources[k]].kind === "array") copyHandles(strings, state, (offset + layout.resources[k]) >> 2, 1);
     }
     const resourceIndex = state.resourceEntity < 0 ? -1 : indexOf(state.resourceEntity);
     Atomics.store(control, snapshotResourceArchetypeWord, resourceIndex < 0 ? -1 : entityArchetype(state.entities, resourceIndex));

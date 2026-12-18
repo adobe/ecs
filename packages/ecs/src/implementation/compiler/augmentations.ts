@@ -1,5 +1,6 @@
 // © 2026 Adobe. MIT License. See /LICENSE for details.
 import { reductionOperators } from '../../interface/registry/reduction.js';
+import { arrayElementOf } from '../../interface/registry/layout.js';
 import { isComparable, isEntity, isString, isStruct, isTypedArray, matchesSchema } from '../../interface/registry/schemas.js';
 import type { Schema } from '../../interface/schema/schema.js';
 import { declarationsName } from '../../interface/registry/ids.js';
@@ -119,6 +120,7 @@ const registeredTraitsIn = (program: TypedProgram, kind: "component" | "resource
             if (entry === null || entry.declaration.type !== "ObjectExpression") continue;
             const value = propertyNamed(entry.declaration, trait);
             if (value?.type === "Literal") found.set(entry.key, value.value);
+            else if (value !== null && (value.type === "ObjectExpression" || value.type === "ArrayExpression")) found.set(entry.key, literalValue(value));
         }
     }
     return found;
@@ -131,6 +133,51 @@ export const registeredReductionsIn = (program: TypedProgram): ReadonlyMap<strin
 /** The components a module's generated declarations declare shared, by their keys' bindings (`registeredTraitsIn`). */
 export const registeredSharedIn = (program: TypedProgram): ReadonlySet<string> =>
     new Set([...registeredTraitsIn(program, "component", "shared")].flatMap(([binding, value]) => value === true ? [binding] : []));
+
+/** A literal's value: numbers, strings, booleans, `null`, and arrays and objects of those; undefined for any other expression. */
+const literalValue = (node: Expression): unknown => {
+    switch (node.type) {
+        case "Literal": return "regex" in node && node.regex !== undefined ? undefined : node.value;
+        case "UnaryExpression": {
+            const operand = node.operator === "-" ? literalValue(node.argument) : undefined;
+            return typeof operand === "number" ? -operand : undefined;
+        }
+        case "ArrayExpression": {
+            const items: unknown[] = [];
+            for (const element of node.elements) {
+                if (element === null || element.type === "SpreadElement") return undefined;
+                const item = literalValue(element);
+                if (item === undefined) return undefined;
+                items.push(item);
+            }
+            return items;
+        }
+        case "ObjectExpression": {
+            const fields: { [name: string]: unknown } = {};
+            for (const property of node.properties) {
+                if (property.type !== "Property" || property.computed) return undefined;
+                const name = property.key.type === "Identifier" ? property.key.name : property.key.type === "Literal" ? String(property.key.value) : undefined;
+                const value = literalValue(property.value);
+                if (name === undefined || value === undefined) return undefined;
+                fields[name] = value;
+            }
+            return fields;
+        }
+        default: return undefined;
+    }
+};
+
+/** The components and resources a module's generated declarations give arrays of numbers as their `type` (`registeredTraitsIn`). */
+export const registeredArraysIn = (program: TypedProgram): ReadonlySet<string> => {
+    const found = new Set<string>();
+    for (const kind of ["component", "resource"] as const) {
+        for (const [binding, value] of registeredTraitsIn(program, kind, "type")) {
+            // A declaration's recorded `type` is a schema written as a literal.
+            if (typeof value === "object" && value !== null && arrayElementOf(value as Schema) !== null) found.add(binding);
+        }
+    }
+    return found;
+};
 
 type QueryName = Exclude<Extract<TypeNode, { readonly type: "TSTypeQuery" }>["exprName"], { readonly type: "TSImportType" }>;
 
@@ -146,6 +193,58 @@ const qualifiedParts = (name: QueryName | Extract<QueryName, { readonly type: "T
     if (name.type !== "TSQualifiedName") return null;
     const left = qualifiedParts(name.left);
     return left === null ? null : [...left, name.right.name];
+};
+
+/** The package's integer scalars, whose arrays are arrays of numbers. */
+const numberNames: ReadonlySet<string> = new Set(["F32", "I32", "U32", "U8", "I8", "U16", "I16"]);
+
+/** Whether a type is `number` or one of the package's scalars, by its name. */
+const isNumberType = (node: TypeNode): boolean => node.type === "TSNumberKeyword"
+    || (node.type === "TSTypeReference" && (node.typeArguments === null || node.typeArguments === undefined) && numberNames.has(typeNameParts(node.typeName).at(-1) ?? ""));
+
+/**
+ * Whether a type is written as an array of numbers, or one or `null`: `readonly F32[]`, `number[]`,
+ * `ReadonlyArray<U8>`. A type that names one through an alias isn't read.
+ */
+const isNumberArrayType = (node: TypeNode): boolean => {
+    switch (node.type) {
+        case "TSUnionType": {
+            const others = node.types.filter(member => member.type !== "TSNullKeyword");
+            return others.length === 1 && others.length < node.types.length && isNumberArrayType(others[0]);
+        }
+        case "TSTypeOperator": return node.operator === "readonly" && node.typeAnnotation !== null && node.typeAnnotation !== undefined && isNumberArrayType(node.typeAnnotation);
+        case "TSArrayType": return isNumberType(node.elementType);
+        case "TSTypeReference": {
+            const name = typeNameParts(node.typeName).join(".");
+            const parameters = node.typeArguments?.params ?? [];
+            return (name === "ReadonlyArray" || name === "Array") && parameters.length === 1 && isNumberType(parameters[0]);
+        }
+        default: return false;
+    }
+};
+
+/**
+ * The components and resources a module's `declare module "@adobe/ecs"` blocks declare as arrays of numbers, by their
+ * keys' bindings, as their `type`s are written: what a system's body is given as a view of its elements.
+ */
+export const arraysIn = (program: TypedProgram): ReadonlySet<string> => {
+    const found = new Set<string>();
+    for (const { interfaces } of augmentationsOf({ program })) {
+        for (const declared of interfaces) {
+            if (declared.id.name !== "Components" && declared.id.name !== "Resources") continue;
+            for (const member of declared.body.body) {
+                if (member.type !== "TSPropertySignature" || !member.computed || member.key.type !== "Identifier") continue;
+                const declaration = member.typeAnnotation?.typeAnnotation;
+                if (declaration?.type !== "TSTypeLiteral") continue;
+                for (const property of declaration.members) {
+                    if (property.type !== "TSPropertySignature" || property.computed || property.key.type !== "Identifier" || property.key.name !== "type") continue;
+                    const type = property.typeAnnotation?.typeAnnotation;
+                    if (type !== undefined && isNumberArrayType(type)) found.add(member.key.name);
+                }
+            }
+        }
+    }
+    return found;
 };
 
 /** The platform's Transferable classes, which `transfer` takes. */
@@ -386,6 +485,7 @@ export const augmentationInsertions = async (module: Module, host: AugmentationH
         if (placed !== undefined && !/^"[^"]+"$/.test(placed.text)) fail(module, placed.node, `${name}'s thread is a thread's name`);
         if (placed !== undefined && schema !== undefined && isString(schema)) fail(module, placed.node, `${name} is a string: a string lives in shared memory, so it has no thread`);
         if (placed !== undefined && schema !== undefined && isStruct(schema)) fail(module, placed.node, `${name} is a struct: a struct lives in shared memory, so it has no thread`);
+        if (placed !== undefined && schema !== undefined && arrayElementOf(schema) !== null) fail(module, placed.node, `${name} is an array of numbers: an array of numbers lives in shared memory, so it has no thread`);
         const shared = builtIns.get("shared");
         if (shared !== undefined) {
             if (shared.text !== "true") fail(module, shared.node, `${name}'s shared is \`true\``);

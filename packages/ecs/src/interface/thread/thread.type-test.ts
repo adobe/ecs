@@ -35,7 +35,7 @@ const names = Symbol("threadTypeTest/names");
 declare module '@adobe/ecs' {
     export interface Components {
         // Objects: on "world" without `thread`, or on the thread they name.
-        [path]: { type: readonly number[]; thread: "threadTypeTest" };
+        [path]: { type: readonly string[]; thread: "threadTypeTest" };
         [handle]: { type: Map<string, number>; thread: "world" };
         // Strings and structs live in shared memory, so they have no thread; World.create rejects one with it.
         [label]: { type: string };
@@ -55,7 +55,7 @@ declare module '@adobe/ecs' {
     }
 }
 
-check<Equal<Component<typeof path>, readonly number[]>>();
+check<Equal<Component<typeof path>, readonly string[]>>();
 check<Equal<ThreadOf<{ readonly thread: "main" }, string>, never>>();
 check<Equal<ThreadOf<{ readonly thread: "main" }, "edit" | "view">, never>>();
 check<Equal<ThreadOf<{ readonly thread: "main" }, readonly string[]>, "main">>();

@@ -1,6 +1,6 @@
 // © 2026 Adobe. MIT License. See /LICENSE for details.
 import type { Entity } from '../../interface/entity/entity.js';
-import { viewsOf, type Layout, type Views } from '../../interface/registry/layout.js';
+import { isRecorded, viewsOf, type Layout, type Views } from '../../interface/registry/layout.js';
 import { writeF32, writeF32Lanes, writeF64, writeI32, writeOf, writeU32, type Archetype } from './archetype.js';
 import type { Reservations } from './entities.js';
 
@@ -105,7 +105,7 @@ const grow = (batch: SpawnBatch, needed = batch.count + 1): void => {
  */
 export const writerOf = (column: Column, start: unknown): Writer => {
     const { unitStride, unitOffset, lanes } = column;
-    const general: Writer = column.layout.kind === "object" || column.layout.kind === "string"
+    const general: Writer = column.layout.kind === "object" || isRecorded(column.layout)
         ? (row, value) => {
             if (column.remote !== null && value !== undefined && value !== null && value !== start) throw new Error(column.remote);
             writeColumn(column, row, value === undefined ? start : value);
@@ -147,8 +147,8 @@ const writeColumn = (column: Column, row: number, value: unknown): void => {
     }
     const { layout } = column;
     if (layout.kind === "linear") layout.write(views, row, value);
-    // A string is written into its record as the batch commits, on the world's thread.
-    else if (layout.kind === "object" || layout.kind === "string") column.values[row] = value;
+    // A string or an array is written into its record as the batch commits, on the world's thread.
+    else if (layout.kind === "object" || isRecorded(layout)) column.values[row] = value;
 };
 
 /** Copies a value encoded once into rows `start` to `end` of a view of a column `stride` bytes a row, doubling each copy. */

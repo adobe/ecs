@@ -76,6 +76,7 @@ export const create = <const D extends Declaration>(declaration: D & Validate<D>
             if (parts.has(firstKeyOf(part))) fail(`lists key part "${labelOf(part)}" twice`);
             parts.add(firstKeyOf(part));
             if (collection(type)) fail(`has key part "${labelOf(part)}", a set or map, which a key part can't be yet`);
+            if (layoutOf(type).kind === "array") fail(`has key part "${labelOf(part)}", an array of numbers, which a key part can't be yet`);
             if (found?.shared === true) fail(`has key part "${labelOf(part)}", a shared component, which a key part can't be: a key part is a value each entity holds`);
             if (sorted === true && !ordered(type)) fail(`is sorted by "${labelOf(part)}", whose values have no order: a sorted part is a number, boolean, entity, string or fixed-length tuple of them`);
             // The world's thread keeps keys of strings, so they hold the index there with its objects.

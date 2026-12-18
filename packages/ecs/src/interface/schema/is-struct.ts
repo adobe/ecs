@@ -1,4 +1,6 @@
 // © 2026 Adobe. MIT License. See /LICENSE for details.
+import type { Entity } from '../entity/entity.js';
+
 type Method = (...parameters: never[]) => unknown;
 
 /** Whether an object type has a method of its own, so it isn't data, looked at without recursing. */
@@ -30,7 +32,16 @@ export type IsComparable<T> =
 export type IsString<T> = [T] extends [null] ? false : [T] extends [string | null] ? true : false;
 
 /**
- * Whether a value lives in shared memory, where every thread reads it: a struct or a string. Any other value is an
- * object, which lives on one logical thread's heap, variable-length arrays included.
+ * Whether a value is a variable-length array of numbers, or one or `null`: not a tuple's, an entity's or a boolean's
+ * array.
  */
-export type IsShared<T> = IsString<T> extends true ? true : IsStruct<T>;
+export type IsNumberArray<T> =
+    [T] extends [null] ? false :
+    [NonNullable<T>] extends [readonly number[]] ? (number extends NonNullable<T>["length"] ? ([NonNullable<T>[number]] extends [Entity] ? false : true) : false) :
+    false;
+
+/**
+ * Whether a value lives in shared memory, where every thread reads it: a struct, a string or an array of numbers. Any
+ * other value is an object, which lives on one logical thread's heap, other variable-length arrays included.
+ */
+export type IsShared<T> = IsString<T> extends true ? true : IsNumberArray<T> extends true ? true : IsStruct<T>;

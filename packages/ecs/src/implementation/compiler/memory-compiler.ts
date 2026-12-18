@@ -1,5 +1,5 @@
 // © 2026 Adobe. MIT License. See /LICENSE for details.
-import { reductionsIn, registeredReductionsIn, registeredSharedIn, sharedIn, type AugmentationHost } from './augmentations.js';
+import { arraysIn, reductionsIn, registeredArraysIn, registeredReductionsIn, registeredSharedIn, sharedIn, type AugmentationHost } from './augmentations.js';
 import { estreeOf } from './estree.js';
 import { describeSystems, type DescribedSystem } from './describe.js';
 import { describeFailure } from './failure.js';
@@ -196,10 +196,21 @@ export const createMemoryCompiler = (host: MemoryHost): MemoryCompiler => {
         return registeredSharedIn(parse(code, { lang }, file));
     };
 
+    const noArrays: ReadonlySet<string> = new Set();
+    /** The components and resources a file declares arrays of numbers, as the plugin reads them (`arraysOfFile` in `plugin.ts`). */
+    const arrays = (file: string): ReadonlySet<string> => {
+        const lang = languageOf(file);
+        const code = files.get(file);
+        if (lang === null || code === undefined) return noArrays;
+        if (lang !== "js") return code.includes("declare module") ? arraysIn(parse(code, { lang }, file)) : noArrays;
+        return code.includes("array") ? registeredArraysIn(parse(code, { lang }, file)) : noArrays;
+    };
+
     const linker = createLinker({
         packages,
         reductions,
         shared,
+        arrays,
         load,
         resolve: async (specifier, importer) => resolveFile(specifier, importer) ?? { error: `${specifier} can't be resolved from ${importer}` },
     }, input => estreeOf(parse(input, { lang: "js" })));
