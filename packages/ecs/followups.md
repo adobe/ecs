@@ -87,6 +87,13 @@ correctness, then optimization. Remove an item once it's decided or done.
 - **Resources `spawnTables` sets in a run's changes:** a run asked for its changes reports the resources its systems
   declare they write or reduce into; one a body sets through `commands.spawnTables(tables, { resources })` isn't
   among them.
+- **Arrays of structs in kernels: resources', and members read whole:** a kernel reads its rows' arrays of structs
+  by leaf; a resource's, and a member used whole (`Vec3.add(points[i], d)`), run the system as written. The kernel
+  compiler would take an element's shape from its layout, which registration knows and the build may not.
+- **Arrays of structs holding entities:** they stay objects. Records would need references' despawn rules and the
+  rewriting of entities `spawnTables` and persistence do, by the element layout's entity leaves.
+- **Arrays of structs passed to functions:** a function's own reads of an element's members aren't rewritten, so passing
+  an array of structs is an escape: a copy where the body only reads it, a build failure where it writes it.
 - **Arrays of numbers on the GPU, and in kernels with optional components, lookups or `up`:** kernels read the
   elements of their own rows' arrays and resources', in JS and WASM. WGSL would need records uploaded per archetype,
   and lookups and `up` their directories to carry handles.

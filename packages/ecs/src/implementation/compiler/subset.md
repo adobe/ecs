@@ -16,7 +16,7 @@ update      = ("++" | "--") target | target ("++" | "--")
 if          = "if (" expression ")" statement ["else" statement]
 loop        = "for (" [declaration | assignment] ";" [expression] ";" [assignment | update] ")" statement
             | "while (" expression ")" statement | "do" statement "while (" expression ")"
-            | "for (" ("const" | "let") pattern "of" array ")" statement        // an array of numbers' elements
+            | "for (" ("const" | "let") pattern "of" array ")" statement        // an array's elements
 return      = "return"                        // ends the current row
 expression  = literal | identifier | tuple | struct | unary | binary | logical | conditional | member | call
 literal     = number | boolean | "null" | "undefined" | "NaN" | "Infinity"
@@ -44,6 +44,9 @@ call        = Math-function | helper | lookup | command | reducer
 - **Arrays of numbers,** `row[component]` and `context.resources[resource]` declared `readonly F32[]` and the rest,
   are read by element, `a[i]`, by `length`, and by `for…of`, and written by element, `a[i] = x`, where `components.write`
   lists the component (the build infers it): never whole, which runs the system as written. A `const` may hold one.
+  **Arrays of structs** of a row, `readonly Vec3[]` and the like, are read and written by member, `a[i].x`,
+  `a[i].position[2]`, by literal names and indexes, and written whole, `a[i] = { ... }`, leaf by leaf; a member that
+  isn't a leaf isn't read whole, and a resource's isn't read, yet.
   An index the compiler can't prove one of its elements is checked: a read past the end is NaN, a write dropped. A
   kernel reading one has no optional components, and reads none through a lookup or `up`.
 - **`context.resources[resource]`** reads a resource in `resources.read`, and `context.input` the system's input.

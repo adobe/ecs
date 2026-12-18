@@ -23,7 +23,7 @@ const teaches: { readonly [chapter: string]: readonly string[] } = {
     hierarchies: ["reference: \"owner\"", "up: { through: parent }", "up", "null"],
     identity: ["explode"],
     threads: ["interface Threads", "thread: \"audio\"", "world.share(", "World.join(", "{ threads: [\"audio\"] }", "audio.run"],
-    arrays: ["readonly F32[]", "readonly U8[] | null", "row[samples] = [...row[samples], 0]"],
+    arrays: ["readonly F32[]", "readonly U8[] | null", "readonly Hit[]", "row[samples] = [...row[samples], 0]"],
     shared: ["shared: true", "commands.spawn(Unit, {", "row[cell]", "commands.add", "where: { [cell]: [4, 0] }", "filter", "changed: [position]"],
     dom: ["thread: \"main\"", "cadence", "always", "commands.add", "is: [stage]", "style.translate", "changed: [position]"],
     canvas: ["changed: [clock]", "is: [pen]", "key: []", "clearRect(", "arc(", "fill()", "getImageData("],
@@ -64,6 +64,8 @@ const mutations: { readonly [chapter: string]: readonly (readonly [string, strin
     threads: [["audio.add(listen);", ""], ["await audio.run(mix);", ""]],
     arrays: [
         ["for (let i = 0; i < values.length; i++) values[i] = values[i] / 2;", ""],
+        ["for (let i = 0; i < values.length; i++) values[i].gain = values[i].gain / 2;", ""],
+        ["    for (const hit of row[hits]) heard += hit.gain;\n", ""],
         ["row[samples] = [...row[samples], 0];", ""],
         ["kept.push(row[samples]);", ""],
         ["await other.run(listen);", ""],

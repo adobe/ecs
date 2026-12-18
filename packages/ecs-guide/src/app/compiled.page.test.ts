@@ -220,16 +220,16 @@ it("shows the Shared components chapter's kernel reading a shared component taki
     }
 });
 
-it("marks the Arrays chapter's kernel JS and WASM, saying why it has no WGSL, and shows its WASM loading the elements of each row's record", async () => {
-    const { page, errors } = await open(browser, `${inject("guide")}#${slugOf("arrays-of-numbers")}`);
+it("marks the Arrays chapter's kernels JS and WASM, saying why they have no WGSL, and shows a struct's member written alone at its offset", async () => {
+    const { page, errors } = await open(browser, `${inject("guide")}#${slugOf("arrays")}`);
     try {
         await statusOf(page);
-        const lenses = await lensesReading(page, ["as written", "JS · WASM", "as written", "as written", "as written", "as written"]);
+        const lenses = await lensesReading(page, ["as written", "JS · WASM", "JS · WASM", "as written", "as written", "as written", "as written"]);
         expect(lenses.map(lens => lens.line.trim().slice(0, 30))).toEqual([
-            "const spawn = System.create(({", "const halve = System.create({ ", "const extend = System.create({", "const report = System.create({",
-            "const keep = System.create({ r", "const listen = System.create({",
+            "const spawn = System.create(({", "const halve = System.create({ ", "const soften = System.create({", "const extend = System.create({",
+            "const report = System.create({", "const keep = System.create({ r", "const listen = System.create({",
         ]);
-        await (await chipOf(page, "halve")).hover();
+        await (await chipOf(page, "soften")).hover();
         const tip = page.locator("guide-editor .cm-system-tip");
         await tip.waitFor();
         expect(await tip.textContent()).toContain("WGSL: not compiled");
@@ -246,6 +246,21 @@ it("marks the Arrays chapter's kernel JS and WASM, saying why it has no WGSL, an
         // Each row's typed array, its row stamped changed once before its loop over the elements.
         expect(js).toContain("const a0 = arrays[0];");
         expect(js).toMatch(/c1\[x1\] = tick;\s*let i_0 = 0;\s*label_1: \{\s*label_2: for \(;;\) \{\s*if \(!\(i_0 < a0\[i\]\.length\)\) break label_1;/);
+        await (await chipOf(page, "soften")).click();
+        await page.waitForFunction(() => [...document.querySelector("guide-compiled")?.shadowRoot?.querySelectorAll("li:has(.details) .name") ?? []].some(name => name.textContent === "soften"));
+        await page.locator("guide-compiled li[data-key$='#soften'] [role=tab][data-backend=js]").click();
+        // Its code is drawn as it's scrolled to: its loop is below its prelude.
+        await page.waitForFunction(() => {
+            const editor = document.querySelector("guide-compiled")?.shadowRoot?.querySelector("li[data-key$='#soften'] .cm-editor");
+            for (let at = editor?.parentElement ?? null; at !== null; at = at.parentElement) at.scrollTop = at.scrollHeight;
+            const scroller = editor?.querySelector(".cm-scroller");
+            if (scroller instanceof HTMLElement) scroller.scrollTop = scroller.scrollHeight;
+            editor?.scrollIntoView({ block: "end" });
+            return editor?.querySelector(".cm-content")?.textContent?.includes("views[lw0][i_0") === true;
+        });
+        const soften = (await expandedOf(page)).find(item => item.name === "soften")?.code ?? "";
+        // The member's view of each row's array, at the element's stride and the member's offset: one load and one store.
+        expect(soften).toMatch(/a0\[i\]\.views\[lw0\]\[i_0 \* ls0 \+ lo0\] = a0\[i\]\.views\[lw0\]\[i_0 \* ls0 \+ lo0\] \/ 2;/);
         expect(errors).toEqual([]);
     } finally {
         await page.close();

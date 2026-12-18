@@ -1,5 +1,5 @@
 // © 2026 Adobe. MIT License. See /LICENSE for details.
-import type { F32 } from "../interface/math/index.js";
+import type { F32, Vec3 } from "../interface/math/index.js";
 import { workers } from "../interface/resources/workers.js";
 import { System } from "../interface/system/system.js";
 import type { World } from "../interface/world/world.js";
@@ -30,6 +30,49 @@ const seed = System.create({}, ({ commands }, input: { readonly count: number })
 });
 
 let total = 0;
+
+/** Arrays of structs: each row's 16 points, and the same points held as an object. */
+const trail = Symbol("numberArrays/trail");
+const boxedTrail = Symbol("numberArrays/boxedTrail");
+declare module "@adobe/ecs" {
+    export interface Components {
+        [trail]: { type: readonly Vec3[] };
+        [boxedTrail]: { type: { readonly points: readonly Vec3[] } };
+    }
+}
+
+const pointsOf = (row: number): Vec3[] => Array.from({ length }, (_, i): Vec3 => [row, i, row + i / length]);
+
+const seedTrails = System.create({}, ({ commands }, input: { readonly count: number }) => {
+    for (let i = 0; i < input.count; i++) commands.spawn([trail, boxedTrail])({ [trail]: pointsOf(i), [boxedTrail]: { points: pointsOf(i) } });
+});
+
+/** Lowers each point's z in place, one leaf at a time: as a kernel, and as written. */
+const lowerKernel = System.create({ kernel: true, components: { with: [trail] } }, row => {
+    const points = row[trail];
+    for (let i = 0; i < points.length; i++) points[i][2] = points[i][2] * 0.5 + 1;
+});
+const lowerWritten = System.create({ kernel: false, components: { with: [trail] } }, row => {
+    const points = row[trail];
+    for (let i = 0; i < points.length; i++) points[i][2] = points[i][2] * 0.5 + 1;
+});
+/** The same, replacing the array whole. */
+const lowerWhole = System.create({ kernel: false, components: { with: [trail] } }, row => {
+    row[trail] = row[trail].map((point): Vec3 => [point[0], point[1], point[2] * 0.5 + 1]);
+});
+/** The same points held as an object, replaced whole, as an object is. */
+const lowerBoxed = System.create({ kernel: false, components: { with: [boxedTrail] } }, row => {
+    row[boxedTrail] = { points: row[boxedTrail].points.map((point): Vec3 => [point[0], point[1], point[2] * 0.5 + 1]) };
+});
+
+/** The fastest run of `system` over 10K rows of trails, its kernels in WASM unless `wasm` is false. */
+const measureTrails = async (system: System, wasm = true): Promise<number> => {
+    const world = createWorld({ [workers]: 0 }, { wasm });
+    await world.run(seedTrails, { count: rows });
+    const best = await fastest(() => world.run(system));
+    await world.dispose();
+    return best;
+};
 
 /** A sum a kernel writes per row, so its reads are kept. */
 const sums = Symbol("numberArrays/sums");
@@ -211,6 +254,51 @@ export const numberArrayBenchmarks: readonly Benchmark[] = [
         typical: [1, 10_000],
         best: { bytes: 128, basis: "A row's 16 4-byte elements, read and written." },
         run: () => measure(scaleKernel, "array write in place kernel 10K js", false, "world", false),
+    },
+    {
+        name: "struct array leaf write 10K",
+        operation: "A main-thread system lowering the z of each of 16 Vec3s of every row in place, `points[i][2] = …`, as written: the build rewrites each member at an index to its leaf's view.",
+        per: "rows",
+        n: rows,
+        typical: [1, 10_000],
+        best: { bytes: 128, basis: "A row's 16 4-byte z leaves, read and written." },
+        run: () => measureTrails(lowerWritten),
+    },
+    {
+        name: "struct array leaf write kernel 10K",
+        operation: "The same as a kernel, in WASM: one load and one store of each z, at its offset in its element.",
+        per: "rows",
+        n: rows,
+        typical: [1, 10_000],
+        best: { bytes: 128, basis: "A row's 16 4-byte z leaves, read and written." },
+        run: () => measureTrails(lowerKernel),
+    },
+    {
+        name: "struct array leaf write kernel 10K js",
+        operation: "The same kernel as JS: each leaf's view of the row's array, indexed directly.",
+        per: "rows",
+        n: rows,
+        typical: [1, 10_000],
+        best: { bytes: 128, basis: "A row's 16 4-byte z leaves, read and written." },
+        run: () => measureTrails(lowerKernel, false),
+    },
+    {
+        name: "struct array replace 10K",
+        operation: "The same lowering, giving the array a whole new value, `row[trail] = row[trail].map(…)`: its elements copied out, mapped, and copied in.",
+        per: "rows",
+        n: rows,
+        typical: [1, 10_000],
+        best: { bytes: 576, basis: "16 new 3-number arrays of 8-byte numbers, read from and written into the row's 16 12-byte elements." },
+        run: () => measureTrails(lowerWhole),
+    },
+    {
+        name: "object struct array replace 10K",
+        operation: "The same lowering of points held as an object, replaced whole, as an array of anything else is.",
+        per: "rows",
+        n: rows,
+        typical: [1, 10_000],
+        best: { bytes: 384, basis: "16 new 3-number arrays of 8-byte numbers." },
+        run: () => measureTrails(lowerBoxed),
     },
     {
         name: "array replace 10K",

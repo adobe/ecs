@@ -1,5 +1,6 @@
-spawned: kick 0.5 1 0.25 peaks none; snare 0.75 1.5 peaks 44
-halved: kick 0.25 0.5 0.125 peaks none; snare 0.375 0.75 peaks 44
-extended: kick 0.25 0.5 0.125 0 peaks none; snare 0.375 0.75 0 peaks 44
+spawned: kick 0.5 1 0.25 peaks none hits 0:1 2:0.5; snare 0.75 1.5 peaks 44 hits 1:0.75
+halved: kick 0.25 0.5 0.125 peaks none hits 0:1 2:0.5; snare 0.375 0.75 peaks 44 hits 1:0.75
+softened: kick 0.25 0.5 0.125 peaks none hits 0:0.5 2:0.25; snare 0.375 0.75 peaks 44 hits 1:0.375
+extended: kick 0.25 0.5 0.125 0 peaks none hits 0:0.5 2:0.25; snare 0.375 0.75 0 peaks 44 hits 1:0.375
 kept: array 0.5 1 0.25; array 0.75 1.5
-a joined thread hears 2
+a joined thread hears 3.125
