@@ -1,6 +1,9 @@
 // © 2026 Adobe. MIT License. See /LICENSE for details.
 /// <reference types="node" />
 import { describe, expect, it } from 'vitest';
+import { existsSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
+import { dirname, resolve } from 'node:path';
 import { parseAst } from 'vite';
 import { transformKernels } from '../compiler/transform.js';
 import { createLinker } from '../compiler/link.js';
@@ -12,9 +15,10 @@ import { generateWasmOrReason, type WasmColumn } from './wasm.js';
 
 const parse = (code: string) => estreeOf(parseAst(code));
 
-const header = `import { System } from "ecs";
+const header = `import { System, Vec3 } from "ecs";
 const samples = "samples";
 const bodies = "bodies";
+const route = "route";
 const order = "order";
 `;
 
@@ -28,15 +32,29 @@ const bodyItems = {
     ],
 } as const;
 
+/** `route`'s Vec3s, 12 bytes each. */
+const routeItems = { stride: 12, leaves: [0, 1, 2].map(k => ({ path: [k], view: "f32", offset: 4 * k, boolean: false })) } as const;
+
 /** A kernel of `body` over `samples`, an array of f32s, and `order`, a number: its JS and its program. */
 const compile = async (body: string, components = "samples, order"): Promise<{ readonly js: string; readonly program: Program; readonly columns: readonly WasmColumn[] }> => {
-    const source = `${header}export const k = System.create({ kernel: true, components: { with: [${components}] } }, (row) => {\n${body}\n});\n`;
+    const source = `${header}export const k = System.create({ kernel: true, components: { with: [${components}] } }, (row, { resources }) => {\n${body}\n});\n`;
     const result = await transformKernels(source, "/test.js", parse, async specifier => specifier === "ecs" ? ownCopy : null,
         index => JSON.stringify(`kernel:${index}`), createLinker({
             packages: nodeCopies,
-            arrays: file => new Map(file === "/test.js" ? [["samples", "numbers"], ["bodies", "structs"]] as const : []),
-            resolve: async specifier => specifier === "ecs" ? ownCopy.index : { error: `${specifier} can't be resolved` },
-            load: async () => ({ code: "" }),
+            arrays: file => new Map(file === "/test.js" ? [["samples", "numbers"], ["bodies", "structs"], ["route", "structs"]] as const : []),
+            // The package's own modules, which `Vec3` comes from, are read from their files.
+            resolve: async (specifier, importer) => {
+                if (specifier === "ecs") return ownCopy.index;
+                if (!specifier.startsWith(".")) return { error: `${specifier} can't be resolved` };
+                const path = resolve(dirname(importer), specifier);
+                return existsSync(path.replace(/\.js$/, ".ts")) ? path.replace(/\.js$/, ".ts") : path;
+            },
+            load: async file => {
+                const code = await readFile(file, "utf8");
+                if (!file.endsWith(".ts")) return { code };
+                const { transformWithOxc } = await import("vite");
+                return { code: (await transformWithOxc(code, file, { lang: "ts" })).code };
+            },
         }, parse));
     if (result === null || "failure" in result) throw new Error(result === null ? "no kernel" : result.failure.message);
     const found = /\nprogram: (.*),\nreducedShapes/.exec(result.code);
@@ -56,7 +74,8 @@ const compile = async (body: string, components = "samples, order"): Promise<{ r
 };
 
 const wat = ({ program, columns }: { readonly program: Program; readonly columns: readonly WasmColumn[] }): string => {
-    const generated = generateWasmOrReason(program, columns, () => "number", true, 0, [], [], [], [], [], false, () => null, true);
+    // Resource 0, where a kernel reads one, is `route`, an array of Vec3s.
+    const generated = generateWasmOrReason(program, columns, () => "number", true, 0, [], [], [], [], [], false, () => ({ name: "Uint8Array", length: 0, items: routeItems }), true);
     if (typeof generated === "string") throw new Error(generated);
     const printed = printWat(generated.bytes);
     if ("failure" in printed) throw new Error(printed.failure);
@@ -169,5 +188,52 @@ values[row[order]].mass = 1;`, "bodies, order");
         // Only the store at the row's order is checked: it's behind a test, and nothing reads NaN.
         expect(count(text, /\bif\b/g)).toBe(count(wat(await compile(`const values = row[bodies];
 for (let i = 0; i < values.length; i++) { values[i].mass = values[i].position[2] * 2; values[i].resting = true; }`, "bodies, order")), /\bif\b/g) + 1);
+    });
+
+    it("replace an array whole by a map reading only its own element as a loop storing each leaf in place, allocating nothing", async () => {
+        const compiled = await compile(`row[bodies] = row[bodies].map(p => ({ position: Vec3.scale(p.position, 2), mass: p.mass + 1, resting: !p.resting }));
+row[samples] = row[samples].map(x => x * 2);`, "bodies, samples");
+        expect(compiled.js).not.toContain(".map(");
+        expect(compiled.js).not.toMatch(/= \[|\{ position/);
+        // Each leaf of each element stored at its offset, and each number in place.
+        expect(count(compiled.js, /a\d+\[i\]\.views\[lw\d+\]\[k_\d+ \* ls\d+ \+ lo\d+\] = /g)).toBe(5);
+        expect(compiled.js).toMatch(/a\d+\[i\]\[k_\d+\] = \(a\d+\[i\]\[k_\d+\] \* 2\);/);
+        const text = wat(compiled);
+        expect(count(text, /f32\.store/g)).toBe(5);
+        expect(count(text, /i32\.store8/g)).toBe(1);
+        expect(text).not.toMatch(/\bcall\b/);
+    });
+
+    it("run a map reading other elements as written", async () => {
+        await expect(compile("row[bodies] = row[bodies].map((p, i) => ({ position: p.position, mass: row[bodies][0].mass, resting: p.resting }));", "bodies"))
+            .rejects.toThrow("reads other elements of the array it replaces");
+    });
+
+    it("load a struct used whole into a local per leaf, and store a tuple, Vec3's arithmetic included, leaf by leaf", async () => {
+        const compiled = await compile(`const values = row[bodies];
+for (let i = 0; i < values.length; i++) {
+    values[i].position = Vec3.add(values[i].position, [1, 2, 3]);
+    const held = values[i];
+    values[i].mass = held.position[0];
+    values[i].position = [held.mass, 0, 0];
+}`, "bodies");
+        expect(compiled.js).not.toMatch(/\[1, 2, 3\]|\[held|Vec3/);
+        const text = wat(compiled);
+        // Three stores of the sum, the mass, then three of the tuple; no allocation.
+        expect(count(text, /f32\.store/g)).toBe(7);
+        expect(text).not.toMatch(/\bcall\b/);
+        // The element held whole is read before the stores after it: its leaves are locals, loaded once.
+        expect(compiled.js).toMatch(/const held_\d+ = a0\[i\]\.views/);
+    });
+
+    it("read and write a resource's array of structs leaf by leaf at its offsets, marking it changed once a run", async () => {
+        const compiled = await compile(`const path = resources[route];
+row[order] = path[1][2] + path.length;
+path[0][1] = 5;`, "order");
+        expect(compiled.js).toMatch(/r0\.views\[lw\d+\]\[1 \* ls\d+ \+ lo\d+\]|al\d+\.read\(r0, 1\)/);
+        expect(compiled.js).toMatch(/al\d+\.write\(r0, 0, 5\)|r0\.views\[lw\d+\]\[0 \* ls\d+ \+ lo\d+\] = 5/);
+        const text = wat(compiled);
+        expect(text).toMatch(/f32\.load offset=8/);
+        expect(text).toMatch(/f32\.store offset=4/);
     });
 });

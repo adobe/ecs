@@ -9,7 +9,7 @@ import { estreeOf } from './estree.js';
 
 const parse = (code: string) => estreeOf(parseAst(code));
 
-const header = `import { System } from "ecs";
+const header = `import { System, Vec3 } from "ecs";
 const weights = "weights";
 const order = "order";
 const spectrum = "spectrum";
@@ -105,5 +105,67 @@ describe("arrays of numbers in bodies", () => {
         expect(read).toMatch(/kept\.push\(elementRead\$\d+\(row\[bodies\], 1\)\)/);
         expect(await transform(system("(row) => { row[bodies][0].mass = 1; kept.push(row[bodies]); }", "kernel: false, components: { with: [bodies] }")))
             .toContain("failure: this system writes bodies");
+    });
+});
+
+/** The body of the system `s` as the build rewrote it, without the module's functions after it. */
+const bodyOf = (code: string): string => /export const s = [\s\S]*?\n\n/.exec(code)?.[0] ?? code;
+
+describe("whole values and tuples of arrays in bodies", () => {
+    const writing = "kernel: false, components: { with: [bodies, weights] }";
+
+    test("fuse a map of an array of structs into one loop over its record, each member read and stored as a leaf, in place where the callback reads only its element", async () => {
+        const code = await transform(system("(row) => { row[bodies] = row[bodies].map(p => ({ position: [p.position[0], p.position[1], 0], mass: p.mass * 2, resting: p.resting })); }", writing));
+        const body = bodyOf(code);
+        expect(body).not.toContain(".map(");
+        expect(body).not.toContain("copyArray$");
+        // No object or array literal is built per element: each leaf is a store's argument.
+        expect(body).not.toMatch(/\(\{|\[p\./);
+        expect(body).toMatch(/intoArray\$\(s\$\d+, s\$\d+\.length, true\)/);
+        expect(body).toMatch(/elementStore\$\d+\(d\$\d+, i\$\d+, leafRead\$\d+\(s\$\d+, i\$\d+\), leafRead\$\d+\(s\$\d+, i\$\d+\), 0, leafRead\$\d+\(s\$\d+, i\$\d+\) \* 2, leafRead\$\d+\(s\$\d+, i\$\d+\)\)/);
+        expect(body).toMatch(/row\[bodies\] = d\$\d+;/);
+        expect(code).toMatch(/function elementStore\$\d+\(v, i, x0, x1, x2, x3, x4\)/);
+    });
+
+    test("fill a fresh record where the callback reads other elements or the array, and keep a callback it can't see as it was", async () => {
+        const aliased = bodyOf(await transform(system("(row) => { row[bodies] = row[bodies].map((p, i) => [p.position[0] + row[bodies][0].mass, i, 0]); }", writing)));
+        expect(aliased).toMatch(/intoArray\$\(s\$\d+, s\$\d+\.length, false\)/);
+        expect(aliased).toContain("const i = i$");
+        const opaque = bodyOf(await transform(`const f = p => p;\n${system("(row) => { row[bodies] = row[bodies].map(f); }", writing)}`));
+        expect(opaque).toContain("copyArray$(row[bodies]).map(f)");
+        const whole = bodyOf(await transform(system("(row) => { row[bodies] = row[bodies].map(p => p); }", writing)));
+        expect(whole).toContain("copyArray$(row[bodies]).map(p => p)");
+    });
+
+    test("fuse a map of an array of numbers into one loop over its typed array", async () => {
+        const body = bodyOf(await transform(system("(row) => { row[weights] = row[weights].map(x => x * 2); }", writing)));
+        expect(body).not.toContain("mapArray$");
+        expect(body).toMatch(/const x = s\$\d+\[i\$\d+\]; d\$\d+\[i\$\d+\] = \(x \* 2\);/);
+        expect(body).toMatch(/intoArray\$\(s\$\d+, s\$\d+\.length, true\)/);
+    });
+
+    test("store an array literal of struct literals, and Array.from's, leaf by leaf into the record, a new one for a new length", async () => {
+        const literal = bodyOf(await transform(system("(row) => { row[bodies] = [{ position: [1, 2, 3], mass: 4, resting: true }, { position: [5, 6, 7], mass: 8, resting: false }]; }", writing)));
+        expect(literal).toMatch(/intoArray\$\(s\$\d+, 2, true\)/);
+        expect(literal).toMatch(/elementStore\$\d+\(d\$\d+, 0, 1, 2, 3, 4, true\);/);
+        expect(literal).toMatch(/elementStore\$\d+\(d\$\d+, 1, 5, 6, 7, 8, false\);/);
+        const from = bodyOf(await transform(system("(row) => { row[bodies] = Array.from({ length: 3 }, (_, i) => ({ position: [i, 0, 0], mass: 1, resting: false })); }", writing)));
+        expect(from).not.toContain("Array.from");
+        expect(from).toMatch(/elementStore\$\d+\(d\$\d+, i\$\d+, i, 0, 0, 1, false\)/);
+        const spread = bodyOf(await transform(system("(row) => { row[bodies] = [...row[bodies], { position: [1, 2, 3], mass: 4, resting: true }]; }", writing)));
+        expect(spread).toMatch(/copyInto\$\(d\$\d+, \d+|copyInto\$\(d\$\d+, k\$\d+/);
+        expect(spread).toMatch(/elementStore\$\d+\(d\$\d+, k\$\d+, 1, 2, 3, 4, true\)/);
+    });
+
+    test("store a tuple written into a struct of an array leaf by leaf, allocating no array, Vec3's arithmetic per leaf", async () => {
+        const literal = bodyOf(await transform(system("(row) => { const values = row[bodies]; for (let i = 0; i < values.length; i++) values[i].position = [i, 2, 3]; }", writing)));
+        expect(literal).toMatch(/elementStore\$\d+\(values, i, i, 2, 3\)/);
+        expect(literal).not.toContain("[i, 2, 3]");
+        const added = bodyOf(await transform(system("(row) => { const values = row[bodies]; const d = [1, 2, 3]; for (let i = 0; i < values.length; i++) values[i].position = Vec3.add(values[i].position, d); }", writing)));
+        expect(added).not.toContain("Vec3.add");
+        expect(added).toMatch(/elementStore\$\d+\(values, i, leafRead\$\d+\(values, i\) \+ d\[0\], leafRead\$\d+\(values, i\) \+ d\[1\], leafRead\$\d+\(values, i\) \+ d\[2\]\)/);
+        const scaled = bodyOf(await transform(system("(row) => { const values = row[bodies]; for (let i = 0; i < values.length; i++) values[i].position = Vec3.scale(Vec3.negate(values[i].position), 2); }", writing)));
+        expect(scaled).not.toContain("Vec3.");
+        expect(scaled).toMatch(/elementStore\$\d+\(values, i, \(-leafRead\$\d+\(values, i\)\) \* 2,/);
     });
 });
