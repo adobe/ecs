@@ -101,19 +101,26 @@ correctness, then optimization. Remove an item once it's decided or done.
   rewriting of entities `spawnTables` and persistence do, by the element layout's entity leaves.
 - **Arrays of structs passed to functions:** a function's own reads of an element's members aren't rewritten, so passing
   an array of structs is an escape: a copy where the body only reads it, a build failure where it writes it.
-- **Arrays of numbers on the GPU, and in kernels with optional components, lookups or `up`:** kernels read the
-  elements of their own rows' arrays and resources', in JS and WASM. WGSL would need records uploaded per archetype,
-  and lookups and `up` their directories to carry handles.
+- **Arrays in kernels with optional components, lookups or `up`:** kernels read the elements of their own rows'
+  arrays and resources', in JS, WASM and WGSL. Lookups' and `up`'s directories would need to carry handles, and on the
+  GPU the pool addresses of the parent's or found row's arrays.
+- **Arrays in render systems and `ecs-gpu` views:** a render accessor of a column of arrays would give each row's
+  word address in the GPU heap's pool (`gpu.ts`, `ArrayPool`), its count then its elements, which a shader could read
+  as a polyline or mesh per entity; accessors give only struct leaves, and the pool isn't in `Gpu.layout`'s bindings'
+  terms, so nothing names it yet. A vertex layout over it would need each row's elements contiguous with their count
+  apart, or an indirect draw per row.
+- **Arrays on the GPU: what isn't held yet:** `number` (f64) elements, which WGSL has no type for; packing the whole
+  pool again whenever any row gets another array, which a sync point appending rows, or one CPU whole write, causes;
+  allocating per row in the pool would write only that row. Uploading a CPU write rewrites each changed chunk's rows'
+  arrays whole.
 - **WASM kernels over arrays of numbers vectorize nothing:** a program reading one runs a row at a time, its loops
   over elements scalar. Loops over elements of known stride could load four at a time.
 - **Writing arrays of numbers on joined threads:** only the world's thread writes them, as strings, so a system on a
   joined thread writing one is refused there. Element writes in place from another thread need only the record, but a
   whole value of another length allocates, which only the world's thread does.
-- **Arrays of numbers through aliases and imported functions:** the build reads which keys are arrays of numbers from
-  a declaration's `type` as written (`readonly F32[]`, `number[]`, `ReadonlyArray<U8>`, with `null`), so a type
-  naming one through an alias of its own isn't followed: its views reach bodies unseen, an escape neither copied nor
-  rejected. Functions the build follows a value into are the module's own; an imported one is an escape. Reading the
-  schema the input pass records, and following functions through the linker as kernels do, would close both.
+- **Arrays passed to imported functions:** functions the build follows an array's view into are the module's own; an
+  imported one is an escape, copied in a system that only reads it and a build failure in one that writes it.
+  Following functions through the linker, as kernels do, would keep views passed to them in place.
 - **Arrays of numbers in rows taken whole, `up` and lookups:** a row declared `whole: true` and `up`'s parent values
   give views the build doesn't follow; lookups' rows give copies, which allocate per read.
 - **`fill`, `reverse`, `copyWithin` and `sort` on a writing system's array:** they keep the length, but the type a

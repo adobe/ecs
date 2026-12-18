@@ -90,9 +90,12 @@ call        = Math-function | helper | lookup | command | reducer
 
 ## GPU kernels
 
-Also no lookups, change filters, commands, reductions or loops, and only 4-byte scalar values: f32,
-i32, u32, and booleans in a `"storage"` layout. Results follow WGSL where it leaves JS results indeterminate (NaN and
-infinities).
+Also no lookups, change filters, commands or reductions, and only 4-byte scalar values: f32, i32, u32, and booleans in
+a `"storage"` layout. Loops are in. Arrays of numbers and of structs are read and written as on the CPU, their
+elements of any size but 8 bytes, a boolean or narrow integer element or member included, and never given a new
+length: that fails the build. A read past an array's end is NaN, 0 for a 32-bit integer element, false for a boolean.
+Results follow WGSL where it leaves JS results indeterminate (NaN and infinities): a NaN read past the end compares
+as WGSL compares it.
 
 ## Not in the subset
 

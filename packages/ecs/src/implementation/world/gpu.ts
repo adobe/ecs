@@ -293,7 +293,7 @@ export const createGpu = (device: GPUDevice, outOfBand: OutOfBand): GpuEngine =>
         }
         if (old.offset >= 0) (freeBlocks[sizeClass(old.bytes)] ??= []).push(old.offset);
         pool.values = storage.values.slice(0, count);
-        // Kept rows' words are zeros here, which their copies, submitted first, are overwritten by: so only the rest are written.
+        // The kept rows' words in the staging are left out: their copies hold them.
         let first = -1;
         const flush = (end: number): void => {
             if (first >= 0) device.queue.writeBuffer(heap, pool.offset + first * 4, staging, first, end - first);

@@ -220,20 +220,16 @@ it("shows the Shared components chapter's kernel reading a shared component taki
     }
 });
 
-it("marks the Arrays chapter's kernels JS and WASM, saying why they have no WGSL, and shows a struct's member written alone at its offset", async () => {
+it("marks the Arrays chapter's kernels JS, WASM and WGSL, and shows a struct's member written alone at its offset", async () => {
     const { page, errors } = await open(browser, `${inject("guide")}#${slugOf("arrays")}`);
     try {
         await statusOf(page);
-        const lenses = await lensesReading(page, ["as written", "JS · WASM", "JS · WASM", "JS · WASM", "JS · WASM", "as written", "as written", "as written", "as written"]);
+        const lenses = await lensesReading(page, ["as written", "JS · WASM · WGSL", "JS · WASM · WGSL", "JS · WASM · WGSL", "JS · WASM · WGSL", "as written", "as written", "as written", "as written"]);
         expect(lenses.map(lens => lens.line.trim().slice(0, 30))).toEqual([
             "const spawn = System.create(({", "const halve = System.create({ ", "const soften = System.create({", "const widen = System.create({ ",
             "const delay = System.create({ ", "const extend = System.create({",
             "const report = System.create({", "const keep = System.create({ r", "const listen = System.create({",
         ]);
-        await (await chipOf(page, "soften")).hover();
-        const tip = page.locator("guide-editor .cm-system-tip");
-        await tip.waitFor();
-        expect(await tip.textContent()).toContain("WGSL: not compiled");
         await (await chipOf(page, "halve")).click();
         await page.waitForFunction(() => document.querySelector("guide-compiled")?.shadowRoot?.querySelector(".cm-content")?.textContent?.includes("(func $run") === true);
         const [halve] = await expandedOf(page);
@@ -277,6 +273,16 @@ it("marks the Arrays chapter's kernels JS and WASM, saying why they have no WGSL
         const delay = (await expandedOf(page)).find(item => item.name === "delay")?.code ?? "";
         expect(delay).not.toContain(".map(");
         expect(delay).toMatch(/a0\[i\]\.views\[lw\d+\]\[k_\d+ \* ls\d+ \+ lo\d+\] = -/);
+        // In WGSL: the gain's word in the row's record, its count first, at the element's stride and the member's offset.
+        await page.locator("guide-compiled li[data-key$='#soften'] [role=tab][data-backend=wgsl]").click();
+        await page.waitForFunction(() => {
+            const editor = document.querySelector("guide-compiled")?.shadowRoot?.querySelector("li[data-key$='#soften'] .cm-editor");
+            for (let at = editor?.parentElement ?? null; at !== null; at = at.parentElement) at.scrollTop = at.scrollHeight;
+            const scroller = editor?.querySelector(".cm-scroller");
+            if (scroller instanceof HTMLElement) scroller.scrollTop = scroller.scrollHeight / 2;
+            editor?.scrollIntoView({ block: "center" });
+            return /memory\[a0 \+ 1u \+ bitcast<u32>\(\w+\) \* 5u \+ 1u\] = /.test(editor?.querySelector(".cm-content")?.textContent ?? "");
+        });
         expect(errors).toEqual([]);
     } finally {
         await page.close();

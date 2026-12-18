@@ -1,7 +1,7 @@
 // © 2026 Adobe. MIT License. See /LICENSE for details.
 import { describe, expect, test } from 'vitest';
 import { parseAst } from 'vite';
-import { augmentationInsertions, registeredReductionsIn } from './augmentations.js';
+import { augmentationInsertions, declaredArrayKinds, registeredReductionsIn } from './augmentations.js';
 import { insertInto } from './source-map.js';
 import { hostOf } from './type-host.test-helper.js';
 import { moduleOf } from './type-schemas.js';
@@ -461,5 +461,19 @@ describe("registeredReductionsIn", () => {
         expect(read(`const t = 1; d(t, "resource", { reduce: "+" });`)).toEqual({});
         expect(read(`const t = Symbol(); d(t, "component", { reduce: "+" }); d(t, "trait");`)).toEqual({});
         expect(read(`const t = Symbol(); m.set(t, { kind: "component", declaration: { reduce: "+" } });`)).toEqual({});
+    });
+});
+
+describe("declaredArrayKinds", () => {
+    test("reads arrays of numbers and of structs through aliases of their own and imported ones", async () => {
+        const code = `${header}${keys("levels", "trail", "points", "names")}type Levels = readonly F32[];
+type Point = { readonly at: Vec3; readonly weight: F32 };
+import type { Path } from "./path.js";
+declare module "@adobe/ecs" {
+    interface Components { [levels]: { type: Levels }; [trail]: { type: Path | null }; [points]: { type: ReadonlyArray<Point> }; [names]: { type: readonly string[] } }
+}`;
+        const host = hostOf({ "/src/path.ts": `import type { Vec3 } from "@adobe/ecs";\nexport type Path = readonly Vec3[];\n` });
+        const kinds = await declaredArrayKinds(moduleOf("/src/keys.ts", code, host.parse(code, "/src/keys.ts")), host);
+        expect([...kinds]).toEqual([["levels", "numbers"], ["trail", "structs"], ["points", "structs"]]);
     });
 });
