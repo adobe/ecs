@@ -1,7 +1,7 @@
 // © 2026 Adobe. MIT License. See /LICENSE for details.
-import type { F32, Vec3 } from "../interface/math/index.js";
 import { workers } from "../interface/resources/workers.js";
-import { System } from "../interface/system/system.js";
+// Vec3 from the package, as an app imports it with System, so the build reads its arithmetic per number.
+import { System, Vec3, type F32 } from "../index.js";
 import type { World } from "../interface/world/world.js";
 import { createWorld, join } from "../implementation/index.js";
 import type { Benchmark } from "./benchmark.js";
@@ -59,6 +59,19 @@ const lowerWritten = System.create({ kernel: false, components: { with: [trail] 
 /** The same, replacing the array whole. */
 const lowerWhole = System.create({ kernel: false, components: { with: [trail] } }, row => {
     row[trail] = row[trail].map((point): Vec3 => [point[0], point[1], point[2] * 0.5 + 1]);
+});
+/** The same, replaced whole by a map as a kernel. */
+const lowerWholeKernel = System.create({ kernel: true, components: { with: [trail] } }, row => {
+    row[trail] = row[trail].map((point): Vec3 => [point[0], point[1], point[2] * 0.5 + 1]);
+});
+/** Each point scaled as a Vec3, `points[i] = Vec3.scale(points[i], 0.5)`: as a kernel, and as written. */
+const scalePointsKernel = System.create({ kernel: true, components: { with: [trail] } }, row => {
+    const points = row[trail];
+    for (let i = 0; i < points.length; i++) points[i] = Vec3.scale(points[i], 0.5);
+});
+const scalePointsWritten = System.create({ kernel: false, components: { with: [trail] } }, row => {
+    const points = row[trail];
+    for (let i = 0; i < points.length; i++) points[i] = Vec3.scale(points[i], 0.5);
 });
 /** The same points held as an object, replaced whole, as an object is. */
 const lowerBoxed = System.create({ kernel: false, components: { with: [boxedTrail] } }, row => {
@@ -120,6 +133,10 @@ const scaleInPlace = System.create({ kernel: false, components: { with: [samples
 });
 /** The same scale, replacing the value whole. */
 const scaleWhole = System.create({ kernel: false, components: { with: [samples] } }, row => {
+    row[samples] = row[samples].map(value => value * 0.5 + 1);
+});
+/** The same, as a kernel. */
+const scaleWholeKernel = System.create({ kernel: true, components: { with: [samples] } }, row => {
     row[samples] = row[samples].map(value => value * 0.5 + 1);
 });
 /** The same scale of the numbers held as an object, replaced whole, as an object is. */
@@ -284,12 +301,57 @@ export const numberArrayBenchmarks: readonly Benchmark[] = [
     },
     {
         name: "struct array replace 10K",
-        operation: "The same lowering, giving the array a whole new value, `row[trail] = row[trail].map(…)`: its elements copied out, mapped, and copied in.",
+        operation: "The same lowering, giving the array a whole new value, `row[trail] = row[trail].map(…)`: the build fuses it into one loop reading each point's leaves and storing the new ones in place.",
         per: "rows",
         n: rows,
         typical: [1, 10_000],
-        best: { bytes: 576, basis: "16 new 3-number arrays of 8-byte numbers, read from and written into the row's 16 12-byte elements." },
+        best: { bytes: 384, basis: "The row's 16 12-byte elements, read and written in place." },
         run: () => measureTrails(lowerWhole),
+    },
+    {
+        name: "struct array replace kernel 10K",
+        operation: "The same map replacing the array whole, as a kernel, in WASM: a loop loading and storing each leaf in place.",
+        per: "rows",
+        n: rows,
+        typical: [1, 10_000],
+        best: { bytes: 384, basis: "The row's 16 12-byte elements, read and written in place." },
+        run: () => measureTrails(lowerWholeKernel),
+    },
+    {
+        name: "struct array replace kernel 10K js",
+        operation: "The same kernel as JS.",
+        per: "rows",
+        n: rows,
+        typical: [1, 10_000],
+        best: { bytes: 384, basis: "The row's 16 12-byte elements, read and written in place." },
+        run: () => measureTrails(lowerWholeKernel, false),
+    },
+    {
+        name: "struct array Vec3 write 10K",
+        operation: "Each of a row's 16 points scaled as a Vec3, `points[i] = Vec3.scale(points[i], 0.5)`, as written: the build stores each number of the product as its leaf, making no array.",
+        per: "rows",
+        n: rows,
+        typical: [1, 10_000],
+        best: { bytes: 384, basis: "The row's 16 12-byte elements, read and written in place." },
+        run: () => measureTrails(scalePointsWritten),
+    },
+    {
+        name: "struct array Vec3 write kernel 10K",
+        operation: "The same as a kernel, in WASM: the point's leaves loaded into locals, scaled, and stored.",
+        per: "rows",
+        n: rows,
+        typical: [1, 10_000],
+        best: { bytes: 384, basis: "The row's 16 12-byte elements, read and written in place." },
+        run: () => measureTrails(scalePointsKernel),
+    },
+    {
+        name: "struct array Vec3 write kernel 10K js",
+        operation: "The same kernel as JS.",
+        per: "rows",
+        n: rows,
+        typical: [1, 10_000],
+        best: { bytes: 384, basis: "The row's 16 12-byte elements, read and written in place." },
+        run: () => measureTrails(scalePointsKernel, false),
     },
     {
         name: "object struct array replace 10K",
@@ -302,12 +364,30 @@ export const numberArrayBenchmarks: readonly Benchmark[] = [
     },
     {
         name: "array replace 10K",
-        operation: "The same scale written as a new array for every row, `row[samples] = row[samples].map(...)`, copied into the elements it has.",
+        operation: "The same scale written as a new array for every row, `row[samples] = row[samples].map(...)`: the build fuses it into one loop over the typed array, in place.",
         per: "rows",
         n: rows,
         typical: [1, 10_000],
-        best: { bytes: 192, basis: "A new array of 16 8-byte numbers, copied into the row's 16 4-byte elements." },
+        best: { bytes: 128, basis: "The row's 16 4-byte elements, read and written in place." },
         run: () => measure(scaleWhole, "array replace 10K", false),
+    },
+    {
+        name: "array replace kernel 10K",
+        operation: "The same map replacing the array whole, as a kernel, in WASM: a loop over its elements in place.",
+        per: "rows",
+        n: rows,
+        typical: [1, 10_000],
+        best: { bytes: 128, basis: "The row's 16 4-byte elements, read and written in place." },
+        run: () => measure(scaleWholeKernel, "array replace kernel 10K", false),
+    },
+    {
+        name: "array replace kernel 10K js",
+        operation: "The same kernel as JS.",
+        per: "rows",
+        n: rows,
+        typical: [1, 10_000],
+        best: { bytes: 128, basis: "The row's 16 4-byte elements, read and written in place." },
+        run: () => measure(scaleWholeKernel, "array replace kernel 10K js", false, "world", false),
     },
     {
         name: "object array replace 10K",

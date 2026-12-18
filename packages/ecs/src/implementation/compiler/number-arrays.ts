@@ -256,7 +256,7 @@ export const arrayUsesOf = (
         if (known !== undefined) return known;
         const name = names.site(base);
         const member = path.map(item => `[${JSON.stringify(item)}]`).join("");
-        sites.push(`function ${name}(v, i) { if (typeof v?.leaf !== "function") return v[i]${member}; let l = ${name}.l; if (l === undefined || l.items !== v.items) l = ${name}.l = v.leaf(${JSON.stringify(path)}); return l.read(v, i); }`);
+        sites.push(`function ${name}(v, i) { let l = ${name}.l; if (l === undefined || l.items !== v?.items) { if (typeof v?.leaf !== "function") return v[i]${member}; l = ${name}.l = v.leaf(${JSON.stringify(path)}); } return l.read(v, i); }`);
         readSites.set(key, name);
         return name;
     };
@@ -264,7 +264,7 @@ export const arrayUsesOf = (
     const storeSite = (path: Path): string => {
         const name = names.site("leafStore$");
         const member = path.map(item => `[${JSON.stringify(item)}]`).join("");
-        sites.push(`function ${name}(v, i, x) { if (typeof v?.leaf !== "function") return v[i]${member} = x; let l = ${name}.l; if (l === undefined || l.items !== v.items) l = ${name}.l = v.leaf(${JSON.stringify(path)}); return l.write(v, i, x); }`);
+        sites.push(`function ${name}(v, i, x) { let l = ${name}.l; if (l === undefined || l.items !== v?.items) { if (typeof v?.leaf !== "function") return v[i]${member} = x; l = ${name}.l = v.leaf(${JSON.stringify(path)}); } return l.write(v, i, x); }`);
         return name;
     };
     /**
@@ -275,9 +275,9 @@ export const arrayUsesOf = (
         const name = names.site("elementStore$");
         const member = base.map(item => `[${JSON.stringify(item)}]`).join("");
         const parameters = paths.map((_, k) => `x${k}`);
-        sites.push(`function ${name}(v, i, ${parameters.join(", ")}) { if (typeof v?.leaf !== "function") { v[i]${member} = ${literalOf(paths.map(path => path.slice(base.length)), parameters)}; return; } `
-            + `let l = ${name}.l; if (l === undefined || l[0].items !== v.items) l = ${name}.l = [${paths.map(path => `v.leaf(${JSON.stringify(path)})`).join(", ")}]; `
-            + `${parameters.map((parameter, k) => `l[${k}].write(v, i, ${parameter});`).join(" ")} }`);
+        sites.push(`function ${name}(v, i, ${parameters.join(", ")}) { let w = ${name}.w; if (w === undefined || w.items !== v?.items) { `
+            + `if (typeof v?.writer !== "function") { v[i]${member} = ${literalOf(paths.map(path => path.slice(base.length)), parameters)}; return; } w = ${name}.w = v.writer(${JSON.stringify(paths)}); } `
+            + `w.write(v, i, ${parameters.join(", ")}); }`);
         return name;
     };
 

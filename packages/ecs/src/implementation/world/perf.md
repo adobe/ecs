@@ -457,6 +457,11 @@ The component rules (`rules/component.x.ts.md`) rest on these, WASM, one thread,
 
 ## Tried and not kept
 
+- **A whole value written into a struct of an array, or a fused map's element, stored leaf by leaf through each leaf's
+  own write,** three calls with an index check each for a `Vec3`: `struct array replace 10K` 204 ns a row and
+  `struct array Vec3 write 10K` 196 ns. One generated writer per site and layout, checking the index once and storing
+  every leaf at its view and offset, took them to 106 and 98; testing the site's cached layout before `typeof v.leaf`,
+  so a `StructArray` skips that test, to 92 and 88.
 - **WASM kernels over arrays of numbers reading each row's handle at every element, with an f64 loop counter:**
   `array sum kernel 10K` 9.6 ns a row and `array write in place kernel 10K` 14.1, slower than the JS kernel (6.8 and
   9.0) and the body as written (7.2 and 9.8). Setting each array's first element's address and length once a row took

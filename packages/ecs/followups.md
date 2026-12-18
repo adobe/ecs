@@ -87,9 +87,16 @@ correctness, then optimization. Remove an item once it's decided or done.
 - **Resources `spawnTables` sets in a run's changes:** a run asked for its changes reports the resources its systems
   declare they write or reduce into; one a body sets through `commands.spawnTables(tables, { resources })` isn't
   among them.
-- **Arrays of structs in kernels: resources', and members read whole:** a kernel reads its rows' arrays of structs
-  by leaf; a resource's, and a member used whole (`Vec3.add(points[i], d)`), run the system as written. The kernel
-  compiler would take an element's shape from its layout, which registration knows and the build may not.
+- **Arrays of structs in kernels: elements copied whole, and other whole values:** a kernel holds an element or member
+  whole as the leaves the body reads of it, so one copied whole without naming its members, `points[i] = points[j]`,
+  fails at registration; it would need the element's shape, from its layout, which registration knows and the build
+  may not. A kernel replaces an array whole only by a same-length map of itself reading no other element; literals,
+  `Array.from` and spreads run the system as written, where the build fills storage straight from them.
+- **Whole values written as written: more of their sources:** the build reads a tuple or struct literal, a map's
+  element's members and `Vec2`/`Vec3`/`Vec4`'s componentwise arithmetic per number; any other function returning a
+  vector (`Vec3.cross`, `Quat` and matrix functions, a module's own) makes its array, and a member read whole as a
+  part of a mapped element (`pan: hit.pan`) is a copy. Reading the package's functions' bodies, as kernels do, would
+  cover them.
 - **Arrays of structs holding entities:** they stay objects. Records would need references' despawn rules and the
   rewriting of entities `spawnTables` and persistence do, by the element layout's entity leaves.
 - **Arrays of structs passed to functions:** a function's own reads of an element's members aren't rewritten, so passing

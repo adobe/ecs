@@ -31,6 +31,47 @@ export const structLeafOf = (items: LinearLayout, path: Path): StructLeaf => {
     return leaf;
 };
 
+/** Several leaves, or parts, of an element written at once, each given as an argument: a whole value's, stored with none made. */
+export type StructWriter = {
+    readonly items: LinearLayout;
+    readonly write: (array: StructArray, index: number, ...values: unknown[]) => void;
+};
+
+/** By element layout, its writers by their paths, made once. */
+const writersByItems = new WeakMap<LinearLayout, Map<string, StructWriter>>();
+
+/**
+ * How the members at `paths` of elements laid out as `items` are written at once: where each is a leaf, one generated
+ * function checking the index once and storing each argument at its view and offset; else each through its leaf.
+ */
+export const structWriterOf = (items: LinearLayout, paths: readonly Path[]): StructWriter => {
+    let byPaths = writersByItems.get(items);
+    if (byPaths === undefined) writersByItems.set(items, byPaths = new Map());
+    const key = JSON.stringify(paths);
+    const known = byPaths.get(key);
+    if (known !== undefined) return known;
+    const leaves = paths.map(path => items.leaves.find(candidate => samePath(candidate.path, path)));
+    let writer: StructWriter | null = null;
+    if (generating && leaves.every(leaf => leaf !== undefined)) {
+        const parameters = paths.map((_, k) => `x${k}`);
+        const stores = leaves.map((leaf, k) => leaf === undefined ? "" : `a.views.${leaf.view}[i * ${leaf.unitStride} + ${leaf.unitOffset}] = ${leaf.scalar === "boolean" ? `x${k} ? 1 : 0` : `x${k}`};`);
+        try {
+            // The factory returns the write its body makes, of only numbers and views' names.
+            const write: StructWriter["write"] = new Function(`return (a, i, ${parameters.join(", ")}) => { if ((i >>> 0) !== i || i >= a.length) return; ${stores.join(" ")} };`)();
+            writer = { items, write };
+        }
+        catch {
+            generating = false;
+        }
+    }
+    if (writer === null) {
+        const each = paths.map(path => structLeafOf(items, path));
+        writer = { items, write: (array, index, ...values) => each.forEach((leaf, k) => leaf.write(array, index, values[k])) };
+    }
+    byPaths.set(key, writer);
+    return writer;
+};
+
 /** The element at `index` of an array of `length`, an integer from 0 below it, else -1. */
 const elementIndex = (index: number, length: number): number => (index >>> 0) === index && index < length ? index : -1;
 
@@ -125,6 +166,10 @@ export class StructArray {
     /** How a member at `path` of every element reads and writes, `[]` the element whole. */
     leaf(path: Path): StructLeaf {
         return structLeafOf(this.items, path);
+    }
+    /** How the members at `paths` of its elements are written at once, each given as an argument. */
+    writer(paths: readonly Path[]): StructWriter {
+        return structWriterOf(this.items, paths);
     }
     /** Where its elements start in their buffer, which a WASM kernel addresses a resource's at. */
     get byteOffset(): number {

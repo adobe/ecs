@@ -224,9 +224,10 @@ it("marks the Arrays chapter's kernels JS and WASM, saying why they have no WGSL
     const { page, errors } = await open(browser, `${inject("guide")}#${slugOf("arrays")}`);
     try {
         await statusOf(page);
-        const lenses = await lensesReading(page, ["as written", "JS · WASM", "JS · WASM", "as written", "as written", "as written", "as written"]);
+        const lenses = await lensesReading(page, ["as written", "JS · WASM", "JS · WASM", "JS · WASM", "JS · WASM", "as written", "as written", "as written", "as written"]);
         expect(lenses.map(lens => lens.line.trim().slice(0, 30))).toEqual([
-            "const spawn = System.create(({", "const halve = System.create({ ", "const soften = System.create({", "const extend = System.create({",
+            "const spawn = System.create(({", "const halve = System.create({ ", "const soften = System.create({", "const widen = System.create({ ",
+            "const delay = System.create({ ", "const extend = System.create({",
             "const report = System.create({", "const keep = System.create({ r", "const listen = System.create({",
         ]);
         await (await chipOf(page, "soften")).hover();
@@ -261,6 +262,21 @@ it("marks the Arrays chapter's kernels JS and WASM, saying why they have no WGSL
         const soften = (await expandedOf(page)).find(item => item.name === "soften")?.code ?? "";
         // The member's view of each row's array, at the element's stride and the member's offset: one load and one store.
         expect(soften).toMatch(/a0\[i\]\.views\[lw0\]\[i_0 \* ls0 \+ lo0\] = a0\[i\]\.views\[lw0\]\[i_0 \* ls0 \+ lo0\] \/ 2;/);
+        // A map replacing the array whole: a loop storing each member of each element in place, the Vec3 negated per number.
+        await (await chipOf(page, "delay")).click();
+        await page.waitForFunction(() => [...document.querySelector("guide-compiled")?.shadowRoot?.querySelectorAll("li:has(.details) .name") ?? []].some(name => name.textContent === "delay"));
+        await page.locator("guide-compiled li[data-key$='#delay'] [role=tab][data-backend=js]").click();
+        await page.waitForFunction(() => {
+            const editor = document.querySelector("guide-compiled")?.shadowRoot?.querySelector("li[data-key$='#delay'] .cm-editor");
+            for (let at = editor?.parentElement ?? null; at !== null; at = at.parentElement) at.scrollTop = at.scrollHeight;
+            const scroller = editor?.querySelector(".cm-scroller");
+            if (scroller instanceof HTMLElement) scroller.scrollTop = scroller.scrollHeight;
+            editor?.scrollIntoView({ block: "end" });
+            return /views\[lw4\]\[k_\d+/.test(editor?.querySelector(".cm-content")?.textContent ?? "");
+        });
+        const delay = (await expandedOf(page)).find(item => item.name === "delay")?.code ?? "";
+        expect(delay).not.toContain(".map(");
+        expect(delay).toMatch(/a0\[i\]\.views\[lw\d+\]\[k_\d+ \* ls\d+ \+ lo\d+\] = -/);
         expect(errors).toEqual([]);
     } finally {
         await page.close();
