@@ -87,10 +87,11 @@ correctness, then optimization. Remove an item once it's decided or done.
 - **Resources `spawnTables` sets in a run's changes:** a run asked for its changes reports the resources its systems
   declare they write or reduce into; one a body sets through `commands.spawnTables(tables, { resources })` isn't
   among them.
-- **Arrays of numbers in kernels:** a kernel reading an array of numbers fails the build, and a body tried as one runs
-  as written. Kernels would read each row's handle, then its record's length and elements, with a bounds check that
-  drops writes past the end, as a typed array does, elided where a loop's bound is the array's `length`; WGSL would
-  need records uploaded per archetype.
+- **Arrays of numbers on the GPU, and in kernels with optional components, lookups or `up`:** kernels read the
+  elements of their own rows' arrays and resources', in JS and WASM. WGSL would need records uploaded per archetype,
+  and lookups and `up` their directories to carry handles.
+- **WASM kernels over arrays of numbers vectorize nothing:** a program reading one runs a row at a time, its loops
+  over elements scalar. Loops over elements of known stride could load four at a time.
 - **Writing arrays of numbers on joined threads:** only the world's thread writes them, as strings, so a system on a
   joined thread writing one is refused there. Element writes in place from another thread need only the record, but a
   whole value of another length allocates, which only the world's thread does.

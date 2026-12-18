@@ -16,6 +16,7 @@ update      = ("++" | "--") target | target ("++" | "--")
 if          = "if (" expression ")" statement ["else" statement]
 loop        = "for (" [declaration | assignment] ";" [expression] ";" [assignment | update] ")" statement
             | "while (" expression ")" statement | "do" statement "while (" expression ")"
+            | "for (" ("const" | "let") pattern "of" array ")" statement        // an array of numbers' elements
 return      = "return"                        // ends the current row
 expression  = literal | identifier | tuple | struct | unary | binary | logical | conditional | member | call
 literal     = number | boolean | "null" | "undefined" | "NaN" | "Infinity"
@@ -40,6 +41,11 @@ call        = Math-function | helper | lookup | command | reducer
 - **`row[component]`** reads a component in `components.read` or `components.write`, and writes one in
   `components.write`, always whole. `row.entity` is the row's entity. A shared component is read only, as its row's
   archetype's value, which each call takes as a parameter; never optional, nor through a lookup or `up`.
+- **Arrays of numbers,** `row[component]` and `context.resources[resource]` declared `readonly F32[]` and the rest,
+  are read by element, `a[i]`, by `length`, and by `for…of`, and written by element, `a[i] = x`, where `components.write`
+  lists the component (the build infers it): never whole, which runs the system as written. A `const` may hold one.
+  An index the compiler can't prove one of its elements is checked: a read past the end is NaN, a write dropped. A
+  kernel reading one has no optional components, and reads none through a lookup or `up`.
 - **`context.resources[resource]`** reads a resource in `resources.read`, and `context.input` the system's input.
   Kernels don't write resources; they reduce into them.
 - **Declarations list exactly what the body uses.** Every component in `components.read`, `components.write` and a

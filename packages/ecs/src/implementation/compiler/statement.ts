@@ -136,6 +136,10 @@ const invariant = (node: Node, scope: Scope): IrExpression | null => {
     return found !== undefined && !found.mutable && found.value.kind === "scalar" ? found.value.expression : null;
 };
 
+/** A counter's step, `i = i + k`, as `(i + k) | 0`, which WASM keeps in an i32; any other statement as it is. */
+const int32Step = (item: Out[number], counter: number): Out[number] => typeof item === "function" || item.kind !== "set" || item.local !== counter ? item
+    : { ...item, value: { kind: "binary", operator: "|", left: item.value, right: number(0) } };
+
 /**
  * `for (const x of a)` over an array of numbers: a loop over its indexes, each element read without a check, as every
  * index below its length is one of its indexes.
@@ -163,7 +167,7 @@ const forOf = (node: ForOfStatement, array: ArraySource, scope: Scope, out: Out)
             body: [
                 { kind: "branchIf", label: exit, test: not({ kind: "binary", operator: "<", left: local(index), right: { kind: "arrayLength", array } }) },
                 { kind: "block", label: next, body },
-                set(unit, index, { kind: "binary", operator: "+", left: local(index), right: number(1) }, undefined),
+                set(unit, index, { kind: "binary", operator: "|", left: { kind: "binary", operator: "+", left: local(index), right: number(1) }, right: number(0) }, undefined),
                 { kind: "branch", label: repeat },
             ],
         }],
@@ -197,6 +201,9 @@ const loop = (node: ForStatement | WhileStatement | DoWhileStatement, scope: Sco
         inBody.facts.push(...facts);
         statement(node.body, inBody, body);
         if (node.type === "ForStatement" && node.update) expressionStatement(node.update, within, tail);
+        // A counter below an array's length, fewer than 2^31, steps as a 32-bit integer.
+        const counted = facts.find(fact => fact.array !== null);
+        if (counted !== undefined) for (let k = 0; k < tail.length; k++) tail[k] = int32Step(tail[k], counted.local);
         if (node.type === "DoWhileStatement") test(node.test, exit, within, tail);
         target.push({
             kind: "block", label: exit, body: [{

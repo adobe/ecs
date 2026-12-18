@@ -26,10 +26,37 @@ const length = 16;
 const valuesOf = (row: number): number[] => Array.from({ length }, (_, i) => row + i / length);
 
 const seed = System.create({}, ({ commands }, input: { readonly count: number }) => {
-    for (let i = 0; i < input.count; i++) commands.spawn([samples, boxed])({ [samples]: valuesOf(i), [boxed]: { samples: valuesOf(i) } });
+    for (let i = 0; i < input.count; i++) commands.spawn([samples, boxed, sums])({ [samples]: valuesOf(i), [boxed]: { samples: valuesOf(i) }, [sums]: 0 });
 });
 
 let total = 0;
+
+/** A sum a kernel writes per row, so its reads are kept. */
+const sums = Symbol("numberArrays/sums");
+declare module "@adobe/ecs" {
+    export interface Components {
+        [sums]: { type: number };
+    }
+}
+
+/** Sums each row's elements into `sums`: as a kernel, in WASM or JS, and as written. */
+const sumKernel = System.create({ kernel: true, components: { with: [samples, sums] } }, row => {
+    const values = row[samples];
+    let sum = 0;
+    for (let i = 0; i < values.length; i++) sum += values[i];
+    row[sums] = sum;
+});
+const sumWritten = System.create({ kernel: false, components: { with: [samples, sums] } }, row => {
+    const values = row[samples];
+    let sum = 0;
+    for (let i = 0; i < values.length; i++) sum += values[i];
+    row[sums] = sum;
+});
+/** Scales each element in place: as a kernel and as written. */
+const scaleKernel = System.create({ kernel: true, components: { with: [samples] } }, row => {
+    const values = row[samples];
+    for (let i = 0; i < values.length; i++) values[i] = values[i] * 0.5 + 1;
+});
 
 const readArray = System.create({ readonly: true, components: { with: [samples] } }, row => {
     const values = row[samples];
@@ -44,22 +71,22 @@ const readBoxed = System.create({ readonly: true, components: { with: [boxed] } 
     total += sum;
 });
 /** Scales every element in place, which marks the row changed once. */
-const scaleInPlace = System.create({ components: { with: [samples] } }, row => {
+const scaleInPlace = System.create({ kernel: false, components: { with: [samples] } }, row => {
     const values = row[samples];
     for (let i = 0; i < values.length; i++) values[i] = values[i] * 0.5 + 1;
 });
 /** The same scale, replacing the value whole. */
-const scaleWhole = System.create({ components: { with: [samples] } }, row => {
+const scaleWhole = System.create({ kernel: false, components: { with: [samples] } }, row => {
     row[samples] = row[samples].map(value => value * 0.5 + 1);
 });
 /** The same scale of the numbers held as an object, replaced whole, as an object is. */
-const scaleBoxed = System.create({ components: { with: [boxed] } }, row => {
+const scaleBoxed = System.create({ kernel: false, components: { with: [boxed] } }, row => {
     row[boxed] = { samples: row[boxed].samples.map(value => value * 0.5 + 1) };
 });
 
-/** A seeded world, with a joined thread on this one when `shared`, which keeps records of its arrays. */
-const seeded = async (shared = false): Promise<{ readonly world: World; readonly remote: World | null; readonly dispose: () => Promise<void> }> => {
-    const world = createWorld({ [workers]: 0 });
+/** A seeded world, with a joined thread on this one when `shared`; its kernels in WASM unless `wasm` is false. */
+const seeded = async (shared = false, wasm = true): Promise<{ readonly world: World; readonly remote: World | null; readonly dispose: () => Promise<void> }> => {
+    const world = createWorld({ [workers]: 0 }, { wasm });
     let remote: World | null = null;
     if (shared) {
         const channel = new MessageChannel();
@@ -83,8 +110,8 @@ const check = (condition: boolean, message: string): void => {
 };
 
 /** The fastest run of `system` over the seeded rows, on the joined thread when `on` says so. */
-const measure = async (system: System, name: string, shared: boolean, on: "world" | "joined" = "world"): Promise<number> => {
-    const { world, remote, dispose } = await seeded(shared);
+const measure = async (system: System, name: string, shared: boolean, on: "world" | "joined" = "world", wasm = true): Promise<number> => {
+    const { world, remote, dispose } = await seeded(shared, wasm);
     const runner = on === "joined" && remote !== null ? remote : world;
     const best = await fastest(() => runner.run(system));
     total = 0;
@@ -139,6 +166,51 @@ export const numberArrayBenchmarks: readonly Benchmark[] = [
         typical: [1, 10_000],
         best: { bytes: 128, basis: "A row's 16 4-byte elements, read and written." },
         run: () => measure(scaleInPlace, "array write in place 10K joined", true),
+    },
+    {
+        name: "array sum kernel 10K",
+        operation: "A kernel summing each row's 16 f32s into a number, in WASM, reading the elements of each row's record without a check, its loop bounded by the length.",
+        per: "rows",
+        n: rows,
+        typical: [100, 100_000],
+        best: { bytes: 76, basis: "A row's 4-byte handle, its 16 4-byte elements and its 8-byte sum." },
+        run: () => measure(sumKernel, "array sum kernel 10K", false),
+    },
+    {
+        name: "array sum kernel 10K js",
+        operation: "The same kernel as JS, as it runs where WASM can't: each row's typed array, indexed directly.",
+        per: "rows",
+        n: rows,
+        typical: [100, 100_000],
+        best: { bytes: 72, basis: "A row's 16 4-byte elements and its 8-byte sum." },
+        run: () => measure(sumKernel, "array sum kernel 10K js", false, "world", false),
+    },
+    {
+        name: "array sum as written 10K",
+        operation: "The same body as written, `kernel: false`, through the row's accessors, as `array sum kernel 10K` measures against.",
+        per: "rows",
+        n: rows,
+        typical: [100, 100_000],
+        best: { bytes: 72, basis: "A row's 16 4-byte elements and its 8-byte sum." },
+        run: () => measure(sumWritten, "array sum as written 10K", false),
+    },
+    {
+        name: "array write in place kernel 10K",
+        operation: "`array write in place 10K` as a kernel, in WASM: each row's elements scaled in its record, the row stamped changed once.",
+        per: "rows",
+        n: rows,
+        typical: [1, 10_000],
+        best: { bytes: 128, basis: "A row's 16 4-byte elements, read and written." },
+        run: () => measure(scaleKernel, "array write in place kernel 10K", false),
+    },
+    {
+        name: "array write in place kernel 10K js",
+        operation: "The same kernel as JS.",
+        per: "rows",
+        n: rows,
+        typical: [1, 10_000],
+        best: { bytes: 128, basis: "A row's 16 4-byte elements, read and written." },
+        run: () => measure(scaleKernel, "array write in place kernel 10K js", false, "world", false),
     },
     {
         name: "array replace 10K",

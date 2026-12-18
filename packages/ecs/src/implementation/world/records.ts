@@ -311,6 +311,8 @@ export const writeArray = (column: ArrayColumn, row: number, value: unknown): vo
         if (old !== value) Reflect.apply(Reflect.get(old, "set"), old, [value]);
         return;
     }
+    // Kernels index elements with 32-bit integers.
+    if (value.length >= 2 ** 31) throw new Error(`An array of numbers holds fewer than 2^31 elements, not ${value.length}.`);
     const element = elementOf(column);
     if (strings === null) {
         column.values[row] = ownArray(value, element);

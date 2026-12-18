@@ -1900,15 +1900,64 @@ export const generateWasmOrReason = (
         address(column);
         code.push(op.i32Load, 2, ...unsigned(columnOffset(column)), op.i32Const, 3, op.i32Shl);
     };
+    /** By array column, the i32 locals holding its row's first element's address and its length, set once a row. */
+    const rowArrays = new Map<number, { readonly base: number; readonly length: number }>();
+    /** Sets each array column's row's first element's address and length into its locals, once a row, before its body. */
+    const setRowArrays = (): void => {
+        const used = new Set<number>();
+        const visit = (expression: Expression): void => {
+            if ((expression.kind === "arrayElement" || expression.kind === "arrayLength") && expression.array.kind === "column") used.add(expression.array.column);
+            switch (expression.kind) {
+                case "unary": return visit(expression.operand);
+                case "binary": case "logical": visit(expression.left); visit(expression.right); return;
+                case "conditional": visit(expression.test); visit(expression.consequent); visit(expression.alternate); return;
+                case "math": return expression.arguments.forEach(visit);
+                case "resourceElement": case "arrayElement": return visit(expression.element);
+                default: return;
+            }
+        };
+        const walk = (statements: readonly Statement[]): void => {
+            for (const statement of statements) {
+                switch (statement.kind) {
+                    case "set": case "store": visit(statement.value); break;
+                    case "resourceStore": visit(statement.element); visit(statement.value); break;
+                    case "arrayStore":
+                        if (statement.array.kind === "column") used.add(statement.array.column);
+                        visit(statement.element);
+                        visit(statement.value);
+                        break;
+                    case "if": visit(statement.test); walk(statement.consequent); walk(statement.alternate); break;
+                    case "block": case "loop": walk(statement.body); break;
+                    case "branchIf": visit(statement.test); break;
+                    default: break;
+                }
+            }
+        };
+        walk(program.body);
+        rowArrays.clear();
+        for (const column of used) {
+            const base = scratch(i32Type);
+            const length = scratch(i32Type);
+            arrayBase({ kind: "column", column });
+            code.push(op.localSet, ...unsigned(base));
+            arrayLengthOf({ kind: "column", column });
+            code.push(op.localSet, ...unsigned(length));
+            rowArrays.set(column, { base, length });
+        }
+    };
     /** Leaves, as an i32, the address of an array of numbers' first element: its record's, past its two words, or a resource's in-place view's. */
     const arrayBase = (array: ArraySource): void => {
         if (array.kind === "resource") return arrayParameter(array.index, "byteOffset");
+        const row = rowArrays.get(array.column);
+        if (row !== undefined) return void code.push(op.localGet, ...unsigned(row.base));
         arrayRecord(array.column);
         code.push(op.i32Const, 8, op.i32Add);
     };
     /** Leaves, as an i32, how many elements an array of numbers has: its record's bytes over its elements', or a resource's in-place view's length. */
     const arrayLengthOf = (array: ArraySource): void => {
         if (array.kind === "resource") return arrayParameter(array.index, "length");
+        const row = rowArrays.get(array.column);
+        if (row !== undefined) return void code.push(op.localGet, ...unsigned(row.length));
         arrayRecord(array.column);
         code.push(op.i32Load, 2, 0);
         const { align } = elementAccess[arrayNames[arrayElementView(array)]];
@@ -5294,7 +5343,9 @@ export const generateWasmOrReason = (
                 // Each column's element address once a row, rather than at every read and store.
                 if (!stepped) setAddresses();
                 for (const { column, own } of addressLocals) rowAddresses.set(column, own);
+                setRowArrays();
                 for (const current of program.body) statement(current);
+                rowArrays.clear();
                 rowAddresses.clear();
             }
             labels.pop();
