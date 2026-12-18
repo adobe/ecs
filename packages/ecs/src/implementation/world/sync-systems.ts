@@ -6,7 +6,7 @@ import type { ChangeSet } from '../../interface/system/sync-system-body.js';
 import type { Commands } from '../../interface/system/commands.js';
 import type { Archetype } from './archetype.js';
 import { createBuffer, valueAt, type CommandBuffer } from './buffer.js';
-import { readCell } from './cells.js';
+import { readDetached } from './cells.js';
 import { createCommands } from './commands.js';
 import { asEntity, indexOf, locate, entityArchetype, entityRow } from './entities.js';
 import { createContext, rowBinder, type Context } from './rows.js';
@@ -419,7 +419,7 @@ const changesOf = (state: State, runner: SyncSystemRunner, queued: readonly Queu
         const index = locate(entities, entity);
         if (index < 0) return null;
         const storage = archetypes[entityArchetype(entities, index)].storageById[id];
-        return storage === undefined ? null : readCell(storage, entityRow(entities, index));
+        return storage === undefined ? null : readDetached(storage, entityRow(entities, index));
     };
     const bornHere = (entity: Entity): boolean => {
         const index = locate(entities, entity);

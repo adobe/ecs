@@ -6,7 +6,7 @@ import type { SystemLookupLists } from '../../interface/system/access.js';
 import type { Commands } from '../../interface/system/commands.js';
 import { bytesOf, samePath, type Layout, type TypedArray, type View } from '../../interface/registry/layout.js';
 import { stampChanged, writeF32Lanes, writeGeneral, writeOf, type Archetype, type Storage } from './archetype.js';
-import { readCell, writeCell } from './cells.js';
+import { readCell, readDetached, writeCell } from './cells.js';
 import { copyArray, readArray, readString, writeArray, writeString } from './records.js';
 import { archetypeWord, entityArchetype, entityRow, entityWords, generationOf, generationScale, generationWord, indexOf, locate, rowWord } from './entities.js';
 import { ownTag } from './move-log.js';
@@ -437,12 +437,10 @@ const createMatcher = (state: State, lookup: SystemLookupLists) => {
     return matcher;
 };
 
-/** A value a lookup gives: an array of numbers as a copy, which outlives the system's view of it. */
-const lookedUp = (storage: Storage, row: number): unknown => storage.layout.kind === "array" ? copyArray(readCell(storage, row)) : readCell(storage, row);
 
 const readAt = (archetype: Archetype, row: number, id: number): unknown => {
     const storage = archetype.storageById[id];
-    return storage === undefined ? undefined : lookedUp(storage, row);
+    return storage === undefined ? undefined : readDetached(storage, row);
 };
 
 /** What a lookup by entity reading nothing gives every entity it finds. */
@@ -648,7 +646,7 @@ const lookupOf = (matcher: ReturnType<typeof createMatcher>, read: readonly numb
         const { storages } = matcher;
         for (let i = 0; i < read.length; i++) {
             const storage = storages[i];
-            values[i] = storage === undefined ? undefined : lookedUp(storage, row);
+            values[i] = storage === undefined ? undefined : readDetached(storage, row);
         }
         if (writes) {
             values[read.length] = row;

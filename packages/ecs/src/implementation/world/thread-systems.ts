@@ -10,7 +10,7 @@ import type { RecordStore } from './records.js';
 import { stampChanged, writeOf } from './archetype.js';
 import { emptyViews } from './arrays.js';
 import { arrivalsPosition, createDebts, membershipOf, type ArrivalsView } from './arrivals.js';
-import { readCell, writeCell } from './cells.js';
+import { readCell, readDetached, writeCell } from './cells.js';
 import {
     beginCommand, createRingWriter, dropCommand, encoderOf, endSegment, localNumbers, objectStart, putComponent, putNull, putSlot, putStart, putValue,
     startSegment, type Encoder, type Extent, type Slots,
@@ -1471,7 +1471,7 @@ const lookupOf = (host: RunnerHost, lookup: SystemLookupLists) => {
         const values: { [key: Key]: unknown } = {};
         for (let i = 0; i < keys.length; i++) {
             const storage = archetype.storageById[read[i]];
-            values[keys[i]] = storage === undefined ? undefined : readCell(storage, row);
+            values[keys[i]] = storage === undefined ? undefined : readDetached(storage, row);
         }
         return values;
     };
@@ -1524,7 +1524,7 @@ const changedLookupOf = (host: RunnerHost, lookup: SystemLookupLists, watched: r
         const row = entityRow(table, index);
         for (let i = 0; i < keys.length; i++) {
             const storage = storageById[read[i]];
-            found[keys[i]] = storage === undefined ? undefined : readCell(storage, row);
+            found[keys[i]] = storage === undefined ? undefined : readDetached(storage, row);
         }
         let changed = since.value < 0;
         for (let i = 0; i < ids.length && !changed; i++) {

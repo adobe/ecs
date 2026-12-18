@@ -75,6 +75,11 @@ const sum = System.create({ readonly: true, components: { with: [weights, order]
     sums.set(row[order], total);
 });
 
+/** Writes the spectrum's first element in place. */
+const bump = System.create({}, ({ resources }) => {
+    resources[spectrum][0] = resources[spectrum][0] + 1;
+});
+
 const tablesOf = System.create({ readonly: true, tables: { components: [weights], resources: [spectrum] } }, ({ tables }) => tables);
 
 const sumAll = System.create({ readonly: true }, ({ resources }) => resources[spectrum].reduce((sum, value) => sum + value, 0));
@@ -143,6 +148,13 @@ describe("arrays of numbers", () => {
         expect(column?.kind === "values" ? [...column.values].sort() : null).toEqual([[0, 0.5, 0.25], [1, 1.5, 1.25]]);
         expect(tables.resources[spectrum]).toEqual([1, 2]);
         expect(Array.isArray(tables.resources[spectrum])).toBe(true);
+        await world.dispose();
+    });
+    it("are reported changed in place with their values before and after, as arrays", async () => {
+        const world = createWorld({ [workers]: 0, [spectrum]: [1, 2] });
+        const changed = await world.run(bump, { changes: true });
+        expect(changed.resources).toEqual([{ key: spectrum, previous: [1, 2], next: [2, 2] }]);
+        expect(changed.resources.every(change => Array.isArray(change.previous) && Array.isArray(change.next))).toBe(true);
         await world.dispose();
     });
     it("escape a reading system as copies", async () => {

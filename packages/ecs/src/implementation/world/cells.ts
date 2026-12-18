@@ -1,6 +1,6 @@
 // © 2026 Adobe. MIT License. See /LICENSE for details.
 import type { Storage } from './archetype.js';
-import { readArray, readString, writeArray, writeString } from './records.js';
+import { copyArray, readArray, readString, writeArray, writeString } from './records.js';
 
 /** Where a value is: a storage, or a joined thread's view of one. */
 export type Cell = Pick<Storage, "layout" | "views" | "values" | "strings">;
@@ -25,3 +25,7 @@ export const writeCell = (storage: Cell, row: number, value: unknown): void => {
     else if (layout.kind === "array") writeArray(storage, row, value);
     else if (layout.kind === "object") storage.values[row] = value;
 };
+
+/** A component value as `readCell` reads it, but an array of numbers as a copy, an array, which outlives the system. */
+export const readDetached = (storage: Cell, row: number): unknown =>
+    storage.layout.kind === "array" ? copyArray(readArray(storage, row)) : readCell(storage, row);
