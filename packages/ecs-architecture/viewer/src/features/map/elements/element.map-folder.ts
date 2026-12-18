@@ -1,10 +1,10 @@
 // © 2026 Adobe. MIT License. See /LICENSE for details.
 /**
  * `<map-folder>`: a folder, which opens and folds: `heading` names it and `variant` says what it is, a `group` of
- * folders, a `module` or the `modules` inside one. `open` opens it; while `foldable` a user opens and folds it too,
+ * folders, or a `module`. `open` opens it; while `foldable` a user opens and folds it too,
  * which dispatches `folder-toggle`, and otherwise its heading has no caret. While `focusable`, its heading has a button dispatching `folder-focus`. While `expandable`, a
  * feature with sub-features, its heading has a button showing whether they're `expanded`, dispatching `feature-expand`.
- * What it holds goes in `body`.
+ * A `tag`, such as `archetype`, says what it is beside its heading. What it holds goes in `body`.
  */
 export class MapFolder extends HTMLElement {
     #parts: Parts | null = null;
@@ -15,6 +15,16 @@ export class MapFolder extends HTMLElement {
 
     set heading(value: string) {
         this.#built().name.textContent = value;
+    }
+
+    get tag(): string {
+        return this.#built().tag.textContent ?? "";
+    }
+
+    set tag(value: string) {
+        const { tag } = this.#built();
+        tag.textContent = value;
+        tag.hidden = value === "";
     }
 
     get variant(): MapFolderVariant {
@@ -90,6 +100,9 @@ export class MapFolder extends HTMLElement {
         details.className = "folder group";
         const summary = details.appendChild(document.createElement("summary"));
         const name = summary.appendChild(document.createElement("span"));
+        const tag = summary.appendChild(document.createElement("span"));
+        tag.className = "folder-tag";
+        tag.hidden = true;
         const expand = summary.appendChild(document.createElement("button"));
         expand.className = "folder-expand";
         expand.hidden = true;
@@ -118,16 +131,16 @@ export class MapFolder extends HTMLElement {
             this.#open = details.open;
             this.dispatchEvent(new CustomEvent("folder-toggle", { detail: null, bubbles: true }));
         });
-        this.#parts = { details, summary, name, expand, focus, body };
+        this.#parts = { details, summary, name, tag, expand, focus, body };
         this.expanded = false;
         return this.#parts;
     }
 }
 
-/** What a folder is: a group of folders, a module, or the modules inside one. */
-type MapFolderVariant = "group" | "module" | "modules";
+/** What a folder is: a group of folders, or a module. */
+type MapFolderVariant = "group" | "module";
 
-type Parts = { readonly details: HTMLDetailsElement; readonly summary: HTMLElement; readonly name: HTMLElement; readonly expand: HTMLButtonElement; readonly focus: HTMLButtonElement; readonly body: HTMLElement };
+type Parts = { readonly details: HTMLDetailsElement; readonly summary: HTMLElement; readonly name: HTMLElement; readonly tag: HTMLElement; readonly expand: HTMLButtonElement; readonly focus: HTMLButtonElement; readonly body: HTMLElement };
 
 type MapFolderEvents = {
     readonly "folder-focus": CustomEvent<null>;

@@ -22,12 +22,7 @@ export const showView: System<{ readonly focus: string | null; readonly expanded
     const nodes: MapNode[] = [];
     for (let index = 0; index < listed.length; index++) nodes.push(listed.at(index)[node]);
     const keys = new Set<string>();
-    const modules = new Set(nodes.filter(each => each.kind === "folder" && each.module === true).map(each => each.id));
-    for (const each of nodes) {
-        if (each.kind !== "folder") continue;
-        keys.add(each.id);
-        if (each.parent !== undefined && modules.has(each.parent)) keys.add(`${each.parent}/*`);
-    }
+    for (const each of nodes) if (each.kind === "folder") keys.add(each.id);
     const shown = input.focus === null ? null : lookup.byId(input.focus)?.entity ?? null;
     const found = shown === null ? null : lookup.nodes(shown);
     const next: Entity | null = found === null || found[node].kind !== "folder" || found[parent] === undefined ? null : shown;

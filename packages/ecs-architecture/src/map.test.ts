@@ -374,12 +374,12 @@ describe('architectureOf', () => {
         }, 'app');
         const size = 'component:model/internal/component.size.ts#size', name = 'component:model/component.name.ts#name', hidden = 'component:model/internal/component.hidden.ts#hidden';
         expect(document.nodes['archetype:model/thing/components.ts#components']).toEqual({
-            kind: 'archetype', name: 'Thing', parent: 'folder:model/thing', typeSpace: 'folder:model/thing',
+            kind: 'archetype', name: 'Thing', parent: 'folder:model/thing', typeSpace: 'folder:model/thing', type: 'Archetype.Row<typeof components>',
             operations: ['index:model/thing/by-name.ts#byName', 'system:model/thing/grow.ts#grow'], members: [name, size],
             spawnedBy: ['system:act/system.add.ts#add', 'system:act/system.extend.ts#extend'], exported: true,
             doc: 'A thing.', source: 'export const components = [name, ...parts] as const;', file: 'model/thing/components.ts', line: 4,
         });
-        expect(factsOf(document, 'archetype:model/big-thing/components.ts#components')).toMatchObject({ name: 'BigThing', members: [hidden, name, size], spawnedBy: [], operations: [] });
+        expect(factsOf(document, 'archetype:model/big-thing/components.ts#components')).toMatchObject({ name: 'BigThing', type: 'Archetype.Row<typeof components>', members: [hidden, name, size], spawnedBy: [], operations: [] });
         expect(factsOf(document, size)).toMatchObject({ parent: 'folder:model', exported: false });
     });
 

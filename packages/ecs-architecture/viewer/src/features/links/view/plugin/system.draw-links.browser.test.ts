@@ -494,9 +494,9 @@ describe("drawLinks' crossings", () => {
         const document: ArchitectureDocument = JSON.parse(text);
         await using map = await mapWith(document, plugins);
         await frame();
-        // The components are Todo's, in its TypeSpace, a module inside the todos' model: open the modules inside it.
-        const model = (await map.world.run(entityOf))("folder:features/todos/model");
-        if (model !== undefined) await map.world.run(toggleFold, { entity: model, inside: true });
+        // The components are Todo's, in its TypeSpace, a module inside the todos' model: open it.
+        const todo = (await map.world.run(entityOf))("folder:features/todos/model/todo");
+        if (todo !== undefined) await map.world.run(toggleFold, { entity: todo });
         await frame();
         const origin = globalThis.document.querySelector(".map-overlay")?.getBoundingClientRect() ?? new DOMRect();
         const rowAt = (name: string): number => {

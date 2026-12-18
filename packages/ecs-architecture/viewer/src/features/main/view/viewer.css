@@ -50,10 +50,10 @@ details.folder > summary.unfoldable::-webkit-details-marker { display: none; }
 details.group { border-style: dashed; background: transparent; }
 details.module { border: 2px solid #3b6fd8; background: #f3f7ff; }
 details.module > summary { color: #1f4fb3; }
-details.modules { border-style: dotted; }
-/* The modules inside a module sit as far in as its interface, leaving the gutter its links run in clear. */
-.folder-body > map-folder:has(> details.modules) { display: block; margin: 0 28px; }
-.folder-body > map-folder > details.modules { margin-left: 0; margin-right: 0; }
+/* The modules inside a module are stacked under its interface, as far in as it, leaving the gutter its links run in clear. */
+.folders.inside { flex-direction: column; align-items: stretch; gap: 8px; margin: 0 28px; }
+.folders.inside > map-folder > details.folder { margin-left: 0; margin-right: 0; }
+.folder-tag { margin-left: 8px; padding: 0 6px; border: 1px solid #b9a6e6; border-radius: 8px; background: #f6f1ff; color: #6a4fb0; font-size: 10px; font-weight: 500; letter-spacing: .02em; vertical-align: 1px; }
 .folder-focus { margin-left: 6px; padding: 0 4px; border: 1px solid transparent; border-radius: 3px; background: none; color: #888; font-size: 11px; cursor: pointer; visibility: hidden; }
 summary:hover > .folder-focus { visibility: visible; }
 .folder-focus:hover { border-color: #bbb; color: #222; }

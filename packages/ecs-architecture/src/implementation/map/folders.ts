@@ -118,6 +118,8 @@ export type ArchetypeSummary = {
     readonly typeSpace: string;
     /** Its components, in order, each by `file#name`. */
     readonly members: readonly string[];
+    /** The TypeSpace's type as written, `Archetype.Row<typeof components>`; empty when its `<name>.ts` has none. */
+    readonly type: string;
     /** Its doc comment, and its declaration's code as written. */
     readonly doc: string;
     readonly source: string;

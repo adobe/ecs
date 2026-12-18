@@ -31,16 +31,16 @@ describe("relatedView", () => {
         await point(row("done :"));
         // completion's toggleAll and bindCompletion, collapsed, are hidden in todos' model and view.
         expect(tinted()).toEqual([
-            "folder model", "done : boolean", "byDone : [done] sorted of label", "addTodo({ label: string })", "countShown", "Todo : label, done", "folder view", "renderRows", "addTodo",
+            "folder model", "done : boolean", "byDone : [done] sorted of label", "addTodo({ label: string })", "countShown", "components : label, done", "folder view", "renderRows", "addTodo",
         ]);
         // An index: what it's built from, and the systems looking it up, bindCompletion's watching hidden in todos' view.
         await point(row("byDone"));
         expect(tinted()).toEqual(["done : boolean", "label : string", "byDone : [done] sorted of label", "folder view", "renderRows"]);
         // An archetype: its components, its operations and the systems spawning it; a spawning system, the archetype.
-        await point(row("Todo"));
-        expect(tinted()).toEqual(["done : boolean", "label : string", "addTodo({ label: string })", "Todo : label, done", "clear", "addTodo"]);
+        await point(row("components :"));
+        expect(tinted()).toEqual(["done : boolean", "label : string", "addTodo({ label: string })", "components : label, done", "clear", "addTodo"]);
         await point(row("addTodo("));
-        expect(tinted()).toContain("Todo : label, done");
+        expect(tinted()).toContain("components : label, done");
         // An elements constant: the elements it names, wherever they're shown.
         await point(row("defines")?.partAt(1));
         expect(tinted()).toEqual(["<todo-entry>", "<todo-row>", "connect", "todosElements", "<todo-entry>", "<todo-row>"]);

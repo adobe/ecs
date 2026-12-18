@@ -26,7 +26,7 @@ export const archetypesOf = (graph: Graph, file: string): ArchetypeSummary[] => 
         if (declarator.id.type !== 'Identifier' || declarator.id.name !== 'components' || init?.type !== 'ArrayExpression') return [];
         const statement = statementOf(module, declarator);
         return [{
-            name: typeSpace.name, constant: declarator.id.name, typeSpace: typeSpace.component, members: keysOf(file, init),
+            name: typeSpace.name, constant: declarator.id.name, typeSpace: typeSpace.component, members: keysOf(file, init), type: typeOf(graph, typeSpace),
             doc: docOf(module, statement), source: textOf(module, statement), file, line: lineOf(module, statement),
         }];
     }));
@@ -49,4 +49,14 @@ export const spawnsIn = (graph: Graph, file: string, module: Module, node: Node)
         if (argument?.type === 'ArrayExpression') for (const element of argument.elements) if (element?.type === 'SpreadElement') add(element.argument);
     }, node);
     return [...spawned];
+};
+
+/** The type a TypeSpace's `<name>.ts` declares, as written after the `=`: `Archetype.Row<typeof components>`; empty when it declares none. */
+const typeOf = (graph: Graph, typeSpace: { readonly file: string; readonly name: string }): string => {
+    const module = graph.moduleOf(typeSpace.file);
+    for (const statement of module.program.body) {
+        const declaration = statement.type === 'ExportNamedDeclaration' && statement.declaration !== null ? statement.declaration : statement;
+        if (declaration?.type === 'TSTypeAliasDeclaration' && declaration.id.name === typeSpace.name) return textOf(module, declaration.typeAnnotation);
+    }
+    return '';
 };

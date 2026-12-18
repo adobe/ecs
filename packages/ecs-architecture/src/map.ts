@@ -73,6 +73,8 @@ export type ArchetypeNode = Common & {
     readonly kind: 'archetype';
     /** The TypeSpace's folder. */
     readonly typeSpace: NodeId;
+    /** The TypeSpace's type as written, `Archetype.Row<typeof components>`; absent when its `<name>.ts` has none. */
+    readonly type?: string;
     /** The systems and indexes the TypeSpace declares: its operations. */
     readonly operations: readonly NodeId[];
     /** Its components, in order, a list spread into it standing for its own. */
@@ -374,7 +376,7 @@ const documentOf = (root: Folder, name: string, compiled: ReadonlyMap<string, Co
             const typeSpace = `folder:${archetype.typeSpace}`;
             const operations = Object.entries(nodes).filter(([, node]) => (node.kind === 'system' || node.kind === 'index') && node.parent === typeSpace).map(([id]) => id);
             nodes[`archetype:${key}`] = {
-                kind: 'archetype', name: archetype.name, parent: `folder:${folder.path}`, typeSpace, operations, members: archetype.members.flatMap(referenceOf),
+                kind: 'archetype', name: archetype.name, parent: `folder:${folder.path}`, typeSpace, ...(archetype.type === '' ? {} : { type: archetype.type }), operations, members: archetype.members.flatMap(referenceOf),
                 spawnedBy: [...new Set(spawners.filter(system => system.spawns?.includes(key)).map(system => `system:${system.file}#${system.name}`))],
                 exported: true, doc: archetype.doc, source: archetype.source, file: archetype.file, line: archetype.line,
             };

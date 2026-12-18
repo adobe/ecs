@@ -4,13 +4,15 @@ import type { MapFolder } from "../../../elements/index.js";
 import { drawInterface } from "./function.draw-interface.js";
 import type { Drawing } from "./type.drawing.js";
 
-/** Folders left to right in their order, a feature's layers stacked top to bottom first; null for none. */
-export const drawFolders = (drawing: Drawing, folders: readonly MapNode[]): HTMLElement | null => {
+/** Folders left to right in their order, a feature's layers stacked top to bottom first; null for none. The folders inside a module are in alphabetical order. */
+export const drawFolders = (drawing: Drawing, folders: readonly MapNode[], alphabetical = false): HTMLElement | null => {
     const drawn = folders.filter(folder => !drawing.hidden(folder.id));
     if (drawn.length === 0) return null;
-    const sorted = [...drawn].sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+    const sorted = [...drawn].sort(alphabetical
+        ? (a, b) => (typeSpaceName(drawing, a) ?? a.name).localeCompare(typeSpaceName(drawing, b) ?? b.name)
+        : (a, b) => (a.order ?? 0) - (b.order ?? 0));
     const row = document.createElement("div");
-    row.className = "folders";
+    row.className = alphabetical ? "folders inside" : "folders";
     const layers = sorted.filter(folder => folder.layer === true);
     if (layers.length > 0) {
         const stack = row.appendChild(document.createElement("div"));
@@ -23,11 +25,13 @@ export const drawFolders = (drawing: Drawing, folders: readonly MapNode[]): HTML
 
 /**
  * A folder, open or folded as its fold shows: a group, showing the folders it holds, a feature's sub-features only
- * while expanded; a module, its interface, with the modules inside it in a fold of their own.
+ * while expanded; a module, its interface, with the modules inside it beneath, each folded by default.
  */
 const drawFolder = (drawing: Drawing, folder: MapNode): MapFolder => {
     const element = document.createElement("map-folder");
-    element.heading = typeSpaceName(drawing, folder) ?? folder.name;
+    const typeSpace = typeSpaceOf(drawing, folder);
+    element.heading = typeSpace?.name ?? folder.name;
+    if (typeSpace !== undefined) element.tag = "archetype";
     element.focusable = true;
     drawing.place(element, folder.id);
     const expansion = drawing.expansion(folder.id);
@@ -44,14 +48,8 @@ const drawFolder = (drawing: Drawing, folder: MapNode): MapFolder => {
     element.variant = "module";
     const shown = drawInterface(drawing, folder);
     if (shown !== null) element.body.append(shown);
-    const folders = drawFolders(drawing, inner);
-    if (folders !== null) {
-        const modules = element.body.appendChild(document.createElement("map-folder"));
-        modules.variant = "modules";
-        modules.heading = `${inner.filter(each => !drawing.hidden(each.id)).length} inside`;
-        fold(drawing, modules, `${folder.id}/*`);
-        modules.body.append(folders);
-    }
+    const folders = drawFolders(drawing, inner, true);
+    if (folders !== null) element.body.append(folders);
     return element;
 };
 
@@ -64,5 +62,8 @@ const fold = (drawing: Drawing, element: MapFolder, key: string): void => {
 };
 
 /** The name of the archetype a folder is the TypeSpace of, `Todo` for `todo/`; undefined for any other folder. */
-const typeSpaceName = (drawing: Drawing, folder: MapNode): string | undefined =>
-    drawing.childrenOf(folder.id).find(each => each.kind === "archetype" && each.typeSpace === folder.id)?.name;
+const typeSpaceName = (drawing: Drawing, folder: MapNode): string | undefined => typeSpaceOf(drawing, folder)?.name;
+
+/** The archetype a folder is the TypeSpace of; undefined for any other folder. */
+const typeSpaceOf = (drawing: Drawing, folder: MapNode): MapNode | undefined =>
+    drawing.childrenOf(folder.id).find(each => each.kind === "archetype" && each.typeSpace === folder.id);
