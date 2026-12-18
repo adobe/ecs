@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { gpuDevice } from "../../interface/resources/gpu-device.js";
 import { workers } from "../../interface/resources/workers.js";
 import { Query } from "../../interface/query/query-type.js";
-import { System, Vec3, type F32 } from "../../index.js";
+import { System, Vec3, type F32, type U8 } from "../../index.js";
 import { createWorld } from "./create.js";
 import { gpu } from "./gpu.test-helper.js";
 import { readEach, readResource, select } from "./reads.test-helper.js";
@@ -13,6 +13,7 @@ const bodies = Symbol("arrayGpuTest/bodies");
 const order = Symbol("arrayGpuTest/order");
 const route = Symbol("arrayGpuTest/route");
 const changes = Symbol("arrayGpuTest/changes");
+const weights = Symbol("arrayGpuTest/weights");
 
 type Body = { readonly position: Vec3; readonly mass: F32; readonly resting: boolean };
 
@@ -25,6 +26,7 @@ declare module "@adobe/ecs" {
     interface Resources {
         [route]: { type: readonly Vec3[]; default: [] };
         [changes]: { type: number; default: 0 };
+        [weights]: { type: readonly U8[]; default: [] };
     }
 }
 
@@ -66,6 +68,22 @@ const follow = System.create({ kernel: "gpu", components: { with: [order] } }, (
     path[0][1] = 5;
 });
 
+/** Reads a resource's array of numbers in a loop. */
+const tally = System.create({ kernel: "gpu", components: { with: [order] } }, (row, { resources }) => {
+    const values = resources[weights];
+    let total = 0;
+    for (let i = 0; i < values.length; i++) total += values[i];
+    row[order] = total + row[order];
+});
+
+/** Writes two of a resource's numbers in place, the same from every row, and one past the end, dropped. */
+const reweigh = System.create({ kernel: "gpu", components: { with: [order] } }, (_row, { resources }) => {
+    const values = resources[weights];
+    values[1] = values[0] + 250;
+    values[2] = 7;
+    values[values.length] = 9;
+});
+
 const countChanged = System.create({ components: { with: [bodies], changed: [bodies] } }, (_row, { resources }) => {
     resources[changes] = resources[changes] + 1;
 });
@@ -86,7 +104,7 @@ const device = async (): Promise<GPUDevice> => {
 
 /** What the kernels leave, run on the GPU or on the CPU. */
 const outcome = async (onGpu: boolean) => {
-    const world = createWorld({ [workers]: 0, [route]: [[1, 2, 3], [4, 5, 6]], ...onGpu ? { [gpuDevice]: await device() } : {} });
+    const world = createWorld({ [workers]: 0, [route]: [[1, 2, 3], [4, 5, 6]], [weights]: [3, 4, 200], ...onGpu ? { [gpuDevice]: await device() } : {} });
     await world.run(seed, { count: 4 });
     const entities = await select(world, Query.create({ with: [order] }), { order: { [order]: true } });
     await world.run(countChanged);
@@ -107,14 +125,17 @@ const outcome = async (onGpu: boolean) => {
     };
     await world.run(follow);
     const followed = { orders: await readEach(world, entities, order), route: await readResource(world, route) };
+    await world.run(tally);
+    await world.run(reweigh);
+    const tallied = { talliedOrders: await readEach(world, entities, order), weights: await readResource(world, weights) };
     // The GPU records its kernels' dispatches keep: none on the CPU.
     const records = (await world.tables()).gpu;
     await world.dispose();
-    return { ...result, ...followed, records };
+    return { ...result, ...followed, ...tallied, records };
 };
 
 describe("arrays on the GPU", () => {
-    it.runIf(gpu)("are read and written by GPU kernels as by CPU ones, writes past the end dropped, read back for the CPU and marked changed", async () => {
+    it.runIf(gpu)("are read and written by GPU kernels as by CPU ones, in components and resources, of numbers and of structs, writes past the end dropped, read back for the CPU and marked changed", async () => {
         const onGpu = await outcome(true);
         const onCpu = await outcome(false);
         expect(onGpu.records).toBeGreaterThan(0);
@@ -125,5 +146,8 @@ describe("arrays on the GPU", () => {
         expect(onGpu.weighed[0]).toBe(100 + 3 + 5);
         expect(onGpu.route).toEqual([[1, 5, 3], [4, 5, 6]]);
         expect(onGpu.orders).toEqual([8, 8, 8, 8]);
+        // 3 + 4 + 200 added to each order; 3 + 250 stored in a byte; the write past the end dropped.
+        expect(onGpu.talliedOrders).toEqual([215, 215, 215, 215]);
+        expect(onGpu.weights).toEqual([3, 253, 7]);
     });
 });

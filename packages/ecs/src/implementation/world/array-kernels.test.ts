@@ -11,7 +11,7 @@ import { nodeCopies, ownCopy } from '../compiler/paths.js';
 import { estreeOf } from '../compiler/estree.js';
 import { printWat } from '../compiler/wat.js';
 import type { Program } from './kernel.js';
-import { generateWasmOrReason, type ArrayItems, type WasmColumn } from './wasm.js';
+import { generateWasmOrReason, type ArrayItems, type WasmArray, type WasmColumn } from './wasm.js';
 import { generateWgsl } from './wgsl.js';
 
 const parse = (code: string) => estreeOf(parseAst(code));
@@ -20,6 +20,7 @@ const header = `import { System, Vec3 } from "ecs";
 const samples = "samples";
 const bodies = "bodies";
 const route = "route";
+const weights = "weights";
 const order = "order";
 `;
 
@@ -42,7 +43,7 @@ const compile = async (body: string, components = "samples, order"): Promise<{ r
     const result = await transformKernels(source, "/test.js", parse, async specifier => specifier === "ecs" ? ownCopy : null,
         index => JSON.stringify(`kernel:${index}`), createLinker({
             packages: nodeCopies,
-            arrays: file => new Map(file === "/test.js" ? [["samples", "numbers"], ["bodies", "structs"], ["route", "structs"]] as const : []),
+            arrays: file => new Map(file === "/test.js" ? [["samples", "numbers"], ["bodies", "structs"], ["route", "structs"], ["weights", "numbers"]] as const : []),
             // The package's own modules, which `Vec3` comes from, are read from their files.
             resolve: async (specifier, importer) => {
                 if (specifier === "ecs") return ownCopy.index;
@@ -240,10 +241,13 @@ path[0][1] = 5;`, "order");
     });
 });
 
-/** A kernel's WGSL, its number columns held as f32s, as a GPU layout holds them; resource 0 is `route`. */
-const wgsl = ({ program, columns }: { readonly program: Program; readonly columns: readonly WasmColumn[] }): string => {
+/** `route`, resource 0 of the WGSL kernels, unless one gives another. */
+const routeResource: WasmArray = { name: "Uint8Array", length: 0, items: routeItems };
+
+/** A kernel's WGSL, its number columns held as f32s, as a GPU layout holds them; resource 0 is `resource`. */
+const wgsl = ({ program, columns }: { readonly program: Program; readonly columns: readonly WasmColumn[] }, resource = routeResource): string => {
     const generated = generateWgsl(program, columns.map(column => column.view === "f64" ? { ...column, view: "f32", stride: 4 } : column), () => "number", [],
-        scalar => scalar.source === "resource" ? "u32" : "f32", () => ({ name: "Uint8Array", length: 0, items: routeItems }));
+        scalar => scalar.source === "resource" ? "u32" : "f32", () => resource);
     if (typeof generated === "string") throw new Error(generated);
     return generated.code;
 };
@@ -285,5 +289,20 @@ row[order] = path[1][2] + path.length;
 path[0][1] = 5;`, "order"));
         expect(code).toMatch(/let r0 = memory\[parameters\[\d+u?\]\];/);
         expect(code).toMatch(/if \([^\n]*\) \{ memory\[r0 \+ 1u \+ [^\]\n]* \* 3u \+ 1u\] = bitcast<u32>\(5\.0f\); \}/);
+    });
+
+    it("read and write a resource's array of bytes in their words through its record's address, checking only the index it can't prove", async () => {
+        const code = wgsl(await compile(`const values = resources[weights];
+let total = 0;
+for (let i = 0; i < values.length; i++) total += values[i];
+row[order] = total;
+values[1] = 7;`, "order"), { name: "Uint8Array", length: 0 });
+        expect(code).toMatch(/let r0 = memory\[parameters\[\d+u?\]\];/);
+        expect(code).toContain("loop {");
+        // The counted loop's byte read from its word, unchecked.
+        expect(code).not.toContain("select(bitcast<f32>(nanBits)");
+        expect(code).toMatch(/l_\d+ = \(l_\d+ \+ f32\(\(\(memory\[r0 \+ 1u \+ \(\(bitcast<u32>\(l_\d+\) \* 1u \+ 0u\) >> 2u\)\] >> \(\(\(bitcast<u32>\(l_\d+\) \* 1u \+ 0u\) & 3u\) \* 8u\)\) & 0xFFu\)\)\);/);
+        // Element 1 isn't proven: its store is behind a test against the length, keeping its word's other bytes.
+        expect(code).toMatch(/if \(\([^\n]*< f32\(memory\[r0\]\)[^\n]*\)\) \{ memory\[r0 \+ 1u \+ [^\n]*\] = \(memory\[r0 \+ 1u \+ [^\n]*\] & ~\(0xFFu << [^\n]*\)\) \| \(\(7u & 0xFFu\) << /);
     });
 });
