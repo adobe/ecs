@@ -82,6 +82,11 @@ export type TypedArrayLayout = {
     readonly live: (views: Views, row: number) => TypedArrays[keyof TypedArrays];
 };
 
+/** The typed array each view's elements are, for an array of numbers stored in one. */
+export const arrayConstructorNames: { readonly [V in View]: keyof TypedArrays } = {
+    f32: "Float32Array", f64: "Float64Array", i32: "Int32Array", u32: "Uint32Array", i8: "Int8Array", u8: "Uint8Array", i16: "Int16Array", u16: "Uint16Array",
+};
+
 /** Bytes per element, by typed array. */
 const elementBytes: { readonly [N in keyof TypedArrays]: number } = {
     Int8Array: 1, Uint8Array: 1, Uint8ClampedArray: 1, Int16Array: 2, Uint16Array: 2, Int32Array: 4, Uint32Array: 4, Float32Array: 4, Float64Array: 8,

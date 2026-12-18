@@ -68,7 +68,7 @@ const mutations: { readonly [chapter: string]: readonly (readonly [string, strin
         ["kept.push(row[samples]);", ""],
         ["await other.run(listen);", ""],
         ["values[values.length] = 9;", "values.push(9);", "an array of numbers keeps its length in a system, so it has no push"],
-        ["values[values.length] = 9;", "values[values.length] = 9;\n    kept.push(values);", "this system writes samples, an array of numbers its body holds as its storage"],
+        ["row[samples] = [...row[samples], 0];", "row[samples] = [...row[samples], 0];\n    kept.push(row[samples]);", "this system writes samples, an array of numbers its body holds as its storage"],
     ],
     shared: [
         [", [velocity]: [4, 0]", ""], ["with: [position], where: { [cell]: [4, 0] }", "with: [position]"],

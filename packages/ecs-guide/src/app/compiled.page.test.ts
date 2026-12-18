@@ -220,6 +220,38 @@ it("shows the Shared components chapter's kernel reading a shared component taki
     }
 });
 
+it("marks the Arrays chapter's kernel JS and WASM, saying why it has no WGSL, and shows its WASM loading the elements of each row's record", async () => {
+    const { page, errors } = await open(browser, `${inject("guide")}#${slugOf("arrays-of-numbers")}`);
+    try {
+        await statusOf(page);
+        const lenses = await lensesReading(page, ["as written", "JS · WASM", "as written", "as written", "as written", "as written"]);
+        expect(lenses.map(lens => lens.line.trim().slice(0, 30))).toEqual([
+            "const spawn = System.create(({", "const halve = System.create({ ", "const extend = System.create({", "const report = System.create({",
+            "const keep = System.create({ r", "const listen = System.create({",
+        ]);
+        await (await chipOf(page, "halve")).hover();
+        const tip = page.locator("guide-editor .cm-system-tip");
+        await tip.waitFor();
+        expect(await tip.textContent()).toContain("WGSL: not compiled");
+        await (await chipOf(page, "halve")).click();
+        await page.waitForFunction(() => document.querySelector("guide-compiled")?.shadowRoot?.querySelector(".cm-content")?.textContent?.includes("(func $run") === true);
+        const [halve] = await expandedOf(page);
+        expect(halve).toMatchObject({ name: "halve", backend: "wasm", note: "" });
+        // Each row's handle is a column; the write it can't prove holds its f32 value while it checks the index.
+        expect(halve?.code).toContain("(param $c0 i32)");
+        expect(halve?.code).toMatch(/\(local \$s\d+ f32\)/);
+        await page.locator("guide-compiled li[data-key$='#halve'] [role=tab][data-backend=js]").click();
+        await page.waitForFunction(() => document.querySelector("guide-compiled")?.shadowRoot?.querySelector(".cm-content")?.textContent?.includes("arrays[0]") === true);
+        const js = (await expandedOf(page))[0]?.code ?? "";
+        // Each row's typed array, its row stamped changed once before its loop over the elements.
+        expect(js).toContain("const a0 = arrays[0];");
+        expect(js).toMatch(/c1\[x1\] = tick;\s*let i_0 = 0;\s*label_1: \{\s*label_2: for \(;;\) \{\s*if \(!\(i_0 < a0\[i\]\.length\)\) break label_1;/);
+        expect(errors).toEqual([]);
+    } finally {
+        await page.close();
+    }
+});
+
 it("compiles and marks a chapter's systems where the guide's service worker can't register, saying the host can't run it", async () => {
     const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
     // A host that answers the service worker's script with a redirect, as a private Pages site does.

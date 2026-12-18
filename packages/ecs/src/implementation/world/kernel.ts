@@ -31,7 +31,12 @@ export type Column =
      */
     | { readonly kind: "blocks"; readonly component: Key }
     /** Of an optional component: non-empty in an archetype with it and empty in one without, so a kernel tests it once per call. */
-    | { readonly kind: "present"; readonly component: Key };
+    | { readonly kind: "present"; readonly component: Key }
+    /**
+     * Of an array of numbers: each row's array, by the row's index, not strided. A JS kernel takes the typed arrays the
+     * world's thread holds; WASM, the column of its records' handles.
+     */
+    | { readonly kind: "array"; readonly component: Key };
 
 /** Rows per chunk of change ticks is `2 ** chunkShift`. */
 export const chunkShift = 10;
@@ -76,6 +81,8 @@ export type Kernel = (
     found?: boolean,
     /** The call's archetype's values of `KernelDescription.shared`, in its order. */
     shared?: readonly unknown[],
+    /** By `array` column, the typed array each row holds, by row: the world's thread's values, as only it runs a JS kernel reading one. */
+    arrays?: readonly (readonly unknown[] | undefined)[],
 ) => void;
 
 /** How kernels issue commands. `kind` is 1 for despawn, 2 for add, 3 for remove; `key` indexes the kernel's `keys`. */
@@ -102,6 +109,9 @@ export type KernelCommands = {
  * typed as booleans where the generator needs to tell them apart. Control flow mirrors WASM's structured blocks.
  */
 export namespace Program {
+    /** The array of numbers whose elements a kernel reads and writes: the row's, by its `array` column, or a resource's. */
+    export type ArraySource = { readonly kind: "column"; readonly column: number } | { readonly kind: "resource"; readonly index: number };
+
     /** A WGSL value type an intrinsic takes or returns, made of one lane per scalar leaf. */
     export type ValueType = WgslType;
 
@@ -125,6 +135,13 @@ export namespace Program {
          * one of its indexes, as `undefined` reads in arithmetic.
          */
         | { readonly kind: "resourceElement"; readonly index: number; readonly element: Expression }
+        /**
+         * Element `element` of an array of numbers: NaN where it isn't one of its indexes, as `undefined` reads in
+         * arithmetic. Unless `checked`, the compiler proved it one, and it's read without a check.
+         */
+        | { readonly kind: "arrayElement"; readonly array: ArraySource; readonly element: Expression; readonly checked: boolean }
+        /** How many elements an array of numbers has, the same for the whole row. */
+        | { readonly kind: "arrayLength"; readonly array: ArraySource }
         | { readonly kind: "args"; readonly path: Path }
         /** A scalar inside the call's archetype's value of `KernelDescription.shared[index]`, a parameter of each call. */
         | { readonly kind: "shared"; readonly index: number; readonly path: Path }
@@ -176,6 +193,11 @@ export namespace Program {
         | { readonly kind: "store"; readonly column: number; readonly value: Expression }
         /** `resources[index][element] = value`, of a typed array in place: nothing where `element` isn't one of its indexes. */
         | { readonly kind: "resourceStore"; readonly index: number; readonly element: Expression; readonly value: Expression }
+        /**
+         * Writes element `element` of an array of numbers, as its typed array converts the value: nothing where it isn't
+         * one of its indexes, unchecked where the compiler proved it one.
+         */
+        | { readonly kind: "arrayStore"; readonly array: ArraySource; readonly element: Expression; readonly value: Expression; readonly checked: boolean }
         /**
          * `columns[column][row] = tick`, `columns[chunks][row >> chunkShift] = tick` and
          * `columns[blocks][row >> blockShift] = tick`, for a changed column and its chunk and block columns.

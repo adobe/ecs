@@ -35,7 +35,7 @@ const replaceIn = (expression: Expression, local: number, value: Expression, cou
         case "conditional": return { ...expression, test: replace(expression.test), consequent: replace(expression.consequent), alternate: replace(expression.alternate) };
         case "math": return { ...expression, arguments: expression.arguments.map(replace) };
         case "lane": return { ...expression, value: replace(expression.value) };
-        case "resourceElement": return { ...expression, element: replace(expression.element) };
+        case "resourceElement": case "arrayElement": return { ...expression, element: replace(expression.element) };
         default: return expression;
     }
 };
@@ -46,7 +46,7 @@ const replaceInStatements = (statements: readonly Statement[], local: number, va
     const nested = (inner: readonly Statement[]): Statement[] => replaceInStatements(inner, local, value, count);
     switch (statement.kind) {
         case "set": case "store": return { ...statement, value: expression(statement.value) };
-        case "resourceStore": return { ...statement, element: expression(statement.element), value: expression(statement.value) };
+        case "resourceStore": case "arrayStore": return { ...statement, element: expression(statement.element), value: expression(statement.value) };
         case "if": return { ...statement, test: expression(statement.test), consequent: nested(statement.consequent), alternate: nested(statement.alternate) };
         case "block": case "loop": return { ...statement, body: nested(statement.body) };
         case "branchIf": return { ...statement, test: expression(statement.test) };
@@ -80,13 +80,13 @@ const countUses = (statements: readonly Statement[], sets: Map<number, number>, 
                 case "conditional": visit(expression.test); visit(expression.consequent); return visit(expression.alternate);
                 case "math": return expression.arguments.forEach(visit);
                 case "lane": return visit(expression.value);
-                case "resourceElement": return visit(expression.element);
+                case "resourceElement": case "arrayElement": return visit(expression.element);
                 default: return;
             }
         };
         switch (statement.kind) {
             case "set": case "store": visit(statement.value); break;
-            case "resourceStore": visit(statement.element); visit(statement.value); break;
+            case "resourceStore": case "arrayStore": visit(statement.element); visit(statement.value); break;
             case "if": visit(statement.test); countUses(statement.consequent, sets, reads); countUses(statement.alternate, sets, reads); break;
             case "block": case "loop": countUses(statement.body, sets, reads); break;
             case "branchIf": visit(statement.test); break;

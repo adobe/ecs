@@ -80,6 +80,33 @@ const bump = System.create({}, ({ resources }) => {
     resources[spectrum][0] = resources[spectrum][0] + 1;
 });
 
+/**
+ * The same body, as a kernel and as written: scales each element, reads one past the end, and writes past the end,
+ * through a proven loop, a guarded index, a strided loop and an index read from the row.
+ */
+/**
+ * Scales each element, through a proven loop and a strided one, then writes and reads at an index read from the row,
+ * past the end where it's the length or more: a read there is NaN, a write dropped. As a kernel and as written.
+ */
+const scaleKernel = System.create({ kernel: true, components: { with: [weights, order] } }, row => {
+    const values = row[weights];
+    for (let i = 0; i < values.length; i++) values[i] = values[i] * 3 + 1;
+    let pairs = 0;
+    for (let i = 0; i + 1 < values.length; i += 2) pairs += values[i] * values[i + 1];
+    const at = row[order];
+    values[at] = pairs;
+    row[order] = values[at + 1] + 0 !== values[at + 1] + 0 ? -1 : at;
+});
+const scaleWritten = System.create({ kernel: false, components: { with: [weights, order] } }, row => {
+    const values = row[weights];
+    for (let i = 0; i < values.length; i++) values[i] = values[i] * 3 + 1;
+    let pairs = 0;
+    for (let i = 0; i + 1 < values.length; i += 2) pairs += values[i] * values[i + 1];
+    const at = row[order];
+    values[at] = pairs;
+    row[order] = values[at + 1] + 0 !== values[at + 1] + 0 ? -1 : at;
+});
+
 const tablesOf = System.create({ readonly: true, tables: { components: [weights], resources: [spectrum] } }, ({ tables }) => tables);
 
 const sumAll = System.create({ readonly: true }, ({ resources }) => resources[spectrum].reduce((sum, value) => sum + value, 0));
@@ -149,6 +176,23 @@ describe("arrays of numbers", () => {
         expect(tables.resources[spectrum]).toEqual([1, 2]);
         expect(Array.isArray(tables.resources[spectrum])).toBe(true);
         await world.dispose();
+    });
+    it("give the same values written by a WASM kernel, a JS kernel and the body as written, past their ends too", async () => {
+        const results = [];
+        for (const [system, options] of [[scaleKernel, {}], [scaleKernel, { wasm: false }], [scaleWritten, {}]] as const) {
+            const world = createWorld({ [workers]: 0 }, options);
+            await world.run(spawn, { count: 6 });
+            await world.run(System.create({ components: { with: [order] } }, row => { row[order] = row[order] % 4; }));
+            const entities = [...await ordered(world)];
+            await world.run(system);
+            results.push([await readEach(world, entities, weights), await readEach(world, entities, order)]);
+            await world.dispose();
+        }
+        expect(results[1]).toEqual(results[0]);
+        expect(results[2]).toEqual(results[0]);
+        // A row whose order is 2 or 3 reads past the end, NaN, and one whose order is 3 writes there, which is dropped.
+        expect(results[0][1]).toEqual([0, 0, 1, 1, -1, -1]);
+        expect(results[0][0][5]).toEqual([10, 11.5, 10.75]);
     });
     it("are reported changed in place with their values before and after, as arrays", async () => {
         const world = createWorld({ [workers]: 0, [spectrum]: [1, 2] });

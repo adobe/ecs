@@ -30,6 +30,15 @@ export const presence = (unit: Unit, component: string): Expression => {
     return { kind: "present", column: index };
 };
 
+/** An array of numbers' column: each row's array, by the row's index. */
+export const arrayColumn = (unit: Unit, component: string): number => column(unit, `array ${component}`, `{ kind: "array", component: ${component} }`);
+
+/** The component an array of numbers' column holds, or undefined for any other column. */
+export const arrayComponentOf = (unit: Unit, column: number): string | undefined => {
+    for (const [identity, index] of unit.columnIndex) if (index === column && identity.startsWith("array ")) return identity.slice("array ".length);
+    return undefined;
+};
+
 export const fieldRead = (unit: Unit, component: string, path: Path): Expression => ({ kind: "column", column: fieldColumn(unit, component, path) });
 
 /** A component's changed column, immediately followed by its dense chunk and block columns. */

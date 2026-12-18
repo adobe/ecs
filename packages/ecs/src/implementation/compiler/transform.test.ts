@@ -134,6 +134,7 @@ const interpret = (program: Program, columns: readonly (Float64Array | Uint32Arr
                     const value: unknown = Reflect.get(Object(array), element);
                     return typeof value === "number" ? value : NaN;
                 }
+                case "arrayElement": case "arrayLength": throw new Error("arrays of numbers are interpreted by their own tests");
                 case "args": return scalarAt(args, node.path);
                 case "shared": return scalarAt(shared[node.index], node.path);
                 case "local": return locals[node.local] ?? NaN;
@@ -218,6 +219,7 @@ const interpret = (program: Program, columns: readonly (Float64Array | Uint32Arr
                     if (ArrayBuffer.isView(array)) Reflect.set(array, element, value);
                     return normal;
                 }
+                case "arrayStore": throw new Error("arrays of numbers are interpreted by their own tests");
                 case "stamp": {
                     const column = columns[statement.column];
                     const chunks = columns[statement.chunks];
@@ -277,7 +279,7 @@ const run = (description: Compiled, rows: number, fields: Fields, options: Optio
             if (column.kind === "changed") return new Uint32Array(rows);
             if (column.kind === "chunks") return new Float64Array(Math.ceil(rows / 2 ** chunkShift));
             if (column.kind === "blocks") return new Float64Array(Math.ceil(rows / 2 ** blockShift));
-            if (column.kind === "present") return new Float64Array(rows);
+            if (column.kind === "present" || column.kind === "array") return new Float64Array(rows);
             const component = String(column.component);
             const values = fields[component]?.[JSON.stringify(column.path)] ?? new Array<number>(rows).fill(0);
             const stride = interleaved[component]?.stride;

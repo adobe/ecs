@@ -9,14 +9,14 @@ import { coveringBuffer, type Memory } from './memory.js';
 // records: a write of a whole value makes a new one, or for an array of the same length writes the one it has, and
 // lets the old one go, freed once no reader may hold it. A string's record never changes; a system writing an array
 // writes its elements in place. The world's thread keeps each value too, which it reads: a string as it is, an array
-// as a typed array of its elements, over its record while records are kept. It keeps records only while a joined thread
-// may read them: from the first thread's share until the last is gone.
+// as a typed array of its elements over its record. It keeps strings' records only while a joined thread may read
+// them, from the first thread's share until the last is gone, and arrays' always, which kernels read in WASM.
 
 /** A thread's records: reading them, and on the world's thread, writing and freeing them. */
 export type RecordStore = {
     /** Whether this thread writes records: only the world's does. */
     readonly writes: boolean;
-    /** Whether the world keeps records of its strings and arrays, while a joined thread may read them. */
+    /** Whether the world keeps records of its strings, while a joined thread may read them; arrays' it always keeps. */
     active: boolean;
     /** The text of the record `handle` names, decoded once per record and kept while its generation is the same. */
     readonly read: (handle: number) => string;
@@ -292,7 +292,8 @@ export const ownArray = (value: ArrayLike<number>, element: View): TypedArray =>
 
 /**
  * Replaces an array column's value at `row` with a copy of `value`: written into the elements it has where the length
- * is the same, else a new typed array, a record's view while records are kept, letting the old record go.
+ * is the same, else a new record and the typed array over it, letting the old record go; without shared memory, a
+ * typed array of its own.
  */
 export const writeArray = (column: ArrayColumn, row: number, value: unknown): void => {
     const { strings } = column;
@@ -301,7 +302,7 @@ export const writeArray = (column: ArrayColumn, row: number, value: unknown): vo
     if (value === null || !isArrayLike(value)) {
         if (value !== null) throw new Error(`An array of numbers is written an array, not ${typeof value}.`);
         column.values[row] = null;
-        if (strings === null || !strings.active) return;
+        if (strings === null) return;
         strings.retire(column.views.u32[row]);
         column.views.u32[row] = 0;
         return;
@@ -311,7 +312,7 @@ export const writeArray = (column: ArrayColumn, row: number, value: unknown): vo
         return;
     }
     const element = elementOf(column);
-    if (strings === null || !strings.active) {
+    if (strings === null) {
         column.values[row] = ownArray(value, element);
         return;
     }
@@ -329,26 +330,12 @@ export const copyArray = (value: unknown): unknown => ArrayBuffer.isView(value) 
 /** Archetypes as records are kept for them: their storages, each row's value and handle. */
 type Held = { readonly count: number; readonly storages: readonly (Column & { readonly layout: Layout })[] };
 
-/** Starts keeping records, once a thread may read them: one for each value the world holds now. */
+/** Starts keeping strings' records, once a thread may read them: one for each value the world holds now. */
 export const keepRecords = (strings: RecordStore, archetypes: readonly Held[]): void => {
     if (strings.active) return;
     strings.active = true;
     for (const archetype of archetypes) {
         for (const storage of archetype.storages) {
-            const { layout } = storage;
-            if (layout.kind === "array") {
-                const { element } = layout;
-                const handles = storage.views.u32;
-                for (let row = 0; row < archetype.count; row++) {
-                    const value = storage.values[row];
-                    if (value === null || value === undefined || !isArrayLike(value)) handles[row] = 0;
-                    else {
-                        handles[row] = strings.writeArray(value, element);
-                        storage.values[row] = strings.view(handles[row], element);
-                    }
-                }
-                continue;
-            }
             if (storage.layout.kind !== "string") continue;
             const handles = storage.views.u32;
             for (let row = 0; row < archetype.count; row++) {
@@ -359,18 +346,15 @@ export const keepRecords = (strings: RecordStore, archetypes: readonly Held[]): 
     }
 };
 
-/** Stops keeping records, once no thread reads them: every one is let go, an array's elements kept as its own first. */
+/** Stops keeping strings' records, once no thread reads them: every one is let go. */
 export const dropRecords = (strings: RecordStore, archetypes: readonly Held[]): void => {
     if (!strings.active) return;
     strings.active = false;
     for (const archetype of archetypes) {
         for (const storage of archetype.storages) {
-            const { layout } = storage;
-            if (layout.kind !== "string" && layout.kind !== "array") continue;
+            if (storage.layout.kind !== "string") continue;
             const handles = storage.views.u32;
             for (let row = 0; row < archetype.count; row++) {
-                const value = storage.values[row];
-                if (layout.kind === "array" && value !== null && value !== undefined && isArrayLike(value)) storage.values[row] = ownArray(value, layout.element);
                 strings.retire(handles[row]);
                 handles[row] = 0;
             }

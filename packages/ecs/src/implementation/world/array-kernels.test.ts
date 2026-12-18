@@ -1,0 +1,138 @@
+// © 2026 Adobe. MIT License. See /LICENSE for details.
+/// <reference types="node" />
+import { describe, expect, it } from 'vitest';
+import { parseAst } from 'vite';
+import { transformKernels } from '../compiler/transform.js';
+import { createLinker } from '../compiler/link.js';
+import { nodeCopies, ownCopy } from '../compiler/paths.js';
+import { estreeOf } from '../compiler/estree.js';
+import { printWat } from '../compiler/wat.js';
+import type { Program } from './kernel.js';
+import { generateWasmOrReason, type WasmColumn } from './wasm.js';
+
+const parse = (code: string) => estreeOf(parseAst(code));
+
+const header = `import { System } from "ecs";
+const samples = "samples";
+const order = "order";
+`;
+
+/** A kernel of `body` over `samples`, an array of f32s, and `order`, a number: its JS and its program. */
+const compile = async (body: string): Promise<{ readonly js: string; readonly program: Program; readonly columns: readonly WasmColumn[] }> => {
+    const source = `${header}export const k = System.create({ kernel: true, components: { with: [samples, order] } }, (row) => {\n${body}\n});\n`;
+    const result = await transformKernels(source, "/test.js", parse, async specifier => specifier === "ecs" ? ownCopy : null,
+        index => JSON.stringify(`kernel:${index}`), createLinker({
+            packages: nodeCopies,
+            arrays: file => new Set(file === "/test.js" ? ["samples"] : []),
+            resolve: async specifier => specifier === "ecs" ? ownCopy.index : { error: `${specifier} can't be resolved` },
+            load: async () => ({ code: "" }),
+        }, parse));
+    if (result === null || "failure" in result) throw new Error(result === null ? "no kernel" : result.failure.message);
+    const found = /\nprogram: (.*),\nreducedShapes/.exec(result.code);
+    if (found === null) throw new Error("no program");
+    // The description prints its program as JSON.
+    const program = JSON.parse(found[1] ?? "null") as Program;
+    // Its columns as the world gives them: `samples`' handles, `order`'s f64s, and tick columns.
+    const kinds = [.../\ncolumns: \[(.*)\],\n/.exec(result.code)?.[1]?.matchAll(/kind: "(\w+)"/g) ?? []].map(match => match[1]);
+    const columns = kinds.map((kind): WasmColumn => kind === "array" ? { view: "u32", stride: 4, offset: 0, boolean: false, component: 0, element: "f32" }
+        : kind === "field" ? { view: "f64", stride: 8, offset: 0, boolean: false, component: 1 }
+        : { view: "u32", stride: 4, offset: 0, boolean: false, component: -1 });
+    return { js: result.kernels[0] ?? "", program, columns };
+};
+
+const wat = ({ program, columns }: { readonly program: Program; readonly columns: readonly WasmColumn[] }): string => {
+    const generated = generateWasmOrReason(program, columns, () => "number", true, 0, [], [], [], [], [], false, () => null, true);
+    if (typeof generated === "string") throw new Error(generated);
+    const printed = printWat(generated.bytes);
+    if ("failure" in printed) throw new Error(printed.failure);
+    return printed.wat;
+};
+
+/** How many times `pattern` matches in `text`. */
+const count = (text: string, pattern: RegExp): number => text.match(pattern)?.length ?? 0;
+
+describe("arrays of numbers in kernels", () => {
+    it("read and write a counted loop's elements in place, with no check, and stamp the row changed once", async () => {
+        const compiled = await compile(`const values = row[samples];
+for (let i = 0; i < values.length; i++) values[i] = values[i] * 2;
+for (const value of values) row[order] = row[order] + value;`);
+        const { js } = compiled;
+        // JS: each row's typed array, indexed directly, its row stamped once whatever it writes.
+        expect(js).toMatch(/a0\[i\]\[i_\d+\] = \(a0\[i\]\[i_\d+\] \* 2\);/);
+        expect(js).not.toContain("?? NaN");
+        expect(count(js, /c\d+\[x\d+\] = tick;/g)).toBe(2);
+        // WASM: loads and stores of f32s at the record's elements, with no select of NaN nor a test before a store.
+        const text = wat(compiled);
+        expect(count(text, /f32\.load/g)).toBe(2);
+        expect(count(text, /f32\.store/g)).toBe(1);
+        expect(text).not.toContain("select");
+        expect(text).not.toContain("nan");
+    });
+
+    it("check an index they can't prove, reading NaN and dropping a write past the end", async () => {
+        const compiled = await compile(`const values = row[samples];
+const at = row[order];
+values[at] = 1;
+row[order] = values[at + 1];`);
+        expect(compiled.js).toMatch(/\(a0\[i\]\[\(?[a-z_0-9]+ \+ 1\)?\] \?\? NaN\)/);
+        const text = wat(compiled);
+        // A read selects NaN past the end; a write is behind a test.
+        expect(text).toContain("select");
+        expect(text).toContain("f64.const nan");
+    });
+
+    it("prove an index by a guard, a stride, or one check before a loop of a constant bound", async () => {
+        const guarded = await compile(`const values = row[samples];
+let total = 0;
+for (let i = 0; i < row[order]; i++) if (i < values.length) total += values[i];
+row[order] = total;`);
+        expect(guarded.js).not.toContain("?? NaN");
+        expect(wat(guarded)).not.toContain("nan");
+        const strided = await compile(`const values = row[samples];
+let total = 0;
+for (let i = 0; i + 1 < values.length; i += 2) total += values[i] * values[i + 1];
+row[order] = total;`);
+        expect(strided.js).not.toContain("?? NaN");
+        expect(wat(strided)).not.toContain("nan");
+        const hoisted = await compile(`const values = row[samples];
+const n = 4;
+let total = 0;
+for (let i = 0; i < n; i++) total += values[i];
+row[order] = total;`);
+        // One check of the bound against the length picks the loop that reads without a check; the other checks each.
+        expect(hoisted.js).toContain("(4 <= a0[i].length)");
+        expect(count(hoisted.js, /\?\? NaN/g)).toBe(1);
+        expect(count(hoisted.js, /a0\[i\]\[i_\d+\]/g)).toBe(2);
+    });
+
+    it("run in WASM as in JS: elements scaled, NaN read and writes dropped past the end", async () => {
+        const { program, columns } = await compile(`const values = row[samples];
+for (let i = 0; i < values.length; i++) values[i] = values[i] * 3 + 1;
+const at = row[order];
+values[at] = 9;
+row[order] = values[at + 1];`);
+        const generated = generateWasmOrReason(program, columns, () => "number", true, 0, [], [], [], [], [], false, () => null, false);
+        if (typeof generated === "string") throw new Error(generated);
+        const memory = new WebAssembly.Memory({ initial: 1, maximum: 16, shared: true });
+        const words = new Uint32Array(memory.buffer);
+        // Two rows' handles at 0, orders at 64, ticks at 128 on; records at 1024 (handle 128) and 1088 (handle 136).
+        const handles = [128, 136];
+        const lengths = [3, 2];
+        handles.forEach((handle, row) => {
+            words[handle * 2] = lengths[row] * 4;
+            words[row] = handle;
+            new Float32Array(memory.buffer, handle * 8 + 8, lengths[row]).set(lengths[row] === 3 ? [1, 2, 3] : [4, 5]);
+        });
+        const orders = new Float64Array(memory.buffer, 64, 2);
+        orders.set([1, 2]);
+        const run = new WebAssembly.Instance(new WebAssembly.Module(generated.bytes), { env: { memory } }).exports.run;
+        if (typeof run !== "function") throw new Error("no run export");
+        const addresses = columns.map((_, column) => column === 0 ? 0 : column === 1 ? 64 : 128 + column * 64);
+        run(0, 2, 7, -1, ...addresses);
+        // Row 0: [4, 7, 10], then 9 at 1, then reads 10 at 2. Row 1: [13, 16], 9 at 2 dropped, NaN read at 3.
+        expect([...new Float32Array(memory.buffer, 128 * 8 + 8, 3)]).toEqual([4, 9, 10]);
+        expect([...new Float32Array(memory.buffer, 136 * 8 + 8, 3)]).toEqual([13, 16, 0]);
+        expect(orders[0]).toBe(10);
+        expect(orders[1]).toBeNaN();
+    });
+});

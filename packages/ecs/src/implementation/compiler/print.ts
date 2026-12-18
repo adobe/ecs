@@ -1,6 +1,6 @@
 // © 2026 Adobe. MIT License. See /LICENSE for details.
 import { blockShift, chunkShift, type Path } from '../world/kernel.js';
-import type { Expression, Statement } from './ir.js';
+import type { ArraySource, Expression, Statement } from './ir.js';
 import { resolve, type Out } from './out.js';
 import { rowLabel } from './statement.js';
 import type { Unit } from './unit.js';
@@ -14,6 +14,9 @@ const printPath = (path: Path): string => path.map(item => `[${JSON.stringify(it
 
 /** The presence of the optional component the key at `key` names. */
 const presenceOf = (unit: Unit, key: number): Expression => presence(unit, unit.keys[key] ?? "");
+
+/** An array of numbers in a JS kernel: the row's typed array, by the row's index, or a resource's. */
+export const printArray = (array: ArraySource): string => array.kind === "column" ? `a${array.column}[i]` : `r${array.index}`;
 
 export const localName = (unit: Unit, local: number): string => `${unit.names.get(local) ?? "t"}_${local}`;
 
@@ -45,6 +48,12 @@ export const printExpression = (unit: Unit, expression: Expression, observed: bo
         }
         case "resource": return `r${expression.index}${printPath(expression.path)}`;
         case "resourceElement": return `r${expression.index}[${print(expression.element)}]`;
+        // A checked read past the end is NaN, as WASM reads it; a proven one reads the element alone.
+        case "arrayElement": {
+            const read = `${printArray(expression.array)}[${print(expression.element)}]`;
+            return expression.checked ? `(${read} ?? NaN)` : read;
+        }
+        case "arrayLength": return `${printArray(expression.array)}.length`;
         case "args": return `args${printPath(expression.path)}`;
         case "shared": return `h${expression.index}${printPath(expression.path)}`;
         case "local": return localName(unit, expression.local);
@@ -89,6 +98,8 @@ const printStatement = (unit: Unit, statement: Statement, labels: Labels): strin
             return present === "true" ? store : present === "false" ? `absent(${key});` : `if (${present}) ${store} else absent(${key});`;
         }
         case "resourceStore": return `r${statement.index}[${value(statement.element)}] = ${value(statement.value)};`;
+        // A typed array drops a write past its end.
+        case "arrayStore": return `${printArray(statement.array)}[${value(statement.element)}] = ${value(statement.value)};`;
         case "stamp": {
             const row = `c${statement.column}[x${statement.column}] = tick;`;
             return unit.stampedPerCall.has(statement.chunks) ? row : `${row}\nc${statement.blocks}[i >> ${blockShift}] = tick;\nc${statement.chunks}[i >> ${chunkShift}] = tick;`;

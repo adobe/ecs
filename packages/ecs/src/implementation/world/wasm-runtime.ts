@@ -21,6 +21,8 @@ export type WasmColumn = {
     readonly range?: readonly [number, number];
     /** The entity column, whose values are integers below 2^53. */
     readonly entity?: boolean;
+    /** An array of numbers' column of its records' handles, and the view its elements are stored in. */
+    readonly element?: View;
 };
 
 /**

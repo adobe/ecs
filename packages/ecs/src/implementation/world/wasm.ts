@@ -1,7 +1,7 @@
 // © 2026 Adobe. MIT License. See /LICENSE for details.
 import { blockShift, chunkShift, type Program } from './kernel.js';
 import type { Reduction } from '../../interface/resource/reduction.js';
-import { bytesOf, isNarrow, isSigned, type View } from '../../interface/registry/layout.js';
+import { arrayConstructorNames, bytesOf, isNarrow, isSigned, type View } from '../../interface/registry/layout.js';
 import type { TypedArrays } from '../../interface/schema/schema.js';
 import { forwardLocals } from './forward-locals.js';
 import { withoutIntrinsics } from './intrinsics.js';
@@ -19,6 +19,7 @@ export {
 
 type Expression = Program.Expression;
 type Statement = Program.Statement;
+type ArraySource = Program.ArraySource;
 
 /** Math functions with exact native equivalents; the rest are imported from JS so results match bit for bit. */
 const native = new Set(["abs", "sqrt", "floor", "ceil", "trunc", "min", "max", "fround", "imul", "clz32"]);
@@ -204,6 +205,37 @@ export const unsignedMagic = (divisor: number): { readonly multiplier: number; r
     return null;
 };
 
+/** Whether statements read or write an array of numbers' elements or length. */
+const readsArrays = (statements: readonly Statement[]): boolean => {
+    const reads = (expression: Expression): boolean => {
+        switch (expression.kind) {
+            case "arrayElement": case "arrayLength": return true;
+            case "unary": return reads(expression.operand);
+            case "binary": case "logical": return reads(expression.left) || reads(expression.right);
+            case "conditional": return reads(expression.test) || reads(expression.consequent) || reads(expression.alternate);
+            case "math": return expression.arguments.some(reads);
+            case "lane": return reads(expression.value);
+            case "resourceElement": return reads(expression.element);
+            default: return false;
+        }
+    };
+    return statements.some(statement => {
+        switch (statement.kind) {
+            case "arrayStore": return true;
+            case "set": case "store": return reads(statement.value);
+            case "resourceStore": return reads(statement.element) || reads(statement.value);
+            case "if": return reads(statement.test) || readsArrays(statement.consequent) || readsArrays(statement.alternate);
+            case "block": case "loop": case "intrinsic": return readsArrays(statement.body);
+            case "branchIf": return reads(statement.test);
+            case "find": return reads(statement.entity);
+            case "lookupStore": return reads(statement.value);
+            case "probe": return statement.values.some(reads);
+            case "listRow": return reads(statement.index);
+            default: return false;
+        }
+    });
+};
+
 /** A typed array resource as kernels address it: its elements' type and how many it has. */
 export type WasmArray = { readonly name: keyof TypedArrays; readonly length: number };
 
@@ -257,6 +289,22 @@ export const generateWasmOrReason = (
         return index;
     };
 
+    const arrayNames = arrayConstructorNames;
+    /** The view of each typed array's elements. */
+    const viewsOfNames: { readonly [N in keyof TypedArrays]: View } = {
+        Float32Array: "f32", Float64Array: "f64", Int32Array: "i32", Uint32Array: "u32", Int8Array: "i8", Uint8Array: "u8", Uint8ClampedArray: "u8", Int16Array: "i16", Uint16Array: "u16",
+    };
+    /** The view an array of numbers' elements are stored in. */
+    const arrayElementView = (array: ArraySource): View => {
+        if (array.kind === "resource") {
+            const found = arrays(array.index);
+            if (found === null) throw unsupported("it reads a resource as an array of numbers, which it isn't");
+            return viewsOfNames[found.name];
+        }
+        const element = columns[array.column]?.element;
+        if (element === undefined) throw unsupported("it reads an array of numbers whose column isn't one");
+        return element;
+    };
     /** Whether read `read` of lookup `lookup` is its `changed`, after what it reads. */
     const isChanged = (lookup: number, read: number): boolean => (lookups[lookup]?.watched ?? 0) > 0 && read === lookups[lookup]?.reads;
     /** Whether any lookup watches, which then takes its `lastRun` after the other lookup parameters. */
@@ -297,7 +345,7 @@ export const generateWasmOrReason = (
             case "boolean": return "boolean";
             case "column": return columns[expression.column].boolean ? "boolean" : "number";
             case "resource": case "args": case "shared": return scalarTypes(scalarOfExpression(expression)) ?? "mixed";
-            case "resourceElement": return "number";
+            case "resourceElement": case "arrayElement": case "arrayLength": return "number";
             case "local": return localTypes[expression.local] ?? "number";
             case "unary": return expression.operator === "!" ? "boolean" : "number";
             case "binary": return ["<", ">", "<=", ">=", "==", "!=", "===", "!=="].includes(expression.operator) ? "boolean" : "number";
@@ -367,6 +415,13 @@ export const generateWasmOrReason = (
             }
             case "column": return integerColumn(columns[expression.column]);
             case "upLeaf": return integerColumn(upColumns[expression.column]);
+            // A length is below 2^31: a record's bytes are memory's.
+            case "arrayLength": return "i32";
+            // An element proven one of its indexes is its integer, where it holds integers.
+            case "arrayElement": {
+                const view = arrayElementView(expression.array);
+                return expression.checked || !integerView(view) ? null : isSigned(view) ? "i32" : "u32";
+            }
             case "local": return integerLocals[expression.local];
             case "unary": return expression.operator === "~" ? "i32" : expression.operator === "+" ? integerKind(expression.operand) : null;
             case "binary": return expression.operator === ">>>" ? "u32" : expression.operator in bitwise ? "i32" : null;
@@ -939,6 +994,8 @@ export const generateWasmOrReason = (
                 case "math": expression.arguments.forEach(read); return;
                 case "lane": read(expression.value); return;
                 case "resourceElement": read(expression.element); return;
+                case "arrayElement": if (expression.array.kind === "column") used.add(expression.array.column); read(expression.element); return;
+                case "arrayLength": if (expression.array.kind === "column") used.add(expression.array.column); return;
                 default: return;
             }
         };
@@ -947,6 +1004,7 @@ export const generateWasmOrReason = (
                 case "set": read(statement.value); break;
                 case "store": used.add(statement.column); read(statement.value); break;
                 case "resourceStore": read(statement.element); read(statement.value); break;
+                case "arrayStore": if (statement.array.kind === "column") used.add(statement.array.column); read(statement.element); read(statement.value); break;
                 case "stamp": used.add(statement.column); break;
                 case "if": read(statement.test); columnsUsed(statement.consequent, used); columnsUsed(statement.alternate, used); break;
                 case "block": case "loop": columnsUsed(statement.body, used); break;
@@ -1440,6 +1498,8 @@ export const generateWasmOrReason = (
                 code.push(op.localGet, ...unsigned(handleLocal(expression.handle, "found")), op.f64ConvertI32U);
                 return;
             case "resourceElement": return emitResourceElement(expression.index, expression.element);
+            case "arrayElement": return emitArrayElement(expression.array, expression.element, expression.checked);
+            case "arrayLength": arrayLengthOf(expression.array); code.push(op.f64ConvertI32U); return;
             case "lookupLeaf": return emitLookupLeaf(expression.handle, expression.read, expression.path);
             case "lookupHas": return emitLookupHas(expression.handle, expression.read);
             case "lookupTruthy": return emitLookupTruthy(expression.handle, expression.read);
@@ -1713,12 +1773,13 @@ export const generateWasmOrReason = (
         const resources = new Set<number>();
         const visit = (expression: Expression): void => {
             if (expression.kind === "resourceElement") resources.add(expression.index);
+            if ((expression.kind === "arrayElement" || expression.kind === "arrayLength") && expression.array.kind === "resource") resources.add(expression.array.index);
             switch (expression.kind) {
                 case "unary": return visit(expression.operand);
                 case "binary": case "logical": visit(expression.left); visit(expression.right); return;
                 case "conditional": visit(expression.test); visit(expression.consequent); visit(expression.alternate); return;
                 case "math": return expression.arguments.forEach(visit);
-                case "resourceElement": return visit(expression.element);
+                case "resourceElement": case "arrayElement": return visit(expression.element);
                 default: return;
             }
         };
@@ -1727,6 +1788,11 @@ export const generateWasmOrReason = (
                 switch (statement.kind) {
                     case "set": case "store": visit(statement.value); break;
                     case "resourceStore": resources.add(statement.index); visit(statement.element); visit(statement.value); break;
+                    case "arrayStore":
+                        if (statement.array.kind === "resource") resources.add(statement.array.index);
+                        visit(statement.element);
+                        visit(statement.value);
+                        break;
                     case "if": visit(statement.test); walk(statement.consequent); walk(statement.alternate); break;
                     case "block": case "loop": walk(statement.body); break;
                     case "branchIf": visit(statement.test); break;
@@ -1827,6 +1893,118 @@ export const generateWasmOrReason = (
         }
         else emitInteger(value);
         code.push(storeOperation, align, 0);
+    };
+
+    /** Leaves, as an i32, the address of a row's array of numbers' record, from its handle: `handle * 8`. */
+    const arrayRecord = (column: number): void => {
+        address(column);
+        code.push(op.i32Load, 2, ...unsigned(columnOffset(column)), op.i32Const, 3, op.i32Shl);
+    };
+    /** Leaves, as an i32, the address of an array of numbers' first element: its record's, past its two words, or a resource's in-place view's. */
+    const arrayBase = (array: ArraySource): void => {
+        if (array.kind === "resource") return arrayParameter(array.index, "byteOffset");
+        arrayRecord(array.column);
+        code.push(op.i32Const, 8, op.i32Add);
+    };
+    /** Leaves, as an i32, how many elements an array of numbers has: its record's bytes over its elements', or a resource's in-place view's length. */
+    const arrayLengthOf = (array: ArraySource): void => {
+        if (array.kind === "resource") return arrayParameter(array.index, "length");
+        arrayRecord(array.column);
+        code.push(op.i32Load, 2, 0);
+        const { align } = elementAccess[arrayNames[arrayElementView(array)]];
+        if (align > 0) code.push(op.i32Const, align, op.i32ShrU);
+    };
+    /**
+     * Into i32 locals: an element's index, and whether it's one of the array's indexes, an integer from 0 below its
+     * length, as `elementAt` finds for a typed array resource; the index is 0 where it isn't.
+     */
+    const arrayIndexAt = (array: ArraySource, element: Expression): { readonly position: number; readonly within: number } => {
+        const position = scratch(i32Type);
+        const within = scratch(i32Type);
+        if (signedInteger(element) || unsignedInteger(element)) {
+            // A negative i32 is past every length, compared unsigned.
+            emitInteger(element);
+            code.push(op.localTee, ...unsigned(position));
+            arrayLengthOf(array);
+            code.push(op.i32LtU, op.localSet, ...unsigned(within));
+        }
+        else {
+            const value = scratch(f64Type);
+            emit(element);
+            code.push(op.localTee, ...unsigned(value), op.f64Trunc, op.localGet, ...unsigned(value), op.f64Eq);
+            code.push(op.localGet, ...unsigned(value), op.f64Const, ...float64(0), op.f64Ge, op.i32And);
+            code.push(op.localGet, ...unsigned(value));
+            arrayLengthOf(array);
+            code.push(op.f64ConvertI32U, op.f64Lt, op.i32And, op.localSet, ...unsigned(within));
+            code.push(op.localGet, ...unsigned(value), ...truncations.i32TruncSatF64U, op.localSet, ...unsigned(position));
+        }
+        code.push(op.localGet, ...unsigned(position), op.i32Const, 0, op.localGet, ...unsigned(within), op.select, op.localSet, ...unsigned(position));
+        return { position, within };
+    };
+    /** Leaves the address of an array of numbers' element at the index `index` leaves, an i32. */
+    const arrayAddress = (array: ArraySource, index: () => void): void => {
+        const { align } = elementAccess[arrayNames[arrayElementView(array)]];
+        arrayBase(array);
+        index();
+        if (align > 0) code.push(op.i32Const, align, op.i32Shl);
+        code.push(op.i32Add);
+    };
+    /** Leaves, as an i32, an index the compiler proved one of an array's: an integer from 0 below its length, which truncates exactly. */
+    const emitProvenIndex = (element: Expression): void => {
+        if (integerKind(element) !== null) return emitInteger(element);
+        emit(element);
+        code.push(...truncations.i32TruncSatF64U);
+    };
+    /** Converts an element loaded as its typed array's type to an f64. */
+    const elementToNumber = (view: View): void => {
+        if (view === "f32") code.push(op.f64PromoteF32);
+        else if (view === "i8" || view === "i16" || view === "i32") code.push(op.f64ConvertI32S);
+        else if (view !== "f64") code.push(op.f64ConvertI32U);
+    };
+    /**
+     * Leaves an array of numbers' element as an f64: without a check where the compiler proved its index one, else NaN
+     * where it isn't, as `undefined` reads in arithmetic.
+     */
+    const emitArrayElement = (array: ArraySource, element: Expression, checked: boolean): void => {
+        const view = arrayElementView(array);
+        const { load, align } = elementAccess[arrayNames[view]];
+        if (!checked) {
+            arrayAddress(array, () => emitProvenIndex(element));
+            code.push(load, align, 0);
+            return elementToNumber(view);
+        }
+        const { position, within } = arrayIndexAt(array, element);
+        arrayAddress(array, () => code.push(op.localGet, ...unsigned(position)));
+        code.push(load, align, 0);
+        elementToNumber(view);
+        code.push(op.f64Const, ...float64(NaN), op.localGet, ...unsigned(within), op.select);
+    };
+    /** Writes an array of numbers' element, converted as its typed array converts it: unchecked where proven one of its indexes, else only where it is one. */
+    const storeArrayElement = (array: ArraySource, element: Expression, value: Expression, checked: boolean): void => {
+        const view = arrayElementView(array);
+        const { store: storeOperation, align } = elementAccess[arrayNames[view]];
+        const converted = (): void => {
+            if (view === "f32") {
+                emit(value);
+                code.push(op.f32DemoteF64);
+            }
+            else if (view === "f64") emit(value);
+            else emitInteger(value);
+        };
+        if (!checked) {
+            arrayAddress(array, () => emitProvenIndex(element));
+            converted();
+            code.push(storeOperation, align, 0);
+            return;
+        }
+        // The value is computed whether it's stored or not, as a body run as written computes it.
+        const stored = scratch(view === "f32" ? f32Type : view === "f64" ? f64Type : i32Type);
+        converted();
+        code.push(op.localSet, ...unsigned(stored));
+        const { position, within } = arrayIndexAt(array, element);
+        code.push(op.localGet, ...unsigned(within), op.if, 0x40);
+        arrayAddress(array, () => code.push(op.localGet, ...unsigned(position)));
+        code.push(op.localGet, ...unsigned(stored), storeOperation, align, 0, op.end);
     };
 
     /** Labels from innermost: program blocks and loops count toward IR depths; `if`s and the row block don't. */
@@ -2627,6 +2805,7 @@ export const generateWasmOrReason = (
                 case "store": return columns[inner.column].component >= 0 && rowAddresses.has(inner.column) && cheap(inner.value);
                 case "set": return !accumulators.includes(inner.local) && cheap(inner.value);
                 case "resourceStore": return cheap(inner.element) && cheap(inner.value);
+                case "arrayStore": return false;
                 default: return false;
             }
         });
@@ -2690,6 +2869,7 @@ export const generateWasmOrReason = (
                 return;
             case "store": return store(current.column, current.value);
             case "resourceStore": return storeResourceElement(current.index, current.element, current.value);
+            case "arrayStore": return storeArrayElement(current.array, current.element, current.value, current.checked);
             // A chunk column stays when its row column is muted, for a component held on the GPU.
             case "stamp":
                 if (columns[current.column].muted !== true) store(current.column, "tick");
@@ -2985,7 +3165,7 @@ export const generateWasmOrReason = (
                 for (const parameter of expression.arguments) rowsEmit(parameter);
                 emitVectorMath(expression.name, expression.arguments.length);
                 return;
-            case "found": case "lookupLeaf": case "lookupHas": case "lookupTruthy": case "upFound": case "upLeaf": case "listLength": case "listChanged": case "rowLeaf": case "rowEntity": case "resourceElement": throw notVectorizable;
+            case "found": case "lookupLeaf": case "lookupHas": case "lookupTruthy": case "upFound": case "upLeaf": case "listLength": case "listChanged": case "rowLeaf": case "rowEntity": case "resourceElement": case "arrayElement": case "arrayLength": throw notVectorizable;
         }
     };
 
@@ -3248,6 +3428,7 @@ export const generateWasmOrReason = (
         switch (statement.kind) {
             case "set": case "store": return total + 1 + size(statement.value);
             case "resourceStore": return total + 11 + size(statement.element) + size(statement.value);
+            case "arrayStore": return total + 16 + size(statement.element) + size(statement.value);
             case "if": return total + size(statement.test) + statementsSize(statement.consequent) + statementsSize(statement.alternate);
             default: return total + 1;
         }
@@ -4548,14 +4729,14 @@ export const generateWasmOrReason = (
                     visit(expression.alternate);
                     return;
                 case "math": return expression.arguments.forEach(visit);
-                case "resourceElement": return visit(expression.element);
+                case "resourceElement": case "arrayElement": return visit(expression.element);
                 default: return;
             }
         };
         for (const current of statements) {
             switch (current.kind) {
                 case "set": case "store": visit(current.value); break;
-                case "resourceStore":
+                case "resourceStore": case "arrayStore":
                     visit(current.element);
                     visit(current.value);
                     break;
@@ -5157,7 +5338,8 @@ export const generateWasmOrReason = (
         // Listed rows aren't consecutive, so `up` programs run one row at a time.
         // Within a row, f64 lanes would split a component's leaves across vectors, so filtered kernels at the body's
         // precision run one row at a time.
-        let mode: Mode = !simdEnabled || accumulators.length > 0 || upMode ? "scalar" : "rows";
+        // An array of numbers' elements are addressed per row, by its record, so its loops run one row at a time.
+        let mode: Mode = !simdEnabled || accumulators.length > 0 || upMode || readsArrays(program.body) ? "scalar" : "rows";
         // A SIMD mode throws `notVectorizable` for a program it can't run, and the next is tried.
         // Whole elements across rows, where the plan covers the body, outrun interleaved rows, which outrun fusing within rows.
         // Filtered rows run across rows under the mask of those passing, or fuse within each row.

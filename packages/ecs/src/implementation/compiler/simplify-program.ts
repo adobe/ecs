@@ -97,7 +97,7 @@ const foldExpression = (expression: Expression, constants: Constants): Expressio
             return { ...expression, arguments: parameters };
         }
         case "lane": return { ...expression, value: fold(expression.value) };
-        case "resourceElement": return { ...expression, element: fold(expression.element) };
+        case "resourceElement": case "arrayElement": return { ...expression, element: fold(expression.element) };
         default: return expression;
     }
 };
@@ -112,7 +112,7 @@ const countUses = (statements: readonly Statement[], sets: Map<number, number>, 
             case "conditional": read(expression.test); read(expression.consequent); read(expression.alternate); return;
             case "math": expression.arguments.forEach(read); return;
             case "lane": read(expression.value); return;
-            case "resourceElement": read(expression.element); return;
+            case "resourceElement": case "arrayElement": read(expression.element); return;
             default: return;
         }
     };
@@ -120,7 +120,7 @@ const countUses = (statements: readonly Statement[], sets: Map<number, number>, 
         switch (statement.kind) {
             case "set": sets.set(statement.local, (sets.get(statement.local) ?? 0) + 1); read(statement.value); break;
             case "store": read(statement.value); break;
-            case "resourceStore": read(statement.element); read(statement.value); break;
+            case "resourceStore": case "arrayStore": read(statement.element); read(statement.value); break;
             case "if": read(statement.test); countUses(statement.consequent, sets, reads); countUses(statement.alternate, sets, reads); break;
             case "block": case "loop": countUses(statement.body, sets, reads); break;
             case "branchIf": read(statement.test); break;
@@ -153,7 +153,7 @@ const foldStatements = (statements: readonly Statement[], inherited: Constants, 
                 break;
             }
             case "store": result.push({ ...statement, value: fold(statement.value) }); break;
-            case "resourceStore": result.push({ ...statement, element: fold(statement.element), value: fold(statement.value) }); break;
+            case "resourceStore": case "arrayStore": result.push({ ...statement, element: fold(statement.element), value: fold(statement.value) }); break;
             case "if": {
                 const test = fold(statement.test);
                 if (isLiteral(test)) result.push(...nested(test.value ? statement.consequent : statement.alternate));
@@ -214,7 +214,7 @@ const renameExpression = (expression: Expression, renamed: ReadonlyMap<number, n
         case "conditional": return { ...expression, test: renameExpression(expression.test, renamed), consequent: renameExpression(expression.consequent, renamed), alternate: renameExpression(expression.alternate, renamed) };
         case "math": return { ...expression, arguments: expression.arguments.map(argument => renameExpression(argument, renamed)) };
         case "lane": return { ...expression, value: renameExpression(expression.value, renamed) };
-        case "resourceElement": return { ...expression, element: renameExpression(expression.element, renamed) };
+        case "resourceElement": case "arrayElement": return { ...expression, element: renameExpression(expression.element, renamed) };
         default: return expression;
     }
 };
@@ -225,7 +225,7 @@ const renameStatements = (statements: readonly Statement[], renamed: ReadonlyMap
     switch (statement.kind) {
         case "set": return { ...statement, value: rename(statement.value) };
         case "store": return { ...statement, value: rename(statement.value) };
-        case "resourceStore": return { ...statement, element: rename(statement.element), value: rename(statement.value) };
+        case "resourceStore": case "arrayStore": return { ...statement, element: rename(statement.element), value: rename(statement.value) };
         case "if": return { ...statement, test: rename(statement.test), consequent: renameStatements(statement.consequent, renamed), alternate: renameStatements(statement.alternate, renamed) };
         case "block": case "loop": return { ...statement, body: renameStatements(statement.body, renamed) };
         case "branchIf": return { ...statement, test: rename(statement.test) };

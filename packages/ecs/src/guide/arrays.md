@@ -20,6 +20,15 @@ A system is given an array as a *view* of its elements in place, a typed array, 
   its numbers into storage.
 - A call that makes a new array, such as `map`, `filter` or `slice`, gives an array, as the type says.
 
+A row system reading and writing elements compiles to a kernel, JS and WASM, as [`halve`](arrays.ts#L22-L27)
+does; arrays of numbers aren't on the GPU yet. A kernel reads and writes elements in place, and checks an index only
+where it can't prove it one of the array's: the loop over `values.length` reads and writes without a check, while the
+write at `values.length` is checked, and dropped. It proves an index by a loop counting up to the length, `for…of`, a
+test such as `if (i < values.length)`, or one check of a loop's bound before it. A read past the end is `NaN` in a
+kernel, as `undefined` is in arithmetic. A body giving an array a whole new value, such as
+[`extend`](arrays.ts#L30-L32), runs as written. The lens above each system says what it compiles to, and its Compiled
+tab shows the code.
+
 A view is valid only while its system runs. The build follows each one through the body, its `const`s and the
 functions of its module it's passed to; where one may be kept past the run, by a closure, a return, an outer
 array or a function the build can't see, a system that only reads it [keeps a copy](arrays.ts#L41-L43), an array,

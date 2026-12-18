@@ -44,6 +44,8 @@ export type Lists = {
     readonly key: (name: string, module: Module) => string | { readonly error: string };
     /** The keys the kernel names that its module doesn't bind, which its compiled module imports. */
     readonly imports: () => readonly KeyImport[];
+    /** Whether a key the kernel names is an array of numbers, as its declaration's module says. */
+    readonly array: (name: string) => boolean;
     /** Whether the component the kernel's module names `name` is declared `shared`, read through the build from the module declaring it. */
     readonly shared: (name: string) => boolean;
     /**
@@ -337,5 +339,11 @@ export const createLists = (kernel: Module, link: Link | null, nodes: readonly N
         }
         return result;
     };
-    return { names, component, key, query, imports: () => [...imported.values()], reduction, shared };
+    const array = (name: string): boolean => {
+        const identity = identityOf(name);
+        if (identity === null) return false;
+        const [file = "", defined = ""] = identity.split("\0");
+        return link?.arrayOf?.(file, defined) === true;
+    };
+    return { names, component, key, query, imports: () => [...imported.values()], reduction, shared, array };
 };

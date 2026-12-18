@@ -205,11 +205,11 @@ const kernelSites = (program: Program, locals: ReadonlyMap<string, "System">, au
                 const inline = body !== undefined && isFunction(body);
                 if (request.required && nested) fail(node, "kernel systems must be declared at module scope");
                 if (request.required && !inline) fail(node, "a kernel needs an inline body");
-                // Kernels don't read arrays of numbers yet, so a body reading one runs as written.
-                const arrays = inline && readsArrays(body, isArray);
-                if (request.required && arrays) fail(node, "a kernel doesn't read arrays of numbers yet: declare it without kernel to run it as written");
-                if (!nested && inline && !arrays && (request.required || automatic)) {
-                    const used = inOrder(usedBy(declaration, body, module.bindings, positionsOf("system", declaration)), declaration, queries);
+                if (!nested && inline && (request.required || automatic)) {
+                    const positions = positionsOf("system", declaration);
+                    // What it writes of arrays of numbers' elements, through consts and functions too, it writes.
+                    const elements = readsArrays(body, isArray) ? arrayUsesOf(body, positions, module.bindings, isArray, { map: "" }) : null;
+                    const used = withElementWrites(inOrder(usedBy(declaration, body, module.bindings, positions), declaration, queries), elements);
                     requireRequired(used, declaration, body, queries);
                     // A kernel compiles from what its body uses, so the build must see every use.
                     if (followsAll(used, declaration)) sites.push({ node, declaration, body, request, used });
@@ -325,10 +325,7 @@ export const transformKernels = async (
             return lists === null || lists.write.has(key) || uses[group].has(key);
         };
         arrayRewrites.push(...escapeRewrites(uses, writes, copyName));
-        if (uses.row.size === 0 && uses.resources.size === 0) return used;
-        const query = used.query === null ? null : { ...used.query, mutate: new Set([...used.query.mutate, ...uses.row]) };
-        const resources = used.resources === null ? null : { ...used.resources, mutate: new Set([...used.resources.mutate, ...uses.resources]) };
-        return { ...used, query, resources };
+        return withElementWrites(used, uses);
     };
     const visit = (node: Node, nested: boolean, outermost: Node | null = null): void => {
         const created = node.type === "CallExpression" ? createdBy(node, locals) : null;
@@ -368,7 +365,8 @@ export const transformKernels = async (
             if (used.lookupChanged !== undefined) {
                 fail(used.lookupChanged.at, `this changes something inside ${used.lookupChanged.key}, which a lookup writes only whole: assign it a new value instead`);
             }
-            const withArrays = kernel === undefined ? arraysIn(used, created, declared, body, positions) : used;
+            // A kernel's body is kept for where it runs as written, so it's rewritten as any other.
+            const withArrays = arraysIn(used, created, declared, body, positions);
             accessing = true;
             const access = accessText(withArrays, where, whereReads.has(node) ? whereReads.get(node) ?? null : undefined);
             if (kernel !== undefined) {
@@ -483,7 +481,9 @@ export const transformKernels = async (
                 program, module, locals, link, kernels: compiledKernels, tried,
                 compile: async (declaration, body, target) => {
                     try {
-                        const used = inOrder(usedBy(declaration, body, module.bindings, positionsOf("system", declaration)), declaration, queryKeys);
+                        const positions = positionsOf("system", declaration);
+                        const elements = readsArrays(body, isArray) ? arrayUsesOf(body, positions, module.bindings, isArray, { map: "" }) : null;
+                        const used = withElementWrites(inOrder(usedBy(declaration, body, module.bindings, positions), declaration, queryKeys), elements);
                         if (!followsAll(used, declaration)) return fail(body, "a kernel's body indexes its row and context by key directly, or destructures them by key, so the build sees what it reads and writes; it can't pass them on, alias or spread them");
                         return await compileLinked(resolvedDeclaration(declaration, used), body, module, { target, required: true }, link, packages);
                     } catch (error) {
@@ -535,6 +535,14 @@ const computedKeys = (node: Node, found: Map<string, Node>): void => {
         if (name !== null && !found.has(name)) found.set(name, key);
     }
     for (const child of children(node)) computedKeys(child, found);
+};
+
+/** What a body uses, with the arrays of numbers whose elements it may write as changed inside their values. */
+const withElementWrites = (used: Used, uses: { readonly row: ReadonlySet<string>; readonly resources: ReadonlySet<string> } | null): Used => {
+    if (uses === null || (uses.row.size === 0 && uses.resources.size === 0)) return used;
+    const query = used.query === null ? null : { ...used.query, mutate: new Set([...used.query.mutate, ...uses.row]) };
+    const resources = used.resources === null ? null : { ...used.resources, mutate: new Set([...used.resources.mutate, ...uses.resources]) };
+    return { ...used, query, resources };
 };
 
 /** Whether a body indexes or destructures anything by a key naming an array of numbers. */

@@ -3,10 +3,10 @@ import type { AssignmentExpression, Expression as SourceExpression, Node, Patter
 import { access } from './access.js';
 import { failPattern } from './bind.js';
 import { set } from './booleans.js';
-import { changedColumns, fieldColumn, fieldRead } from './columns.js';
+import { arrayComponentOf, changedColumns, fieldColumn, fieldRead } from './columns.js';
 import { leavesOf, toData, type Data } from './data.js';
 import { fail } from './failure.js';
-import { isBinary, local, number, references, type Expression } from './ir.js';
+import { isBinary, local, number, references, type ArraySource, type Expression } from './ir.js';
 import { propertyKey } from './key.js';
 import type { Out } from './out.js';
 import { requireReadable } from './scalar.js';
@@ -20,6 +20,8 @@ type Target =
     | { readonly kind: "local"; readonly local: number }
     | { readonly kind: "column"; readonly column: number }
     | { readonly kind: "element"; readonly index: number; readonly element: Expression }
+    /** An element of an array of numbers, written in place. */
+    | { readonly kind: "array"; readonly array: ArraySource; readonly element: Expression; readonly checked: boolean }
     | { readonly kind: "lookup"; readonly local: number; readonly lookup: number; readonly read: number; readonly path: readonly (number | string)[] };
 type Store = { readonly target: Target; readonly value: Expression; readonly component: string | undefined };
 
@@ -50,6 +52,7 @@ const elementOf = (expression: Expression): { readonly index: number; readonly e
 
 const localTarget = (node: Node, expression: Expression, scope: Scope): Target => {
     if (expression.kind === "local") return { kind: "local", local: expression.local };
+    if (expression.kind === "arrayElement") return { kind: "array", array: expression.array, element: expression.element, checked: expression.checked };
     const element = elementOf(expression);
     if (element === null) return fail(node, "this can't be assigned in a kernel");
     scope.unit.resourceWrites.add(element.index);
@@ -76,6 +79,18 @@ const targetValue = (node: SourceExpression | Pattern, scope: Scope, out: Out): 
     }
     // A typed array resource's elements are written in place.
     if (value.kind === "dynamic" && elementOf(value.expression) !== null) return value;
+    if (value.kind === "array") return fail(node, "a kernel writes an array of numbers' elements in place, keeping its length; run the system as written to give it a whole new value");
+    // So are an array of numbers', where the body writes it: a row's, stamped changed once a row.
+    if (value.kind === "scalar" && value.expression.kind === "arrayElement") {
+        const { array } = value.expression;
+        const component = array.kind === "column" ? arrayComponentOf(scope.unit, array.column) : undefined;
+        if (component !== undefined) {
+            requireWritable(node, scope, component);
+            scope.unit.arrayWrites.add(component);
+        }
+        else if (array.kind === "resource") scope.unit.resourceWrites.add(array.index);
+        return value;
+    }
     if (value.kind === "dynamic") {
         const found = foundOf(value.expression, scope);
         if (found !== null) {
@@ -159,6 +174,7 @@ const reads = (value: Expression, target: Target): boolean => references(value, 
     ? node.kind === "local" && node.local === target.local
     : target.kind === "column" ? node.kind === "column" && node.column === target.column
     : target.kind === "lookup" ? node.kind === "element" && node.object.kind === "local" && node.object.local === target.local
+    : target.kind === "array" ? node.kind === "arrayElement" && node.array.kind === target.array.kind && (node.array.kind === "column" ? target.array.kind === "column" && node.array.column === target.array.column : target.array.kind === "resource" && node.array.index === target.array.index)
     : (node.kind === "resourceElement" || node.kind === "resource") && node.index === target.index);
 
 /**
@@ -178,6 +194,7 @@ const emit = (stores: readonly Store[], scope: Scope, out: Out): void => {
         out.push(target.kind === "local" ? set(unit, target.local, values[index], undefined)
             : target.kind === "column" ? { kind: "store", column: target.column, value: values[index] }
             : target.kind === "lookup" ? { kind: "lookupStore", local: target.local, lookup: target.lookup, read: target.read, path: target.path, value: values[index] }
+            : target.kind === "array" ? { kind: "arrayStore", array: target.array, element: target.element, value: values[index], checked: target.checked }
             : { kind: "resourceStore", index: target.index, element: target.element, value: values[index] });
     });
     const stamped = new Set<string>();

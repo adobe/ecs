@@ -44,7 +44,7 @@ export const kernelMismatch = (leaf: Leaf, description: KernelDescription): stri
         const key = description.resources[index];
         if (key === undefined) return "writes a resource it doesn't read; rebuild.";
         const type = declarationOf(key)?.type;
-        if (type === undefined || !isTypedArray(type)) return `writes inside resource "${labelOf(key)}", which isn't a typed array: write a whole new value from a system that runs as written.`;
+        if (type === undefined || (!isTypedArray(type) && layoutOf(type).kind !== "array")) return `writes inside resource "${labelOf(key)}", which isn't a typed array: write a whole new value from a system that runs as written.`;
         if (!new Set<Key>(resources?.write).has(key)) return `writes resource "${labelOf(key)}", which isn't in resources.write.`;
     }
     for (const key of description.shared ?? []) {
@@ -59,6 +59,11 @@ export const kernelMismatch = (leaf: Leaf, description: KernelDescription): stri
             continue;
         }
         if (column.kind === "present") continue;
+        if (column.kind === "array") {
+            const layout = layoutOfKey(column.component);
+            if (layout !== null && layout.kind !== "array") return `reads "${labelOf(column.component)}" as an array of numbers, which it isn't; rebuild.`;
+            continue;
+        }
         const layout = layoutOfKey(column.component);
         if (layout !== null && layout.kind !== "linear") return `"${labelOf(column.component)}" isn't stored in linear memory.`;
         if (!hasLeaf(layout, column.path)) return `"${labelOf(column.component)}" has no scalar at [${column.path.join(", ")}]; destructure tuples and structs or index their fields.`;

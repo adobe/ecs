@@ -18,8 +18,8 @@ const spawn = System.create(({ commands }) => {
     commands.spawn([name, samples, peaks])({ [name]: "snare", [samples]: [0.75, 1.5], [peaks]: [300] });
 });
 
-// Writes each element in place, marking each row changed once.
-const halve = System.create({ components: { with: [samples] } }, row => {
+// A kernel writing each element in place, marking each row changed once.
+const halve = System.create({ kernel: true, components: { with: [samples] } }, row => {
     const values = row[samples];
     for (let i = 0; i < values.length; i++) values[i] = values[i] / 2;
     // Past the end: dropped.

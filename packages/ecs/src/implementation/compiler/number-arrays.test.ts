@@ -82,10 +82,12 @@ describe("arrays of numbers in bodies", () => {
         expect(await transform(system("(row) => { row[weights].sort(); }"))).toContain("Array.prototype.sort.call(row[weights])");
     });
 
-    test("fail the build for a kernel reading one, and run a body tried as a kernel as written", async () => {
+    test("compile a kernel reading and writing one, and run a body replacing one whole as written", async () => {
         expect(await transform("export const k = System.create({ kernel: true, components: { with: [weights] } }, (row) => { row[weights][0] = 1; });\n"))
-            .toContain("failure: a kernel doesn't read arrays of numbers yet");
-        expect(await transform("export const k = System.create({ components: { with: [weights, order] } }, (row) => { row[order] = row[weights][0]; });\n"))
+            .toContain("attachKernel$");
+        expect(await transform("export const k = System.create({ kernel: true, components: { with: [weights] } }, (row) => { row[weights] = [1]; });\n"))
+            .toContain("failure: a kernel writes an array of numbers' elements in place, keeping its length");
+        expect(await transform("export const k = System.create({ components: { with: [weights, order] } }, (row) => { row[weights] = [row[order]]; });\n"))
             .not.toContain("attachKernel");
     });
 });

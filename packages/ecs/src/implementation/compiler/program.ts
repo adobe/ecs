@@ -216,6 +216,11 @@ export const toProgram = (statements: readonly Statement[], nameOf?: (local: num
                 const element = expression(node.element, guards, false);
                 return element && { kind: "resourceElement", index: node.index, element };
             }
+            case "arrayElement": {
+                const element = expression(node.element, guards, false);
+                return element && { kind: "arrayElement", array: node.array, element, checked: node.checked };
+            }
+            case "arrayLength": return { kind: "arrayLength", array: node.array };
             // A row's leaves read NaN where there's no row, in JS kernels as in WASM, so they need no guard.
             case "listLength": return { kind: "listLength", handle: handleFor(node.list) };
             case "listChanged": return { kind: "listChanged", handle: handleFor(node.list) };
@@ -265,6 +270,11 @@ export const toProgram = (statements: readonly Statement[], nameOf?: (local: num
                 const element = expression(node.element, guards, false);
                 const value = expression(node.value, guards, false);
                 return element && value && [{ kind: "resourceStore", index: node.index, element, value }];
+            }
+            case "arrayStore": {
+                const element = expression(node.element, guards, false);
+                const value = expression(node.value, guards, false);
+                return element && value && [{ kind: "arrayStore", array: node.array, element, value, checked: node.checked }];
             }
             case "stamp": case "next":
                 return [node];

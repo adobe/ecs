@@ -1,12 +1,12 @@
 // © 2026 Adobe. MIT License. See /LICENSE for details.
 import type { Node } from 'estree';
-import { entityRead } from './columns.js';
+import { arrayColumn, entityRead } from './columns.js';
 import { fail } from './failure.js';
 import type { Key } from './key.js';
-import { local, number, type Expression } from './ir.js';
+import { arrayIdentity, local, number, type ArraySource, type Expression } from './ir.js';
 import { mathConstants, mathFunctions } from './math.js';
 import { scalar } from './scalar.js';
-import type { Scope } from './scope.js';
+import { proven, type Scope } from './scope.js';
 import { resolveExport } from './link.js';
 import { resolvedValue } from './module-value.js';
 import type { Out } from './out.js';
@@ -32,6 +32,18 @@ const element = (node: Node, scope: Scope, object: Expression, key: Key, optiona
     return { kind: "element", object, index, optional };
 };
 
+/**
+ * Whether an index is proven one of an array's, an integer from 0 below its length, by what its scope proved: a local
+ * proven so, or such a local plus a whole number no larger than what was proven past it.
+ */
+const provenIndex = (scope: Scope, array: ArraySource, index: Expression): boolean => {
+    const identity = arrayIdentity(array);
+    if (index.kind === "local") return proven(scope, index.local, identity);
+    if (index.kind === "binary" && index.operator === "+" && index.left.kind === "local" && index.right.kind === "number"
+        && Number.isInteger(index.right.value) && index.right.value >= 0) return proven(scope, index.left.local, identity, index.right.value);
+    return false;
+};
+
 const mathConstant = (name: string): Expression => {
     const value: unknown = Reflect.get(Math, name);
     return number(typeof value === "number" ? value : NaN);
@@ -46,6 +58,10 @@ export const access = (value: Value, key: Key, node: Node, scope: Scope, optiona
             if (key.kind === "binding") {
                 if (!signature.read.has(key.name) && !signature.write.has(key.name)) fail(node, `${key.name} is not in components read or write`);
                 // A shared component is the call's archetype's value, which each call takes as a parameter.
+                if (signature.arrays.has(key.name)) {
+                    scope.unit.used.read.add(key.name);
+                    return { kind: "array", array: { kind: "column", column: arrayColumn(scope.unit, key.name) }, component: key.name };
+                }
                 const shared = signature.shared.indexOf(key.name);
                 if (shared >= 0) {
                     scope.unit.used.read.add(key.name);
@@ -66,6 +82,7 @@ export const access = (value: Value, key: Key, node: Node, scope: Scope, optiona
             const index = key.kind === "binding" ? signature.resources.indexOf(key.name) : -1;
             if (key.kind !== "binding" || index < 0) return fail(node, `${key.kind === "binding" ? key.name : "resources"} is not in resources read`);
             scope.unit.used.resources.add(key.name);
+            if (signature.arrays.has(key.name)) return { kind: "array", array: { kind: "resource", index }, component: null };
             return { kind: "dynamic", expression: { kind: "resource", index, path: [] } };
         }
         case "reducers": {
@@ -120,6 +137,14 @@ export const access = (value: Value, key: Key, node: Node, scope: Scope, optiona
                 : { ...value, path: [...value.path, name] };
         case "dynamic":
             return { kind: "dynamic", expression: element(node, scope, value.expression, key, optional) };
+        case "array": {
+            if (name === "length") return scalarValue({ kind: "arrayLength", array: value.array });
+            if (optional) return fail(node, "an array of numbers is never null in a kernel: index it directly");
+            const index: Expression | null = key.kind === "static" && typeof key.name === "number" ? number(key.name)
+                : key.kind === "value" ? scalar(key.value, node, scope) : null;
+            if (index === null) return fail(node, "an array of numbers in a kernel gives its elements, by index, and its length");
+            return scalarValue({ kind: "arrayElement", array: value.array, element: index, checked: !provenIndex(scope, value.array, index) });
+        }
         case "tuple":
             return typeof name === "number" && value.items[name] !== undefined
                 ? value.items[name]
