@@ -23,7 +23,13 @@ export type ArrayUses = {
     /** Its escapes, by group and key: where a value it's given may be kept past its run. */
     readonly escapes: readonly Escape[];
     readonly rewrites: readonly Rewrite[];
+    /** Whether a rewrite calls the module's function mapping a typed array into an array. */
+    readonly maps: boolean;
 };
+
+/** The function a module's rewrites call to map a typed array into an array, by its name. */
+export const mapFunction = (name: string): string =>
+    `function ${name}(values, f) { const length = values.length; const mapped = new Array(length); for (let i = 0; i < length; i++) mapped[i] = f(values[i], i); return mapped; }`;
 
 type Escape = { readonly at: Node; readonly group: Group; readonly key: string; readonly why: string };
 
@@ -111,11 +117,12 @@ const functionAround = (ancestors: readonly Node[]): Node | undefined => {
  * numbers; the row and context are the parameters at `positions`, or -1. Fails the build for a call that changes an
  * array's length or that a typed array lacks, and for assigning its `length`.
  */
-export const arrayUsesOf = (body: Node, positions: { readonly row: number; readonly context: number }, module: ModuleScope, isArray: (key: string) => boolean): ArrayUses => {
+export const arrayUsesOf = (body: Node, positions: { readonly row: number; readonly context: number }, module: ModuleScope, isArray: (key: string) => boolean, names: { readonly map: string }): ArrayUses => {
     const uses = { row: new Set<string>(), resources: new Set<string>() };
+    let maps = false;
     const escapes: Escape[] = [];
     const rewrites: Rewrite[] = [];
-    if (!isFunctionNode(body)) return { ...uses, escapes, rewrites };
+    if (!isFunctionNode(body)) return { ...uses, escapes, rewrites, maps };
     const declared = new Map<string, number>();
     declaredIn(body.body, name => declared.set(name, (declared.get(name) ?? 0) + 1));
     const parameters = new Set(body.params.flatMap(parameter => patternNames(parameter)));
@@ -240,11 +247,15 @@ export const arrayUsesOf = (body: Node, positions: { readonly row: number; reado
             if (fresh.has(name)) {
                 if (!rewrite) return escape(value, `its ${name} gives a typed array inside a function the build doesn't rewrite`);
                 const { arguments: given } = grandparent;
+                const rest = (slice: (start: number, end: number) => string): string => given.length === 0 ? "" : `, ${slice(given[0].start, given[given.length - 1].end)}`;
+                // A map's callback takes no array, so it's called in a loop of its own, much faster than an array's map of a typed array.
+                const mapped = name === "map" && given.length === 1 && given[0].type !== "SpreadElement";
                 rewrites.push({
                     start: grandparent.start,
                     end: grandparent.end,
-                    text: slice => `Array.prototype.${name}.call(${slice(value.start, value.end)}${given.length === 0 ? "" : `, ${slice(given[0].start, given[given.length - 1].end)}`})`,
+                    text: slice => mapped ? `${names.map}(${slice(value.start, value.end)}${rest(slice)})` : `Array.prototype.${name}.call(${slice(value.start, value.end)}${rest(slice)})`,
                 });
+                maps = maps || mapped;
                 return;
             }
             if (iterating.has(name)) {
@@ -372,7 +383,7 @@ export const arrayUsesOf = (body: Node, positions: { readonly row: number; reado
         followName(name, alias.scope, found, true, new Set(), null);
         record(alias.group, alias.key, found);
     }
-    return { ...uses, escapes, rewrites };
+    return { ...uses, escapes, rewrites, maps };
 };
 
 /** Whether `fn`, a child of `parent`, is a callback an array's method calls before it returns, holding nothing after. */

@@ -12,7 +12,7 @@ import { archetypeFunction } from './archetypes.js';
 import { despawnSites, listSites, spawnSites } from './spawns.js';
 import { kernelOf, type KernelRequest } from './signature.js';
 import { usedBy, type Used } from './body-access.js';
-import { arrayUsesOf, escapeRewrites, sliceWith, type Rewrite } from './number-arrays.js';
+import { arrayUsesOf, escapeRewrites, mapFunction, sliceWith, type Rewrite } from './number-arrays.js';
 import { checkPredicate, predicatesOf } from './predicates.js';
 import { accessText, followsAll, inOrder, resolvedDeclaration, unrequired, type QueryKeys } from './inferred.js';
 import { neverReachesCommands } from './terminal.js';
@@ -278,6 +278,8 @@ export const transformKernels = async (
     const listName = uniqueName(code, "list$");
     const archetypeName = uniqueName(code, "archetype$");
     const copyName = uniqueName(code, "copyArray$");
+    const mapName = uniqueName(code, "mapArray$");
+    let mapping = false;
     /** Rewrites keeping bodies' arrays of numbers inside their runs (`number-arrays.ts`). */
     const arrayRewrites: Rewrite[] = [];
     const sliced = sliceWith(code, arrayRewrites);
@@ -312,7 +314,8 @@ export const transformKernels = async (
      */
     const arraysIn = (used: Used, created: Created, declared: ObjectExpression, body: Node, positions: { readonly row: number; readonly context: number }): Used => {
         if (arrayKeys.size === 0) return used;
-        const uses = arrayUsesOf(body, positions, module.bindings, isArray);
+        const uses = arrayUsesOf(body, positions, module.bindings, isArray, { map: mapName });
+        mapping = mapping || uses.maps;
         const reading = created !== "system" || declaresTrue(declared, "readonly");
         const written = [...uses.row, ...uses.resources];
         if (reading && written.length > 0) fail(body, `this system only reads, so it doesn't write the elements of ${written[0]}`);
@@ -517,7 +520,10 @@ export const transformKernels = async (
     // An internal factory may have given its declaration what its body uses first, which stands.
     const giving = accessing ? [`function ${accessName}(made, uses) { const key = Symbol.for(${JSON.stringify(accessName$)}); const map = globalThis[key] || (globalThis[key] = new WeakMap()); if (!map.has(made)) map.set(made, uses); return made; }`] : [];
     const indexed = indexing ? [archetypeFunction(archetypeName)] : [];
-    const copying = arrayRewrites.length > 0 ? [`function ${copyName}(value) { return ArrayBuffer.isView(value) ? Array.from(value) : value; }`] : [];
+    const copying = [
+        ...arrayRewrites.length > 0 ? [`function ${copyName}(value) { return ArrayBuffer.isView(value) ? Array.from(value) : value; }`] : [],
+        ...mapping ? [mapFunction(mapName)] : [],
+    ];
     return { code: [...imports, result, ...prepared, ...marking, ...giving, ...indexed, ...copying].join("\n"), kernels, dependencies: [...dependencies], warnings };
 };
 

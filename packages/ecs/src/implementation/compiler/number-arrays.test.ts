@@ -77,7 +77,8 @@ describe("arrays of numbers in bodies", () => {
 
     test("give what a call making a new array gives as an array", async () => {
         const mapped = await transform(system("(row) => { kept.push(row[weights].map(x => x * 2), row[weights].slice(1)); }", "readonly: true, components: { with: [weights] }"));
-        expect(mapped).toContain("kept.push(Array.prototype.map.call(row[weights], x => x * 2), Array.prototype.slice.call(row[weights], 1))");
+        expect(mapped).toContain("kept.push(mapArray$(row[weights], x => x * 2), Array.prototype.slice.call(row[weights], 1))");
+        expect(mapped).toContain("function mapArray$(values, f) {");
         expect(await transform(system("(row) => { row[weights].sort(); }"))).toContain("Array.prototype.sort.call(row[weights])");
     });
 

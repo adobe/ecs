@@ -75,6 +75,8 @@ const sum = System.create({ readonly: true, components: { with: [weights, order]
     sums.set(row[order], total);
 });
 
+const tablesOf = System.create({ readonly: true, tables: { components: [weights], resources: [spectrum] } }, ({ tables }) => tables);
+
 const sumAll = System.create({ readonly: true }, ({ resources }) => resources[spectrum].reduce((sum, value) => sum + value, 0));
 
 /** Whether `done` holds within `milliseconds`, checked a turn of the event loop at a time. */
@@ -130,6 +132,17 @@ describe("arrays of numbers", () => {
         const value = await readResource(world, spectrum);
         expect(Array.isArray(value)).toBe(true);
         expect(value).toEqual([-1, 5]);
+        await world.dispose();
+    });
+    it("are given to tables as arrays", async () => {
+        const world = createWorld({ [workers]: 0, [spectrum]: [1, 2] });
+        await world.run(spawn, { count: 2 });
+        const tables = await world.run(tablesOf);
+        const column = tables.archetypes[0]?.columns[weights];
+        expect(column?.kind === "values" && column.values.every(value => Array.isArray(value))).toBe(true);
+        expect(column?.kind === "values" ? [...column.values].sort() : null).toEqual([[0, 0.5, 0.25], [1, 1.5, 1.25]]);
+        expect(tables.resources[spectrum]).toEqual([1, 2]);
+        expect(Array.isArray(tables.resources[spectrum])).toBe(true);
         await world.dispose();
     });
     it("escape a reading system as copies", async () => {

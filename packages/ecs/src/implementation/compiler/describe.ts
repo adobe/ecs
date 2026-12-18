@@ -230,7 +230,8 @@ export const describeSystems = async (sites: TransformedSites, format: (code: st
     };
     observe(program);
     /** Why a kernel can't read a value of a layout that isn't linear, as registration says (`unreadByKernels`). */
-    const unread = (layout: Layout): string => layout.kind === "string" ? "a string, which kernels don't read yet" : "which isn't stored in linear memory";
+    const unread = (layout: Layout): string => layout.kind === "string" ? "a string, which kernels don't read yet"
+        : layout.kind === "array" ? "an array of numbers, which kernels don't read yet" : "which isn't stored in linear memory";
     /**
      * How a kernel doesn't match the layouts of what it reads, as registering it finds (`kernelMismatch` in
      * `world/check-kernel.ts`): a tried kernel then runs as written, and a required one fails to register.

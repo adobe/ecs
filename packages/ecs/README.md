@@ -12,6 +12,8 @@ A high-performance, multithreaded Entity Component System for web-based applicat
   - WebGPU storage for GPU system kernels
     - Synced back to shared memory only when the CPU reads it
   - Strings in shared memory, readable on every thread
+  - Arrays of numbers (`readonly F32[]`) in shared memory, readable on every thread, their elements written in place
+    without a copy by the systems that write them
   - Objects and other variable-length values on the thread that owns them
 - **Declarations**
   - Components and resources declared once, as TypeScript types; the build registers them

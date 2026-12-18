@@ -87,6 +87,23 @@ correctness, then optimization. Remove an item once it's decided or done.
 - **Resources `spawnTables` sets in a run's changes:** a run asked for its changes reports the resources its systems
   declare they write or reduce into; one a body sets through `commands.spawnTables(tables, { resources })` isn't
   among them.
+- **Arrays of numbers in kernels:** a kernel reading an array of numbers fails the build, and a body tried as one runs
+  as written. Kernels would read each row's handle, then its record's length and elements, with a bounds check that
+  drops writes past the end, as a typed array does, elided where a loop's bound is the array's `length`; WGSL would
+  need records uploaded per archetype.
+- **Writing arrays of numbers on joined threads:** only the world's thread writes them, as strings, so a system on a
+  joined thread writing one is refused there. Element writes in place from another thread need only the record, but a
+  whole value of another length allocates, which only the world's thread does.
+- **Arrays of numbers through aliases and imported functions:** the build reads which keys are arrays of numbers from
+  a declaration's `type` as written (`readonly F32[]`, `number[]`, `ReadonlyArray<U8>`, with `null`), so a type
+  naming one through an alias of its own isn't followed: its views reach bodies unseen, an escape neither copied nor
+  rejected. Functions the build follows a value into are the module's own; an imported one is an escape. Reading the
+  schema the input pass records, and following functions through the linker as kernels do, would close both.
+- **Arrays of numbers in rows taken whole, `up` and lookups:** a row declared `whole: true` and `up`'s parent values
+  give views the build doesn't follow; lookups' rows give copies, which allocate per read.
+- **`fill`, `reverse`, `copyWithin` and `sort` on a writing system's array:** they keep the length, but the type a
+  writing system holds, `readonly F32[] & { [index: number]: F32 }`, lacks them, since a readonly array must still
+  be assignable to it as a whole new value. The build allows them and counts them as writes.
 
 ## Correctness
 

@@ -23,6 +23,7 @@ const teaches: { readonly [chapter: string]: readonly string[] } = {
     hierarchies: ["reference: \"owner\"", "up: { through: parent }", "up", "null"],
     identity: ["explode"],
     threads: ["interface Threads", "thread: \"audio\"", "world.share(", "World.join(", "{ threads: [\"audio\"] }", "audio.run"],
+    arrays: ["readonly F32[]", "readonly U8[] | null", "row[samples] = [...row[samples], 0]"],
     shared: ["shared: true", "commands.spawn(Unit, {", "row[cell]", "commands.add", "where: { [cell]: [4, 0] }", "filter", "changed: [position]"],
     dom: ["thread: \"main\"", "cadence", "always", "commands.add", "is: [stage]", "style.translate", "changed: [position]"],
     canvas: ["changed: [clock]", "is: [pen]", "key: []", "clearRect(", "arc(", "fill()", "getImageData("],
@@ -61,6 +62,14 @@ const mutations: { readonly [chapter: string]: readonly (readonly [string, strin
     gpu: [[", dotSize: size", ""]],
     hierarchies: [[", up: { through: parent }", ""]],
     threads: [["audio.add(listen);", ""], ["await audio.run(mix);", ""]],
+    arrays: [
+        ["for (let i = 0; i < values.length; i++) values[i] = values[i] / 2;", ""],
+        ["row[samples] = [...row[samples], 0];", ""],
+        ["kept.push(row[samples]);", ""],
+        ["await other.run(listen);", ""],
+        ["values[values.length] = 9;", "values.push(9);", "an array of numbers keeps its length in a system, so it has no push"],
+        ["values[values.length] = 9;", "values[values.length] = 9;\n    kept.push(values);", "this system writes samples, an array of numbers its body holds as its storage"],
+    ],
     shared: [
         [", [velocity]: [4, 0]", ""], ["with: [position], where: { [cell]: [4, 0] }", "with: [position]"],
         ["with: [position], filter: { [cell]: (at, { resources }) => resources[camera]?.sees(at) === true } }", "with: [position] }"],

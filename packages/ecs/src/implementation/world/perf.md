@@ -457,6 +457,11 @@ The component rules (`rules/component.x.ts.md`) rest on these, WASM, one thread,
 
 ## Tried and not kept
 
+- **An array of numbers' `map` as an array's, `Array.prototype.map.call(view, f)`,** which gives an array as the type
+  says: `array replace 10K` 405 ns a row of 16 f32s, against 61 for the build's own loop, `mapArray$`, calling `f` with
+  each element and its index into an array of the length (an object's array replaced whole, `object array replace
+  10K`, 45). V8 runs an array's `map` over a typed array generically, an element at a time through property lookups.
+  Worth revisiting only if V8 gives array methods a fast path for typed arrays.
 - **Filtered groups of four without the eight-row skip,** every group's arithmetic run under its mask: `changed all 100K
   kernels` 32.6 µs and a random tenth 0.38 ns a row, but `sparse changed` 0.35 ns, against 0.155 with the skip. Skipping
   before the groups with the old eight-row check loaded and compared the ticks twice: `changed all 100K kernels` 45 µs.

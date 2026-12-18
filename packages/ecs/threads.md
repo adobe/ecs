@@ -12,7 +12,10 @@ Referenced from `design.md`.
 - **String:** any string, a union of string literals, either with `null`. A string lives in shared memory too, as a
   record a handle names, which every thread reads, and has no thread; only the world's thread writes it (`design.md`,
   "A string's storage").
-- **Object:** every other value: variable-length arrays, plain objects, sets and maps, and values that aren't
+- **Array of numbers:** a variable-length array of numbers, or one or `null`. It lives in shared memory as a record a
+  handle names, as a string does, which every thread reads, and has no thread; only the world's thread writes it
+  (`design.md`, "An array's storage").
+- **Object:** every other value: variable-length arrays of anything else, plain objects, sets and maps, and values that aren't
   data, registered without a schema (DOM nodes, GPU objects, functions). Each object component and object resource lives
   on one logical thread, and only the thread filling it reads or writes it. Objects are never copied between threads;
   one declared `transfer: true` may be moved, never copied.
@@ -111,7 +114,7 @@ All derived from declarations and, for terminal systems, the plugin's analysis o
 
 - **A system's thread** is the thread of every object component and object resource its body reads or writes, as
   the build infers, of those it filters on by `added` and `changed`, of resource `is`, and the key parts of the
-  indexes it looks up through or orders its rows by. Strings and structs don't place it. Components it only requires,
+  indexes it looks up through or orders its rows by. Strings, arrays of numbers and structs don't place it. Components it only requires,
   in `with`, and those in its `not` are structural, and read a shared presence word, so they don't place it. With no objects, a kernel runs on the pool and any other system on `world`.
   Render systems and `kernel: "gpu"` systems are on `world`, with `gpuDevice`.
 - **Errors when declared:** objects of two threads in one system or exited system, in types and when it's created, which
@@ -138,14 +141,14 @@ All derived from declarations and, for terminal systems, the plugin's analysis o
   one, where it drops and its system fails, so the issuing paths check nothing while no joined thread fills objects.
   A `transfer` value reaches its own thread through a run's input instead (see Transfers).
 - **`up` and `order` run only on `world`:** a system that declares either can't be placed on a joined thread, which
-  refuses the claim, or fails the system's registration once the thread is joined. So does one that writes a string,
-  which only the world's thread writes, and a lookup through an index with an object or string key part, which the
+  refuses the claim, or fails the system's registration once the thread is joined. So does one that writes a string
+  or an array of numbers, which only the world's thread writes, and a lookup through an index with an object or string key part, which the
   world keeps on its own thread; one keyed by structs is read where the system runs.
   An index lookup's `changed: true` runs only on `world` too, readonly systems' included, since the world decides from
   its index whether the system runs.
 - **Readonly systems** are placed as other systems are, and run on their thread after the world's sync points (see
   Readonly systems on joined threads); a joined thread's own, which its `add` or `run` takes, run there whatever they
-  read, and read only structs, strings and the objects of the threads it fills. One of the world's placed on a joined
+  read, and read only structs, strings, arrays of numbers and the objects of the threads it fills. One of the world's placed on a joined
   thread that didn't import it as it joined fails its registration, so its run rejects and an added one is reported,
   and a post the thread can't run that a run waits for is answered with why: no run waits on a post nothing answers.
 

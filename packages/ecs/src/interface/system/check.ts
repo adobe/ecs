@@ -64,7 +64,8 @@ const checkConditions = (leaf: Leaf): void => {
 /** Why kernels can't read a component's values, or null when they can: they read only structs, in linear memory. */
 const unreadByKernels = (key: symbol): string | null => {
     const { kind } = layoutOf(declarationOf(key)?.type);
-    return kind === "object" ? "which isn't stored in linear memory" : kind === "string" ? "a string, which kernels don't read yet" : null;
+    return kind === "object" ? "which isn't stored in linear memory" : kind === "string" ? "a string, which kernels don't read yet"
+        : kind === "array" ? "an array of numbers, which kernels don't read yet" : null;
 };
 
 /**
