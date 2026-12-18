@@ -24,7 +24,7 @@
     "@codemirror/view": "^6.43.15",
     "@lezer/highlight": "^1.2.5",
     "@oxc-parser/binding-wasm32-wasip1": "0.155.0",
-    "@oxc-transform/binding-wasm32-wasip1": "0.155.0",
+    "@oxc-transform/binding-wasm32-wasip1": "0.163.0",
     "@spectrum-web-components/badge": "^1.12.6",
     "@spectrum-web-components/button": "^1.12.6",
     "@spectrum-web-components/progress-circle": "^1.12.6",

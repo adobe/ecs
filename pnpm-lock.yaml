@@ -34,8 +34,8 @@ importers:
         specifier: 0.155.0
         version: 0.155.0
       '@oxc-transform/binding-wasm32-wasip1':
-        specifier: 0.155.0
-        version: 0.155.0
+        specifier: 0.163.0
+        version: 0.163.0
       '@types/estree':
         specifier: ^1.0.9
         version: 1.0.10
@@ -238,8 +238,8 @@ importers:
         specifier: 0.155.0
         version: 0.155.0
       '@oxc-transform/binding-wasm32-wasip1':
-        specifier: 0.155.0
-        version: 0.155.0
+        specifier: 0.163.0
+        version: 0.163.0
       '@spectrum-web-components/badge':
         specifier: ^1.12.6
         version: 1.12.6
@@ -624,8 +624,8 @@ packages:
   '@oxc-project/types@0.156.0':
     resolution: {integrity: sha512-1Duyg48TdJNdyhEB8Xn1L36bT9Pv6GUtlKjHxOys8xkaF/rQq3XJE+bAurSK/AgIz5mGFsb77cn9Pb20+WCScw==}
 
-  '@oxc-transform/binding-wasm32-wasip1@0.155.0':
-    resolution: {integrity: sha512-j9s9MBcb/PBY1LzxLp69eXJ8NSdFg/M379AfGTmlZLfAZ4O0jvNox04xfQ8cznzWEHA47zo/teGpkrwnF8z+Tw==}
+  '@oxc-transform/binding-wasm32-wasip1@0.163.0':
+    resolution: {integrity: sha512-lygFGHImr0i/ommPnaDHGwObmNMNnU+PLfUbsq7CXAdk/5nExqNuFnSz57Biqf6JjR9yyZ3mCuQArrRZ2ycNFg==}
     engines: {node: ^20.19.0 || ^22.13.0 || >=23.5.0}
 
   '@polka/url@1.0.0-next.29':
@@ -1460,7 +1460,7 @@ snapshots:
 
   '@oxc-project/types@0.156.0': {}
 
-  '@oxc-transform/binding-wasm32-wasip1@0.155.0':
+  '@oxc-transform/binding-wasm32-wasip1@0.163.0':
     dependencies:
       '@emnapi/core': 2.0.0-alpha.6
       '@emnapi/runtime': 2.0.0-alpha.6
