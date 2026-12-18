@@ -7,6 +7,7 @@ import { recordBytes } from '../../interface/gpu/record.js';
 import type { Archetype, Storage } from './archetype.js';
 import type { TypedArrayLayout } from '../../interface/registry/layout.js';
 import { chunkShift } from './kernel.js';
+import { StructArray } from './struct-arrays.js';
 
 export { recordBytes };
 export const recordWords = recordBytes / 4;
@@ -37,7 +38,36 @@ type Resident = {
     aheadHigh: number;
     /** The tick of the run that last uploaded it: CPU writes since stamp later ticks. */
     uploaded: number;
+    /** Of a column of arrays: the pool holding its rows' elements, whose addresses its GPU copy holds in place of handles. */
+    readonly pool: ArrayPool | null;
 };
+
+/**
+ * The GPU copy of a column of arrays' elements: a heap block holding each row's array as its element count, a word,
+ * then its elements' bytes, each array word-aligned, in row order. The column's GPU copy holds each row's array's word
+ * address in the heap. `values` are the arrays as last written, whose elements are rewritten in place while each row
+ * keeps the same one, as an array keeps its length; a new array in any row packs them all again.
+ */
+type ArrayPool = {
+    values: unknown[];
+    addresses: Uint32Array<ArrayBuffer>;
+    offset: number;
+    bytes: number;
+};
+
+/** An array's elements' bytes and how many elements it has: a typed array's or an array of structs' views over them. */
+const elementsOf = (value: unknown): { readonly bytes: Uint8Array; readonly length: number } => {
+    if (value instanceof StructArray) return { bytes: value.views.u8, length: value.length };
+    if (ArrayBuffer.isView(value) && !(value instanceof DataView)) return { bytes: new Uint8Array(value.buffer, value.byteOffset, value.byteLength), length: value.byteLength / bytesPerElement(value) };
+    return { bytes: noBytes, length: 0 };
+};
+const noBytes = new Uint8Array(0);
+const bytesPerElement = (value: ArrayBufferView): number => {
+    const per: unknown = Reflect.get(value, "BYTES_PER_ELEMENT");
+    return typeof per === "number" ? per : 1;
+};
+/** Words an array takes in a pool: its count, and its elements' bytes rounded up to a word. */
+const wordsOf = (bytes: number): number => 1 + ((bytes + 3) >> 2);
 
 /**
  * A world's GPU state: a heap buffer holding the GPU copies of the storages GPU systems use, one buffer of 256-byte
@@ -172,11 +202,13 @@ export const createGpu = (device: GPUDevice, outOfBand: OutOfBand): GpuEngine =>
         let resident = residents.get(storage);
         if (resident === undefined) {
             const { layout } = storage;
-            const stride = layout.kind === "linear" ? layout.stride : 0;
+            // A column of arrays holds a word per row: its array's address in the pool.
+            const stride = layout.kind === "linear" ? layout.stride : layout.kind === "array" ? 4 : 0;
             const widened = layout.kind === "linear" && layout.array !== undefined && layout.array.bytes < 4 ? layout.array : null;
             // A word per element, the one past the end included.
             const gpuStride = widened === null ? stride : (widened.length + 1) * 4;
-            resident = { storage, archetype, stride, gpuStride, widened, offset: 0, bytes: 0, capacity: 0, dirtyLow: 0, dirtyHigh: 0, aheadLow: 0, aheadHigh: 0, uploaded: 0 };
+            const pool = layout.kind === "array" ? { values: [], addresses: new Uint32Array(0), offset: -1, bytes: 0 } : null;
+            resident = { storage, archetype, stride, gpuStride, widened, offset: 0, bytes: 0, capacity: 0, dirtyLow: 0, dirtyHigh: 0, aheadLow: 0, aheadHigh: 0, uploaded: 0, pool };
             residents.set(storage, resident);
         }
         if (resident.capacity < archetype.capacity) {
@@ -210,15 +242,105 @@ export const createGpu = (device: GPUDevice, outOfBand: OutOfBand): GpuEngine =>
             const resident = residents.get(storage);
             if (resident === undefined) continue;
             if (resident.bytes > 0) (freeBlocks[sizeClass(resident.bytes)] ??= []).push(resident.offset);
+            if (resident.pool !== null && resident.pool.offset >= 0) (freeBlocks[sizeClass(resident.pool.bytes)] ??= []).push(resident.pool.offset);
             residents.delete(storage);
             ahead.delete(resident);
         }
+    };
+
+    /**
+     * Packs every row's array into a new pool block, and writes each row's address into the column's GPU copy. A row
+     * outside `low` to `high` holding the array it held is copied on the GPU, where it may be newer than the CPU's;
+     * the rest are written from the CPU's.
+     */
+    const pack = (resident: Resident, pool: ArrayPool, low: number, high: number): void => {
+        const { storage, archetype: { count } } = resident;
+        const arrays = storage.values.slice(0, count).map(elementsOf);
+        const total = arrays.reduce((sum, array) => sum + wordsOf(array.bytes.byteLength), 0);
+        const old = { offset: pool.offset, bytes: pool.bytes, addresses: pool.addresses, values: pool.values };
+        const bytes = minimumBlockBytes * 2 ** sizeClass(Math.max(minimumBlockBytes, total * 4));
+        pool.offset = allocate(bytes);
+        pool.bytes = bytes;
+        pool.addresses = new Uint32Array(Math.max(resident.capacity, count));
+        const staging = new Uint32Array(total);
+        const view = new Uint8Array(staging.buffer);
+        /** Runs of rows kept on the GPU: from their old word address, to their new, so many words. */
+        const kept: { from: number; to: number; words: number }[] = [];
+        let at = 0;
+        arrays.forEach((array, row) => {
+            const words = wordsOf(array.bytes.byteLength);
+            pool.addresses[row] = pool.offset / 4 + at;
+            if (old.offset >= 0 && (row < low || row >= high) && storage.values[row] === old.values[row]) {
+                const from = old.addresses[row];
+                const previous = kept.at(-1);
+                if (previous !== undefined && previous.from + previous.words === from && previous.to + previous.words === pool.addresses[row]) previous.words += words;
+                else kept.push({ from, to: pool.addresses[row], words });
+            }
+            else {
+                staging[at] = array.length;
+                view.set(array.bytes, (at + 1) * 4);
+            }
+            at += words;
+        });
+        if (kept.length > 0) {
+            // The heap can't copy into itself, so the kept rows pass through a scratch buffer.
+            const scratch = device.createBuffer({ size: old.bytes, usage: GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST });
+            const copy = device.createCommandEncoder();
+            copy.copyBufferToBuffer(heap, old.offset, scratch, 0, old.bytes);
+            for (const run of kept) copy.copyBufferToBuffer(scratch, run.from * 4 - old.offset, heap, run.to * 4, run.words * 4);
+            device.queue.submit([copy.finish()]);
+            scratch.destroy();
+        }
+        if (old.offset >= 0) (freeBlocks[sizeClass(old.bytes)] ??= []).push(old.offset);
+        pool.values = storage.values.slice(0, count);
+        // Kept rows' words are zeros here, which their copies, submitted first, are overwritten by: so only the rest are written.
+        let first = -1;
+        const flush = (end: number): void => {
+            if (first >= 0) device.queue.writeBuffer(heap, pool.offset + first * 4, staging, first, end - first);
+            first = -1;
+        };
+        let word = 0;
+        arrays.forEach((array, row) => {
+            const words = wordsOf(array.bytes.byteLength);
+            const isKept = old.offset >= 0 && (row < low || row >= high) && storage.values[row] === old.values[row];
+            if (isKept) flush(word);
+            else if (first < 0) first = word;
+            word += words;
+        });
+        flush(word);
+        if (count > 0) device.queue.writeBuffer(heap, resident.offset, pool.addresses, 0, count);
+    };
+
+    /**
+     * Writes rows `low` to `high` of a column of arrays: each row's elements in place where it holds the array it held,
+     * or every row packed again where any holds another.
+     */
+    const writeArrays = (resident: Resident, pool: ArrayPool, low: number, high: number): void => {
+        const { values } = resident.storage;
+        let same = pool.offset >= 0;
+        for (let row = low; row < high && same; row++) same = values[row] === pool.values[row];
+        if (!same) return pack(resident, pool, low, high);
+        // Rows in order are consecutive in the pool.
+        const start = pool.addresses[low];
+        const last = elementsOf(values[high - 1]);
+        const words = pool.addresses[high - 1] + wordsOf(last.bytes.byteLength) - start;
+        const staging = new Uint32Array(words);
+        const bytes = new Uint8Array(staging.buffer);
+        for (let row = low; row < high; row++) {
+            const array = elementsOf(values[row]);
+            const at = pool.addresses[row] - start;
+            staging[at] = array.length;
+            bytes.set(array.bytes, (at + 1) * 4);
+        }
+        device.queue.writeBuffer(heap, start * 4, staging);
     };
 
     /** Writes rows `low` to `high` of a storage into its GPU copy, a widened array's elements a word each. */
     const write = (resident: Resident, low: number, high: number): void => {
         // A queue write lands before work recorded but not yet submitted, which may read these rows.
         submit();
+        if (low >= high) return;
+        if (resident.pool !== null) return writeArrays(resident, resident.pool, low, high);
         const { widened, storage } = resident;
         if (widened === null) {
             const start = low * resident.stride;
@@ -348,17 +470,30 @@ export const createGpu = (device: GPUDevice, outOfBand: OutOfBand): GpuEngine =>
         submit();
         const copy = device.createCommandEncoder();
         const staged = pending.map(resident => {
-            const start = resident.aheadLow * resident.gpuStride;
-            const bytes = (resident.aheadHigh - resident.aheadLow) * resident.gpuStride;
+            const { pool } = resident;
+            // A column of arrays reads back its rows' elements, in the pool; their addresses stay the GPU's.
+            const low = resident.aheadLow;
+            const high = Math.min(resident.aheadHigh, pool?.values.length ?? resident.aheadHigh);
+            const start = pool === null ? low * resident.gpuStride : low < high ? pool.addresses[low] * 4 : 0;
+            const bytes = pool === null ? (high - low) * resident.gpuStride
+                : low < high ? (pool.addresses[high - 1] + wordsOf(elementsOf(pool.values[high - 1]).bytes.byteLength)) * 4 - start : 0;
             const staging = device.createBuffer({ size: Math.max(4, bytes), usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
-            if (bytes > 0) copy.copyBufferToBuffer(heap, resident.offset + start, staging, 0, bytes);
+            if (bytes > 0) copy.copyBufferToBuffer(heap, pool === null ? resident.offset + start : start, staging, 0, bytes);
             return { resident, staging, start, bytes };
         });
         device.queue.submit([copy.finish()]);
         await Promise.all(staged.map(({ staging }) => staging.mapAsync(GPUMapMode.READ)));
         for (const { resident, staging, start, bytes } of staged) {
-            const { widened, storage } = resident;
-            if (bytes > 0 && widened === null) storage.views.u8.set(new Uint8Array(staging.getMappedRange(0, bytes)), start);
+            const { widened, storage, pool } = resident;
+            if (bytes > 0 && pool !== null) {
+                const read = new Uint8Array(staging.getMappedRange(0, bytes));
+                for (let row = resident.aheadLow; row < Math.min(resident.aheadHigh, pool.values.length); row++) {
+                    const array = elementsOf(pool.values[row]);
+                    const at = pool.addresses[row] * 4 - start + 4;
+                    array.bytes.set(read.subarray(at, at + array.bytes.byteLength));
+                }
+            }
+            else if (bytes > 0 && widened === null) storage.views.u8.set(new Uint8Array(staging.getMappedRange(0, bytes)), start);
             else if (bytes > 0 && widened !== null) {
                 // Each word's element, converted as the array converts what's assigned it.
                 const wide = new Int32Array(staging.getMappedRange(0, bytes));

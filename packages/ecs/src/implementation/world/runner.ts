@@ -1020,7 +1020,7 @@ export const createRunner = (state: State, leaf: Leaf, since = 0): Runner => {
             if (archetype.count === 0) continue;
             words[0] = archetype.count;
             sources.forEach((source, k) => {
-                const storage = source.kind === "field" ? archetype.storageById[source.id] : undefined;
+                const storage = source.kind === "field" || source.kind === "array" ? archetype.storageById[source.id] : undefined;
                 words[1 + k] = storage === undefined ? 0 : gpu.upload(archetype, storage, tick);
             });
             writeScalars(kernel, scalars, 1 + sources.length, values, args, archetype);
@@ -1081,7 +1081,7 @@ export const createRunner = (state: State, leaf: Leaf, since = 0): Runner => {
             const parent = parentId < 0 ? null : state.archetypes[parentId];
             words[0] = count;
             sources.forEach((source, k) => {
-                const storage = source.kind === "field" ? archetype.storageById[source.id] : undefined;
+                const storage = source.kind === "field" || source.kind === "array" ? archetype.storageById[source.id] : undefined;
                 words[1 + k] = storage === undefined ? 0 : gpu.upload(archetype, storage, tick);
             });
             const base = 1 + sources.length;

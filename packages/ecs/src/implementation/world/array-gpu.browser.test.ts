@@ -107,15 +107,18 @@ const outcome = async (onGpu: boolean) => {
     };
     await world.run(follow);
     const followed = { orders: await readEach(world, entities, order), route: await readResource(world, route) };
+    // The GPU records its kernels' dispatches keep: none on the CPU.
+    const records = (await world.tables()).gpu;
     await world.dispose();
-    return { ...result, ...followed };
+    return { ...result, ...followed, records };
 };
 
 describe("arrays on the GPU", () => {
     it.runIf(gpu)("are read and written by GPU kernels as by CPU ones, writes past the end dropped, read back for the CPU and marked changed", async () => {
         const onGpu = await outcome(true);
         const onCpu = await outcome(false);
-        expect(onGpu).toEqual(onCpu);
+        expect(onGpu.records).toBeGreaterThan(0);
+        expect({ ...onGpu, records: 0 }).toEqual({ ...onCpu, records: 0 });
         // Row 1's numbers [1, 2] doubled plus their index; its bodies settled, mass 100 at body 1, then remapped and settled again.
         expect(onGpu.samples[1]).toEqual([2, 5]);
         expect(onGpu.changed).toBe(4 + 4);

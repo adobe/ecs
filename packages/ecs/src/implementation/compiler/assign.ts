@@ -324,6 +324,10 @@ const logical = new Set(["&&=", "||=", "??="]);
 export const assign = (node: AssignmentExpression, scope: Scope, out: Out): void => {
     if (node.operator === "=") {
         if (mapReplace(node, scope, out)) return;
+        // Only the world's thread allocates records, so a GPU kernel keeps an array's length.
+        if (scope.unit.target === "gpu" && scope.unit.expression(node.left, scope, []).kind === "array") {
+            return fail(node, "a GPU kernel writes an array's elements in place, keeping its length: the world's thread allocates a new one, so run the system on the CPU to give it a whole new value");
+        }
         const value = scope.unit.expression(node.right, scope, out);
         return emit(collect(node.left, value, scope, out), scope, out);
     }

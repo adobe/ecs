@@ -255,7 +255,7 @@ for (let i = 0; i < values.length; i++) values[i] = values[i] * 2;`, "samples"))
         // The row's record, its length its first word, its elements after it.
         expect(code).toMatch(/let a0 = memory\[parameters\[1u?\] \+ row/);
         expect(code).toMatch(/i32\(memory\[a0\]\)/);
-        expect(code).toMatch(/memory\[a0 \+ 1u \+ bitcast<u32>\(i_\d+\)\] = bitcast<u32>\(\(bitcast<f32>\(memory\[a0 \+ 1u \+ bitcast<u32>\(i_\d+\)\]\) \* 2\.0f\)\);/);
+        expect(code).toMatch(/memory\[a0 \+ 1u \+ bitcast<u32>\(\w+_\d+\)\] = bitcast<u32>\(\(bitcast<f32>\(memory\[a0 \+ 1u \+ bitcast<u32>\(\w+_\d+\)\]\) \* 2\.0f\)\);/);
         expect(code).not.toContain("select(bitcast<f32>(nanBits)");
         expect(code).not.toMatch(/if \(\(?bitcast<u32>/);
         expect(code).toContain("loop {");
@@ -266,17 +266,17 @@ for (let i = 0; i < values.length; i++) values[i] = values[i] * 2;`, "samples"))
 for (let i = 0; i < values.length; i++) values[i].mass = values[i].position[2] * 2;
 values[row[order]].mass = 1;`, "bodies, order"));
         // Mass at byte 12 of each 20-byte element: word 3 of 5.
-        expect(code).toMatch(/memory\[a0 \+ 1u \+ bitcast<u32>\(i_\d+\) \* 5u \+ 3u\] = bitcast<u32>\(\(bitcast<f32>\(memory\[a0 \+ 1u \+ bitcast<u32>\(i_\d+\) \* 5u \+ 2u\]\) \* 2\.0f\)\);/);
+        expect(code).toMatch(/memory\[a0 \+ 1u \+ bitcast<u32>\(\w+_\d+\) \* 5u \+ 3u\] = bitcast<u32>\(\(bitcast<f32>\(memory\[a0 \+ 1u \+ bitcast<u32>\(\w+_\d+\) \* 5u \+ 2u\]\) \* 2\.0f\)\);/);
         // The row's order isn't proven one of its indexes: the store is behind a test, and dropped where it isn't.
-        expect(code).toMatch(/if \([^\n]*< u32\(i32\(memory\[a0\]\)\)[^\n]*\) \{ memory\[a0 \+ 1u \+ [^\n]* \* 5u \+ 3u\] = bitcast<u32>\(1\.0f\); \}/);
+        expect(code).toMatch(/if \([^\n]*< f32\(memory\[a0\]\)[^\n]*\) \{ memory\[a0 \+ 1u \+ [^\n]* \* 5u \+ 3u\] = bitcast<u32>\(1\.0f\); \}/);
     });
 
     it("store a boolean member in its byte, a struct whole leaf by leaf, and map an array in place", async () => {
         const code = wgsl(await compile(`row[bodies] = row[bodies].map(p => ({ position: Vec3.scale(p.position, 2), mass: p.mass, resting: !p.resting }));`, "bodies"));
         expect(code).not.toContain("map");
         // Resting at byte 16, the low byte of word 4: the other bytes kept.
-        expect(code).toMatch(/memory\[a0 \+ 1u \+ bitcast<u32>\(k_\d+\) \* 5u \+ 4u\] = \(memory\[a0 \+ 1u \+ bitcast<u32>\(k_\d+\) \* 5u \+ 4u\] & 0xFFFFFF00u\) \| select\(0u, 1u, /);
-        expect(code.match(/memory\[a0 \+ 1u \+ bitcast<u32>\(k_\d+\) \* 5u(?: \+ [0-3]u)?\] = bitcast<u32>/g)?.length).toBe(4);
+        expect(code).toMatch(/memory\[a0 \+ 1u \+ bitcast<u32>\(\w+_\d+\) \* 5u \+ 4u\] = \(memory\[a0 \+ 1u \+ bitcast<u32>\(\w+_\d+\) \* 5u \+ 4u\] & 0xFFFFFF00u\) \| select\(0u, 1u, /);
+        expect(code.match(/memory\[a0 \+ 1u \+ bitcast<u32>\(\w+_\d+\) \* 5u(?: \+ [0-3]u)?\] = bitcast<u32>/g)?.length).toBe(4);
     });
 
     it("read and write a resource's array of structs through its record's address", async () => {
