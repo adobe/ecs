@@ -4,6 +4,7 @@ import { indexDefinitionOf } from '../registry/indexes.js';
 import { declarationOf, firstKeyOf, labelOf } from '../registry/names.js';
 import { requiredBy, type Created } from '../query/declaration.js';
 import { archetypeQueryIn } from '../query/create.js';
+import { arrayItemsOf } from '../registry/layout.js';
 import { isString, isStruct, isTypedArray } from '../registry/schemas.js';
 import type { CommandLists, ComponentAccess, ComponentLists, Lookup, SystemLookup, SystemLookupLists } from './access.js';
 
@@ -72,6 +73,12 @@ export const accessOf = (what: string, made: object): Access => {
     return access;
 };
 
+/** Whether a key is an array of numbers', whose elements a body writes in place. */
+const isNumberArrayKey = (key: Key): boolean => {
+    const type = declarationOf(key)?.type;
+    return type !== undefined && arrayItemsOf(type) !== null;
+};
+
 /**
  * Throws for a body changing something inside a data value, a struct or a string, which a row or the resources give
  * as a copy and take only whole, so the change would be lost. An object, changed in place, is read.
@@ -135,7 +142,7 @@ export const componentLists = (what: string, components: ComponentAccess, used: 
     const held = [...members, ...optional];
     const write = used === null
         ? reading ? [] : held.filter(key => declarationOf(key)?.reference === undefined && declarationOf(key)?.shared !== true)
-        : used.write;
+        : [...new Set([...used.write, ...(used.mutate ?? []).filter(isNumberArrayKey)])];
     const read = used === null ? without(held, write) : without(used.read, write);
     const has = [...without(members, read, write), ...without(filtered, read, write)];
     return compact({ read, write, has, optional, not: query?.not, added: components.added, changed: components.changed, where, whereReads, whole: components.whole });
@@ -192,7 +199,7 @@ const isTypedArrayKey = (key: Key): boolean => {
 export const resourceUses = (what: string, access: Access, is: readonly Key[] | undefined): { readonly read: Key[]; readonly write: readonly Key[]; readonly reduce: readonly Key[] } => {
     checkChanges(what, access);
     const used = followed(what, access.resources, "its resources", access);
-    const write = [...new Set([...used.write, ...(used.mutate ?? []).filter(isTypedArrayKey)])];
+    const write = [...new Set([...used.write, ...(used.mutate ?? []).filter(key => isTypedArrayKey(key) || isNumberArrayKey(key))])];
     return { read: without(used.read, write, is), write, reduce: used.reduce };
 };
 

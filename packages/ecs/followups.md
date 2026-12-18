@@ -87,6 +87,38 @@ correctness, then optimization. Remove an item once it's decided or done.
 - **Resources `spawnTables` sets in a run's changes:** a run asked for its changes reports the resources its systems
   declare they write or reduce into; one a body sets through `commands.spawnTables(tables, { resources })` isn't
   among them.
+- **Arrays of structs in kernels: elements copied whole, and other whole values:** a kernel holds an element or member
+  whole as the leaves the body reads of it, so one copied whole without naming its members, `points[i] = points[j]`,
+  fails at registration; it would need the element's shape, from its layout, which registration knows and the build
+  may not. A kernel replaces an array whole only by a same-length map of itself reading no other element; literals,
+  `Array.from` and spreads run the system as written, where the build fills storage straight from them.
+- **Whole values written as written: more of their sources:** the build reads a tuple or struct literal, a map's
+  element's members and `Vec2`/`Vec3`/`Vec4`'s componentwise arithmetic per number; any other function returning a
+  vector (`Vec3.cross`, `Quat` and matrix functions, a module's own) makes its array, and a member read whole as a
+  part of a mapped element (`pan: hit.pan`) is a copy. Reading the package's functions' bodies, as kernels do, would
+  cover them.
+- **Arrays of structs holding entities:** they stay objects. Records would need references' despawn rules and the
+  rewriting of entities `spawnTables` and persistence do, by the element layout's entity leaves.
+- **Arrays of structs passed to functions:** a function's own reads of an element's members aren't rewritten, so passing
+  an array of structs is an escape: a copy where the body only reads it, a build failure where it writes it.
+- **Arrays of numbers on the GPU, and in kernels with optional components, lookups or `up`:** kernels read the
+  elements of their own rows' arrays and resources', in JS and WASM. WGSL would need records uploaded per archetype,
+  and lookups and `up` their directories to carry handles.
+- **WASM kernels over arrays of numbers vectorize nothing:** a program reading one runs a row at a time, its loops
+  over elements scalar. Loops over elements of known stride could load four at a time.
+- **Writing arrays of numbers on joined threads:** only the world's thread writes them, as strings, so a system on a
+  joined thread writing one is refused there. Element writes in place from another thread need only the record, but a
+  whole value of another length allocates, which only the world's thread does.
+- **Arrays of numbers through aliases and imported functions:** the build reads which keys are arrays of numbers from
+  a declaration's `type` as written (`readonly F32[]`, `number[]`, `ReadonlyArray<U8>`, with `null`), so a type
+  naming one through an alias of its own isn't followed: its views reach bodies unseen, an escape neither copied nor
+  rejected. Functions the build follows a value into are the module's own; an imported one is an escape. Reading the
+  schema the input pass records, and following functions through the linker as kernels do, would close both.
+- **Arrays of numbers in rows taken whole, `up` and lookups:** a row declared `whole: true` and `up`'s parent values
+  give views the build doesn't follow; lookups' rows give copies, which allocate per read.
+- **`fill`, `reverse`, `copyWithin` and `sort` on a writing system's array:** they keep the length, but the type a
+  writing system holds, `readonly F32[] & { [index: number]: F32 }`, lacks them, since a readonly array must still
+  be assignable to it as a whole new value. The build allows them and counts them as writes.
 
 ## Correctness
 

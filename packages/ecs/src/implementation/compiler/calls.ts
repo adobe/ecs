@@ -206,7 +206,7 @@ const forkScope = (scope: Scope): Scope => ({ ...scope, locals: new Map(scope.lo
  * the rest of the block, and their returned values merge as a conditional would. A helper returning nothing, at its
  * end or with `return;`, gives `undefined`.
  */
-const helperBlock = (name: string, segments: readonly Segment[], node: Node, out: Out): Value => {
+export const helperBlock = (name: string, segments: readonly Segment[], node: Node, out: Out): Value => {
     const [segment, ...after] = segments;
     if (segment === undefined) return none;
     const { statements, scope } = segment;

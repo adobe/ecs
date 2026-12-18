@@ -1,6 +1,7 @@
 // © 2026 Adobe. MIT License. See /LICENSE for details.
 import type { Node, ObjectExpression } from 'estree';
 import { bind } from './bind.js';
+import { changedColumns } from './columns.js';
 import { expression } from './expression.js';
 import { fail } from './failure.js';
 import type { Link } from './link.js';
@@ -164,6 +165,8 @@ export const compileKernel = (declaration: ObjectExpression, body: Node, module:
     // Which resources the body writes shows only once it's compiled, so a body that writes any is compiled again.
     const first = compileBody(new Set());
     const { unit, prelude, rows } = first.unit.resourceWrites.size === 0 ? first : compileBody(first.unit.resourceWrites);
+    // A row whose array of numbers the body may write an element of is stamped changed once, before its body.
+    rows.unshift(...[...unit.arrayWrites].map((component): Statement => ({ kind: "stamp", ...changedColumns(unit, component) })));
     const statements = [...resolve(prelude), ...resolve(rows)];
     // A command's value made of literals alone, as `{ x: 0, y: 0 }`, is the same for every row, and values are immutable,
     // so it's made once per call rather than once per row.
@@ -216,9 +219,9 @@ export const compileKernel = (declaration: ObjectExpression, body: Node, module:
         else if (loops(program.body)) fail(body, "a GPU kernel can't use loops or labeled blocks yet");
     }
     // Chunk, block and presence columns aren't read at a row's element.
-    const strided = columns.flatMap((column, index) => unit.chunks.has(index) || unit.blocks.has(index) || column.startsWith("{ kind: \"present\"") ? [] : [index]);
+    const strided = columns.flatMap((column, index) => unit.chunks.has(index) || unit.blocks.has(index) || column.startsWith("{ kind: \"present\"") || column.startsWith("{ kind: \"array\"") ? [] : [index]);
     const locals = [
-        ...columns.map((_, index) => `const c${index} = columns[${index}];`),
+        ...columns.map((column, index) => column.startsWith("{ kind: \"array\"") ? `const a${index} = arrays[${index}];` : `const c${index} = columns[${index}];`),
         // Whether this call's archetype has each optional component, whose column is empty where it doesn't.
         ...[...unit.presences.values()].map(index => `const q${index} = c${index}.length !== 0;`),
         ...resources.map((_, index) => `const r${index} = resources[${index}];`),
@@ -285,6 +288,7 @@ export const compileKernel = (declaration: ObjectExpression, body: Node, module:
             ...unit.signature.shared.length === 0 ? [] : [`shared: [${unit.signature.shared.join(", ")}],`],
             `lookups: [${lookups.map(lookup => JSON.stringify(lookup.name)).join(", ")}],`,
             ...unit.probes.length === 0 ? [] : [`probes: [${unit.probes.join(", ")}],`, `rowLeaves: [${unit.rowLeaves.join(", ")}],`],
+            ...unit.arrayLeaves.length === 0 ? [] : [`arrayLeaves: [${unit.arrayLeaves.join(", ")}],`],
             ...up === null ? [] : ["up: true,", `upColumns: [${unit.upColumns.join(", ")}],`],
             ...ordered ? ["ordered: true,"] : [],
             `keys: [${keys.join(", ")}],`,
@@ -302,7 +306,9 @@ export const compileKernel = (declaration: ObjectExpression, body: Node, module:
         // Per-registration constants live in the closure. Each column's element index `i * s + o` is strength-reduced to
         // an induction variable in the loop update, which `continue rows` still runs.
         create: [
-            "(booleans, strides, offsets, upBooleans, upStrides, upOffsets, labels) => {",
+            "(booleans, strides, offsets, upBooleans, upStrides, upOffsets, labels, arrayLeaves) => {",
+            // Each leaf of an array of structs: how a checked index reads and writes it, and its view, stride and offset in it.
+            ...unit.arrayLeaves.map((_, k) => `const al${k} = arrayLeaves?.[${k}], lw${k} = al${k}?.view, ls${k} = al${k}?.unitStride, lo${k} = al${k}?.unitOffset, lb${k} = al${k}?.boolean;`),
             ...[...booleans].map(index => `const b${index} = booleans[${index}];`),
             ...unit.optionalColumns.size + unit.presences.size === 0 ? [] : [
                 "const absent = k => { throw new Error(`An entity lacks \"${labels[k]}\", optional in its system: add it with commands.add rather than assigning it.`); };",
@@ -313,7 +319,7 @@ export const compileKernel = (declaration: ObjectExpression, body: Node, module:
             ...uniform === null ? [] : [`const uniformKeys = [${uniform.keys.join(", ")}];`],
             // Each lookup through an index's site holds its list and rows in handles its reader fills, made once.
             ...[...unit.handles].map(handle => `const ${localName(unit, handle)} = { a: 0, b: 0, c: 0, d: 0, e: 0, f: 0, g: 0, h: 0 };`),
-            "return (columns, start, end, resources, lookups, keys, args, commands, tick, partials, partial, rows, parents, upColumns, found, shared) => {",
+            `return (columns, start, end, resources, lookups, keys, args, commands, tick, partials, partial, rows, parents, upColumns, found, shared${columns.some(column => column.startsWith("{ kind: \"array\"")) ? ", arrays" : ""}) => {`,
             ...locals,
             preludeCode,
             ...accumulators.map((local, k) => `let ${localName(unit, local)} = partials[partial + ${k}];`),

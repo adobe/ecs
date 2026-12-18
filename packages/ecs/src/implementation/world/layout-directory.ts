@@ -1,4 +1,5 @@
 // © 2026 Adobe. MIT License. See /LICENSE for details.
+import { isRecorded } from '../../interface/registry/layout.js';
 import { allocateArray, freeArray, growArray } from './arrays.js';
 import type { Archetype } from './archetype.js';
 import { entityWords, type Entities } from './entities.js';
@@ -180,7 +181,7 @@ const writeArchetype = (directory: LayoutDirectory, archetype: Archetype): void 
         const storage = archetype.storages[s];
         const base = recordWords + s * storageWords;
         // A string's column of handles is in linear memory too, its records with it.
-        const linear = storage.layout.kind === "linear" || storage.layout.kind === "string";
+        const linear = storage.layout.kind === "linear" || isRecorded(storage.layout);
         const { remote } = storage;
         record[base + storageComponent] = storage.component;
         const text = texts === null ? 0 : texts[s];

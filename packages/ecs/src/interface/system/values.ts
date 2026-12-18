@@ -7,16 +7,36 @@ import type { ReadonlyArrays } from '../resource/readonly-typed-array.js';
 import type { Comparison } from '../world/filter.js';
 import type { Listed, Property } from './property.js';
 import type { RequiredBy } from '../query/required.js';
+import type { IsStructArray } from '../schema/is-struct.js';
 
 export type ComponentValues = { readonly [K in Component.Key]: Component<K> };
 export type ResourceValues = { readonly [K in Resource.Key]: Resource<K> };
 /** Every resource's value, a typed array read-only. */
 export type ReadonlyResourceValues = { readonly [K in Resource.Key]: ReadonlyArrays<Resource<K>> };
 
-/** `Read` values are read-only, `Write` values writable. */
+/**
+ * An array of numbers as a system writing it holds it: its elements written in place, its length fixed, so it's
+ * replaced whole to change that, by any array of its numbers.
+ */
+type ElementsWritten<E> = ReadonlyArray<E> & { [index: number]: E };
+
+/**
+ * A struct as a system writing an array of them holds it: its members writable, deeply, a tuple's by index, keeping its
+ * length; any struct of its shape assignable to it, read-only or not.
+ */
+type MembersWritten<T> = T extends readonly unknown[]
+    ? number extends T["length"] ? T : { -readonly [K in keyof T & `${number}`]: MembersWritten<T[K]> } & { readonly length: T["length"] } & ReadonlyArray<T[number]>
+    : T extends object ? { -readonly [K in keyof T]: MembersWritten<T[K]> } : T;
+
+/** A value as a system writing it holds it: an array of numbers or structs with its elements writable, any other as declared. */
+type Written<T> = T extends readonly unknown[]
+    ? number extends T["length"] ? IsStructArray<T> extends true ? [T[number]] extends [number] ? ElementsWritten<T[number]> : ElementsWritten<MembersWritten<T[number]>> : T : T
+    : T;
+
+/** `Read` values are read-only, `Write` values writable, arrays of numbers element by element. */
 export type Values<Read, Write, Keys extends PropertyKey, Types> =
     { readonly [K in Exclude<Read, Write> & Keys]: Types[K & keyof Types] }
-    & { -readonly [K in Write & Keys]: Types[K & keyof Types] };
+    & { -readonly [K in Write & Keys]: Written<Types[K & keyof Types]> };
 
 /** An index declaration's key. */
 export type KeyOf<D> = D extends { readonly key: infer K extends readonly Component.Key[] } ? K : readonly Component.Key[];

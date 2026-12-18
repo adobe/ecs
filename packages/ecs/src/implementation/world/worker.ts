@@ -5,7 +5,7 @@ import type { Entity } from '../../interface/entity/entity.js';
 import { createBlock, endBlock, entityArchetype, entityRow, entityWords, locate, reserveFrom, tableLength, type Block } from './entities.js';
 import { createBatch, positionalSpawner, type Positional, type SpawnBatch } from './staging.js';
 import { blockShift, chunkShift, type Kernel, type KernelCommands, type KernelModule } from './kernel.js';
-import { layoutOf, viewsOf, type Layout, type TypedArray, type Views } from '../../interface/registry/layout.js';
+import { isRecorded, layoutOf, viewsOf, type Layout, type TypedArray, type Views } from '../../interface/registry/layout.js';
 import { absentColumn, emptyViews } from './arrays.js';
 import { claimPiece } from './claims.js';
 import { controlWords, idleKernel, lineWords, ringBase, ringCapacity, ringCursor, ringNeeded, ringSize, taskFields, taskWords, type FromWorker, type KernelSetup, type LookupSetup, type ToWorker, type WorkerError } from './protocol.js';
@@ -315,7 +315,7 @@ const stagingOf = (loaded: LoadedKernel): NonNullable<LoadedKernel["staging"]> =
         let batch = batches.find(candidate => candidate.ids.join(",") === key);
         if (batch === undefined) batches.push(batch = createBatch(layouts, ids));
         // An object's or a string's start is the world's to resolve.
-        return positionalSpawner(reserving, reserveFrom, batch, ids, ids.map(id => layouts[id].kind === "object" || layouts[id].kind === "string" ? objectStart : starts[keys.indexOf(id)]));
+        return positionalSpawner(reserving, reserveFrom, batch, ids, ids.map(id => layouts[id].kind === "object" || isRecorded(layouts[id]) ? objectStart : starts[keys.indexOf(id)]));
     });
     const valueEncoders = keys.map(encoderFor);
     const commands: KernelCommands = {

@@ -24,6 +24,7 @@ import { systemBenchmarks } from "./systems.js";
 import { indexBenchmarks } from "./indexes.js";
 import { editorBenchmarks } from "./editor.js";
 import { stringBenchmarks } from "./strings.js";
+import { numberArrayBenchmarks } from "./number-arrays.js";
 import { structReplace, valueBenchmarks } from "./values.js";
 import { filterBenchmarks } from "./filters.js";
 import { optionalBenchmarks } from "./optional.js";
@@ -806,6 +807,7 @@ export const benchmarks: readonly Benchmark[] = [
     ...indexBenchmarks,
     ...editorBenchmarks,
     ...stringBenchmarks,
+    ...numberArrayBenchmarks,
     ...valueBenchmarks,
     structReplace("main", 0),
     ...filterBenchmarks,

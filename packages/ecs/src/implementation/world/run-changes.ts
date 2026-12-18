@@ -6,7 +6,7 @@ import type { ChangeSet } from '../../interface/system/sync-system-body.js';
 import type { Resource } from '../../interface/resource/resource.js';
 import { isLeaf, newestKeyOf, scheduleOf, type Definition, type Leaf } from '../../interface/registry/index.js';
 import type { Archetype } from './archetype.js';
-import { readCell } from './cells.js';
+import { readDetached } from './cells.js';
 import { asEntity, indexOf, locate, entityArchetype, entityRow } from './entities.js';
 import { sameValue } from './resource-changes.js';
 import { findResource, initialOf } from './resources.js';
@@ -35,7 +35,7 @@ const valuesAt = (archetype: Archetype, ids: readonly number[], row: number): Re
     const values = new Map<number, unknown>();
     for (const id of ids) {
         const storage = archetype.storageById[id];
-        if (storage !== undefined) values.set(id, readCell(storage, row));
+        if (storage !== undefined) values.set(id, readDetached(storage, row));
     }
     return values;
 };
@@ -45,7 +45,7 @@ export const startRecording = (state: State, resources: Iterable<Key>): Recordin
     const values = new Map<Key, unknown>();
     for (const key of resources) {
         const cell = findResource(state, key);
-        values.set(key, cell === undefined ? initialOf(state, key) : readCell(cell.storage, cell.row));
+        values.set(key, cell === undefined ? initialOf(state, key) : readDetached(cell.storage, cell.row));
     }
     return { before: new Map(), given: new Map(), resources: values };
 };
@@ -130,7 +130,7 @@ export const changesOf = (state: State, recording: Recording): ChangeSet<Compone
     const resources: { key: Resource.Key; previous: unknown; next: unknown }[] = [];
     for (const [key, previous] of recording.resources) {
         const cell = findResource(state, key);
-        const next = cell === undefined ? previous : readCell(cell.storage, cell.row);
+        const next = cell === undefined ? previous : readDetached(cell.storage, cell.row);
         // A key the run's systems name is a resource's.
         if (!sameValue(previous, next)) resources.push({ key: newestKeyOf(key) as Resource.Key, previous, next });
     }

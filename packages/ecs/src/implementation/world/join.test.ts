@@ -31,7 +31,7 @@ declare module "@adobe/ecs" {
         [total]: { type: number };
         [names]: { type: readonly string[]; default: [] };
         [counts]: { type: ReadonlyMap<string, number> };
-        [levels]: { type: readonly number[]; default: []; thread: "joinTestAudio" };
+        [levels]: { type: readonly (number | string)[]; default: []; thread: "joinTestAudio" };
     }
 }
 

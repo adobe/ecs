@@ -1,4 +1,5 @@
 // © 2026 Adobe. MIT License. See /LICENSE for details.
+import type { ArrayKind } from './augmentations.js';
 import type { ArrayExpression, Expression, Node } from 'estree';
 import { children } from './estree.js';
 import { resolveBinding, resolveExport, type Link, type Resolved } from './link.js';
@@ -44,6 +45,8 @@ export type Lists = {
     readonly key: (name: string, module: Module) => string | { readonly error: string };
     /** The keys the kernel names that its module doesn't bind, which its compiled module imports. */
     readonly imports: () => readonly KeyImport[];
+    /** The kind of array a key the kernel names is, as its declaration's module says; undefined for any other key. */
+    readonly array: (name: string) => ArrayKind | undefined;
     /** Whether the component the kernel's module names `name` is declared `shared`, read through the build from the module declaring it. */
     readonly shared: (name: string) => boolean;
     /**
@@ -158,6 +161,15 @@ const find = (node: Node, scope: Module, kernel: Module, link: Link | null, want
         resolved = resolveExport(link, resolved.file, member);
     }
     return followResolved(resolved, kernel, link, reference, wanted, new Set());
+};
+
+/**
+ * The definition of the key a node of `module` names, an identifier or a namespace member chain, as `file\0binding`;
+ * null where it names no key the build can read. Throws a `Pending` while what it imports is loading.
+ */
+export const keyDefinitionOf = (node: Node, module: Module, link: Link | null): string | null => {
+    const found = find(node, module, module, link, "either");
+    return "key" in found ? found.key : null;
 };
 
 /** The identity of what a binding of `module` defines: its module and name, through imports; null where it can't be followed. */
@@ -328,5 +340,11 @@ export const createLists = (kernel: Module, link: Link | null, nodes: readonly N
         }
         return result;
     };
-    return { names, component, key, query, imports: () => [...imported.values()], reduction, shared };
+    const array = (name: string): ArrayKind | undefined => {
+        const identity = identityOf(name);
+        if (identity === null) return undefined;
+        const [file = "", defined = ""] = identity.split("\0");
+        return link?.arrayOf?.(file, defined);
+    };
+    return { names, component, key, query, imports: () => [...imported.values()], reduction, shared, array };
 };

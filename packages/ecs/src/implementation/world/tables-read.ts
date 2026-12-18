@@ -4,6 +4,7 @@ import type { Tables, TablesDeclaration } from '../../interface/system/tables.js
 import type { Table } from '../../interface/world/table/table.js';
 import type { Archetype, Storage } from './archetype.js';
 import { readCell } from './cells.js';
+import { copyArray } from './records.js';
 import { resourceCell } from './resources.js';
 import { idOf, type Key, type State } from './state.js';
 import { holdsValuesOf } from './where.js';
@@ -28,6 +29,12 @@ const columnOf = (state: State, key: Key, id: number, archetype: Archetype, stor
         case "string": {
             const values: unknown[] = new Array(count);
             for (let row = 0; row < count; row++) values[row] = readCell(storage, row);
+            return { kind: "values", values };
+        }
+        // An array of numbers as a copy, an array, which outlives the system reading it.
+        case "array": {
+            const values: unknown[] = new Array(count);
+            for (let row = 0; row < count; row++) values[row] = copyArray(readCell(storage, row));
             return { kind: "values", values };
         }
     }
@@ -81,7 +88,7 @@ const readTables = (state: State, declaration: TablesDeclaration, requiring: rea
     for (const key of declaration.resources ?? []) {
         const cell = resourceCell(state, key);
         const id = cell.storage.component;
-        if (cell.storage.remote === null) resources[key] = readCell(cell.storage, cell.row);
+        if (cell.storage.remote === null) resources[key] = cell.storage.layout.kind === "array" ? copyArray(readCell(cell.storage, cell.row)) : readCell(cell.storage, cell.row);
         else if (state.gathered?.resources.has(id) === true) resources[key] = state.gathered.resources.get(id);
         else throw ungathered(state, key, id);
     }

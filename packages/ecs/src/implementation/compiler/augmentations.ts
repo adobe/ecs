@@ -1,5 +1,6 @@
 // © 2026 Adobe. MIT License. See /LICENSE for details.
 import { reductionOperators } from '../../interface/registry/reduction.js';
+import { arrayElementOf, arrayItemsOf } from '../../interface/registry/layout.js';
 import { isComparable, isEntity, isString, isStruct, isTypedArray, matchesSchema } from '../../interface/registry/schemas.js';
 import type { Schema } from '../../interface/schema/schema.js';
 import { declarationsName } from '../../interface/registry/ids.js';
@@ -119,6 +120,7 @@ const registeredTraitsIn = (program: TypedProgram, kind: "component" | "resource
             if (entry === null || entry.declaration.type !== "ObjectExpression") continue;
             const value = propertyNamed(entry.declaration, trait);
             if (value?.type === "Literal") found.set(entry.key, value.value);
+            else if (value !== null && (value.type === "ObjectExpression" || value.type === "ArrayExpression")) found.set(entry.key, literalValue(value));
         }
     }
     return found;
@@ -131,6 +133,52 @@ export const registeredReductionsIn = (program: TypedProgram): ReadonlyMap<strin
 /** The components a module's generated declarations declare shared, by their keys' bindings (`registeredTraitsIn`). */
 export const registeredSharedIn = (program: TypedProgram): ReadonlySet<string> =>
     new Set([...registeredTraitsIn(program, "component", "shared")].flatMap(([binding, value]) => value === true ? [binding] : []));
+
+/** A literal's value: numbers, strings, booleans, `null`, and arrays and objects of those; undefined for any other expression. */
+const literalValue = (node: Expression): unknown => {
+    switch (node.type) {
+        case "Literal": return "regex" in node && node.regex !== undefined ? undefined : node.value;
+        case "UnaryExpression": {
+            const operand = node.operator === "-" ? literalValue(node.argument) : undefined;
+            return typeof operand === "number" ? -operand : undefined;
+        }
+        case "ArrayExpression": {
+            const items: unknown[] = [];
+            for (const element of node.elements) {
+                if (element === null || element.type === "SpreadElement") return undefined;
+                const item = literalValue(element);
+                if (item === undefined) return undefined;
+                items.push(item);
+            }
+            return items;
+        }
+        case "ObjectExpression": {
+            const fields: { [name: string]: unknown } = {};
+            for (const property of node.properties) {
+                if (property.type !== "Property" || property.computed) return undefined;
+                const name = property.key.type === "Identifier" ? property.key.name : property.key.type === "Literal" ? String(property.key.value) : undefined;
+                const value = literalValue(property.value);
+                if (name === undefined || value === undefined) return undefined;
+                fields[name] = value;
+            }
+            return fields;
+        }
+        default: return undefined;
+    }
+};
+
+/** The components and resources a module's generated declarations give arrays of structs or numbers as their `type` (`registeredTraitsIn`). */
+export const registeredArraysIn = (program: TypedProgram): ReadonlyMap<string, ArrayKind> => {
+    const found = new Map<string, ArrayKind>();
+    for (const kind of ["component", "resource"] as const) {
+        for (const [binding, value] of registeredTraitsIn(program, kind, "type")) {
+            // A declaration's recorded `type` is a schema written as a literal.
+            const array = typeof value === "object" && value !== null ? arrayKindOf(value as Schema) : undefined;
+            if (array !== undefined) found.set(binding, array);
+        }
+    }
+    return found;
+};
 
 type QueryName = Exclude<Extract<TypeNode, { readonly type: "TSTypeQuery" }>["exprName"], { readonly type: "TSImportType" }>;
 
@@ -146,6 +194,47 @@ const qualifiedParts = (name: QueryName | Extract<QueryName, { readonly type: "T
     if (name.type !== "TSQualifiedName") return null;
     const left = qualifiedParts(name.left);
     return left === null ? null : [...left, name.right.name];
+};
+
+/** What an array a body is given is: numbers, as a typed array, or structs, read and written member by member. */
+export type ArrayKind = "numbers" | "structs";
+
+/** The kind of array a schema is, or undefined for any other schema. */
+const arrayKindOf = (schema: Schema): ArrayKind | undefined =>
+    arrayElementOf(schema) !== null ? "numbers" : arrayItemsOf(schema) !== null ? "structs" : undefined;
+
+/**
+ * The components and resources a module's `declare module "@adobe/ecs"` blocks declare as arrays of structs or
+ * numbers, by their keys' bindings, from the schemas their `type`s convert to, as registering them reads them.
+ */
+export const declaredArrayKinds = async (module: Module, host: AugmentationHost): Promise<ReadonlyMap<string, ArrayKind>> => {
+    const found = new Map<string, ArrayKind>();
+    if (!module.code.includes("declare module")) return found;
+    const converter = createConverter(host, module.file);
+    for (const { interfaces } of augmentationsOf(module)) {
+        for (const declared of interfaces) {
+            if (declared.id.name !== "Components" && declared.id.name !== "Resources") continue;
+            for (const member of declared.body.body) {
+                if (member.type !== "TSPropertySignature" || !member.computed || member.key.type !== "Identifier") continue;
+                const declaration = member.typeAnnotation?.typeAnnotation;
+                if (declaration?.type !== "TSTypeLiteral") continue;
+                for (const property of declaration.members) {
+                    if (property.type !== "TSPropertySignature" || property.computed || property.key.type !== "Identifier" || property.key.name !== "type") continue;
+                    const type = property.typeAnnotation?.typeAnnotation;
+                    if (type === undefined) continue;
+                    try {
+                        const kind = arrayKindOf(await converter.convert(type, module, new Set(), "declaration"));
+                        if (kind !== undefined) found.set(member.key.name, kind);
+                    }
+                    catch (error) {
+                        // A type that isn't data, or fails, is no array of structs: registering it says why.
+                        if (!isNotData(error) && !isThrown(error)) throw error;
+                    }
+                }
+            }
+        }
+    }
+    return found;
 };
 
 /** The platform's Transferable classes, which `transfer` takes. */
@@ -386,6 +475,7 @@ export const augmentationInsertions = async (module: Module, host: AugmentationH
         if (placed !== undefined && !/^"[^"]+"$/.test(placed.text)) fail(module, placed.node, `${name}'s thread is a thread's name`);
         if (placed !== undefined && schema !== undefined && isString(schema)) fail(module, placed.node, `${name} is a string: a string lives in shared memory, so it has no thread`);
         if (placed !== undefined && schema !== undefined && isStruct(schema)) fail(module, placed.node, `${name} is a struct: a struct lives in shared memory, so it has no thread`);
+        if (placed !== undefined && schema !== undefined && arrayItemsOf(schema) !== null) fail(module, placed.node, `${name} is an array of structs or numbers: an array of them lives in shared memory, so it has no thread`);
         const shared = builtIns.get("shared");
         if (shared !== undefined) {
             if (shared.text !== "true") fail(module, shared.node, `${name}'s shared is \`true\``);

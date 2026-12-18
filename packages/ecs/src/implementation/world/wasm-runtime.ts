@@ -1,5 +1,5 @@
 // © 2026 Adobe. MIT License. See /LICENSE for details.
-import type { View } from '../../interface/registry/layout.js';
+import type { LinearLayout, View } from '../../interface/registry/layout.js';
 
 /** What a value is, for strict equality: JS `true === 1` is false, but both are 1 here. */
 export type Type = "number" | "boolean" | "mixed";
@@ -8,6 +8,18 @@ export type Type = "number" | "boolean" | "mixed";
  * Where column `k`'s value for a row is: at its address plus `row * stride + offset` bytes, through `view`.
  * Entity columns are dense f64 and tick columns dense u32. `boolean` columns read as 0 or 1.
  */
+/** How an array of structs lays out its elements: `stride` bytes each, each leaf at its offset in its view. */
+export type ArrayItems = {
+    readonly stride: number;
+    readonly leaves: readonly { readonly path: readonly (number | string)[]; readonly view: View; readonly offset: number; readonly boolean: boolean }[];
+};
+
+/** An array of structs' element layout, as WASM addresses its leaves. */
+export const itemsOf = (items: LinearLayout): ArrayItems => ({
+    stride: items.stride,
+    leaves: items.leaves.map(leaf => ({ path: leaf.path, view: leaf.view, offset: leaf.offset, boolean: leaf.scalar === "boolean" })),
+});
+
 export type WasmColumn = {
     readonly view: View;
     readonly stride: number;
@@ -21,6 +33,10 @@ export type WasmColumn = {
     readonly range?: readonly [number, number];
     /** The entity column, whose values are integers below 2^53. */
     readonly entity?: boolean;
+    /** An array of numbers' column of its records' handles, and the view its elements are stored in. */
+    readonly element?: View;
+    /** An array of structs' column of its records' handles, and its elements' layout: their stride, and each leaf's view and offset. */
+    readonly items?: ArrayItems;
 };
 
 /**

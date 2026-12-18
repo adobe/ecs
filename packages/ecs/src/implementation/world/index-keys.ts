@@ -32,7 +32,8 @@ export const keyPartsOf = (layouts: readonly Layout[]): { readonly parts: readon
     const parts = layouts.map((layout): KeyPart => {
         const first = words;
         if (layout.kind === "constant") return { kind: "constant", first };
-        if (layout.kind === "object" || layout.kind === "string") {
+        // An array of numbers is never a key part (`Index.create`).
+        if (layout.kind === "object" || layout.kind === "string" || layout.kind === "array") {
             words++;
             return { kind: "object", first, interned: createInterned() };
         }

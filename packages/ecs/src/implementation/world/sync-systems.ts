@@ -6,7 +6,7 @@ import type { ChangeSet } from '../../interface/system/sync-system-body.js';
 import type { Commands } from '../../interface/system/commands.js';
 import type { Archetype } from './archetype.js';
 import { createBuffer, valueAt, type CommandBuffer } from './buffer.js';
-import { readCell } from './cells.js';
+import { readDetached } from './cells.js';
 import { createCommands } from './commands.js';
 import { asEntity, indexOf, locate, entityArchetype, entityRow } from './entities.js';
 import { createContext, rowBinder, type Context } from './rows.js';
@@ -17,7 +17,7 @@ import type { EnteredSystem, ExitedSystem } from '../../interface/system/sync-sy
 import { declaredOf, declaresTrait, labelOf, newestKeyOf, threadOf, threadOfDeclaration } from '../../interface/registry/index.js';
 import { holdsValuesOf } from './where.js';
 import type { ResolvedChanges } from '../../interface/system/sync-system.js';
-import type { Layout } from '../../interface/registry/layout.js';
+import { isRecorded, type Layout } from '../../interface/registry/layout.js';
 import type { TaskChannel } from './remote-systems.js';
 import { resourceOffsetsOf, writeStops, type StopsOf } from './stop-lists.js';
 import { acquireLookups, refreshUses, type IndexLookups } from './indexes.js';
@@ -164,11 +164,11 @@ export const placeSyncSystem = (state: State, runner: SyncSystemRunner, channel:
         const id = idOf(state, key);
         const layout = state.layouts[id];
         if (layout.kind === "object") objects.push(id);
-        // A string's stops hold copies of its records, which the thread may read past their entity's sync point.
-        else if (layout.kind === "linear" || layout.kind === "string") {
+        // A string's or array's stops hold copies of its records, which the thread may read past their entity's sync point.
+        else if (layout.kind === "linear" || isRecorded(layout)) {
             linear.push(id);
             strides.push(layout.stride);
-            copies.push(layout.kind === "string");
+            copies.push(isRecorded(layout));
         }
     }
     // Its string and linear resources, in the order the thread's context reads them, copied as of before apply.
@@ -181,7 +181,7 @@ export const placeSyncSystem = (state: State, runner: SyncSystemRunner, channel:
     for (const key of new Set<Key>(syncSystem.declaration.resources?.read ?? [])) {
         const id = idOf(state, key);
         const layout = state.layouts[id];
-        if (layout.kind === "string") {
+        if (isRecorded(layout)) {
             stringResources.push(id);
             stringStarts.push(state.starts[id]);
         }
@@ -419,7 +419,7 @@ const changesOf = (state: State, runner: SyncSystemRunner, queued: readonly Queu
         const index = locate(entities, entity);
         if (index < 0) return null;
         const storage = archetypes[entityArchetype(entities, index)].storageById[id];
-        return storage === undefined ? null : readCell(storage, entityRow(entities, index));
+        return storage === undefined ? null : readDetached(storage, entityRow(entities, index));
     };
     const bornHere = (entity: Entity): boolean => {
         const index = locate(entities, entity);

@@ -58,6 +58,13 @@ const declared = (node: Identifier, value: Value, binding: Binding, scope: Scope
             out.push(snapshotDeclaration(snapshot));
             return { kind: "snapshot", snapshot, path: [] };
         }
+        // A struct of an array, or a member, held whole: each leaf the body uses read where it's bound, into a local.
+        case "arrayItem": {
+            const { array, element, checked } = value;
+            const snapshot = createSnapshot(keyword, node.name, path => ({ kind: "arrayElement", array, element, checked, path: [...value.path, ...path] }));
+            out.push(snapshotDeclaration(snapshot));
+            return { kind: "snapshot", snapshot, path: [] };
+        }
         // A row's values are read where they're used: a const reads them lazily, a let holds a copy.
         case "rowRead":
             return binding === "let" ? dataValue(mapLeaves(toData(value, node, scope), copy)) : value;

@@ -35,6 +35,7 @@ and run in the browser.
 - [Hierarchies](hierarchies.md)
 - [Identity and ids](identity.md)
 - [Threads](threads.md)
+- [Arrays](arrays.md)
 - [Shared components and where](shared.md)
 
 ## UI

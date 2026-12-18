@@ -297,12 +297,13 @@ export const createRunner = (state: State, leaf: Leaf, since = 0): Runner => {
     /** The typed array resources it writes, whose elements change in place, stamped changed once each run. */
     const arrayWrites = (declaration.resources?.write ?? []).filter(key => {
         const layout = state.layouts[idOf(state, key)];
-        return layout?.kind === "linear" && layout.array !== undefined;
+        return (layout?.kind === "linear" && layout.array !== undefined) || layout?.kind === "array";
     });
-    /** Whether it writes a typed array small enough that workers writing it at once contend for its cache lines. */
+    /** Whether it writes a typed array small enough that workers writing it at once contend for its cache lines, or an array of numbers. */
     const contended = arrayWrites.some(key => {
         const layout = state.layouts[idOf(state, key)];
-        return layout?.kind === "linear" && layout.array !== undefined && layout.array.length * layout.array.bytes < contendedBytes;
+        // An array of numbers' length may change between runs, so it's taken as small.
+        return layout?.kind === "array" || (layout?.kind === "linear" && layout.array !== undefined && layout.array.length * layout.array.bytes < contendedBytes);
     });
     const looks = [...new Set([...Object.values(declaration.lookup ?? {}).flatMap(lookup => lookup.read ?? []), ...declaration.up?.read ?? [], ...declaration.tables?.components ?? []])].map(key => idOf(state, key));
     /** Record keys by archetype. */
@@ -735,8 +736,9 @@ export const createRunner = (state: State, leaf: Leaf, since = 0): Runner => {
         const filters = filtersOf(archetype);
         const run = bound.kernel();
         const shared = bound.sharedOf(archetype);
+        const arrays = bound.arraysOf(archetype);
         forEachPassingRange(filters, since, 0, archetype.count, (start, end) =>
-            run(columns, start, end, values, bound.lookups, bound.description.keys, args, kernelCommands, tick, slots, slot * partialCount, undefined, undefined, undefined, undefined, shared));
+            run(columns, start, end, values, bound.lookups, bound.description.keys, args, kernelCommands, tick, slots, slot * partialCount, undefined, undefined, undefined, undefined, shared, arrays));
     };
 
     const noColumns: readonly TypedArray[] = [];
@@ -761,7 +763,7 @@ export const createRunner = (state: State, leaf: Leaf, since = 0): Runner => {
         }
         if (kernel !== null) {
             const parentColumns = parentArchetype < 0 ? noColumns : kernel.upColumnsOf(state.archetypes[parentArchetype]);
-            kernel.kernel()(kernel.columnsOf(archetype), start, end, values, kernel.lookups, kernel.description.keys, args, kernelCommands, tick, slots, slot * partialCount, rows, parents, parentColumns, parentArchetype >= 0, kernel.sharedOf(archetype));
+            kernel.kernel()(kernel.columnsOf(archetype), start, end, values, kernel.lookups, kernel.description.keys, args, kernelCommands, tick, slots, slot * partialCount, rows, parents, parentColumns, parentArchetype >= 0, kernel.sharedOf(archetype), kernel.arraysOf(archetype));
             return;
         }
         if (up === null) return;

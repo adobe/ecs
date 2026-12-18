@@ -1,4 +1,6 @@
 // © 2026 Adobe. MIT License. See /LICENSE for details.
+import type { Entity } from '../entity/entity.js';
+
 type Method = (...parameters: never[]) => unknown;
 
 /** Whether an object type has a method of its own, so it isn't data, looked at without recursing. */
@@ -29,8 +31,27 @@ export type IsComparable<T> =
 /** Whether a value is a string, a union of string literals or a string or `null`. */
 export type IsString<T> = [T] extends [null] ? false : [T] extends [string | null] ? true : false;
 
+/** Whether a value holds an entity anywhere, looked at through tuples and structs. */
+type HoldsEntity<T> =
+    [T] extends [Entity] ? true :
+    [T] extends [readonly unknown[]] ? HoldsEntity<T[number]> :
+    [T] extends [object] ? true extends { [K in keyof T]-?: HoldsEntity<T[K]> }[keyof T] ? true : false :
+    false;
+
 /**
- * Whether a value lives in shared memory, where every thread reads it: a struct or a string. Any other value is an
- * object, which lives on one logical thread's heap, variable-length arrays included.
+ * Whether a value is a variable-length array of structs without entities, or one or `null`: of booleans, fixed-length
+ * tuples and structs; an array of numbers is one too.
  */
-export type IsShared<T> = IsString<T> extends true ? true : IsStruct<T>;
+export type IsStructArray<T> =
+    [T] extends [null] ? false :
+    [NonNullable<T>] extends [readonly unknown[]] ? (number extends NonNullable<T>["length"]
+        ? IsStruct<NonNullable<T>[number]> extends true ? HoldsEntity<NonNullable<T>[number]> extends true ? false : true : false
+        : false) :
+    false;
+
+/**
+ * Whether a value lives in shared memory, where every thread reads it: a struct, a string or an array of structs
+ * without entities, numbers among them. Any other value is an object, which lives on one logical thread's heap, other
+ * variable-length arrays included.
+ */
+export type IsShared<T> = IsString<T> extends true ? true : IsStructArray<T> extends true ? true : IsStruct<T>;

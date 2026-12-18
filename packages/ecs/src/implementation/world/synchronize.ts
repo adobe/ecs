@@ -1034,14 +1034,15 @@ const leave = (state: State, entry: number): void => {
     }
 };
 
-/** Lets go of the strings' records a row leaving `from` holds that its entity doesn't take to `to`, null for a despawn. */
+/** Lets go of the strings' and arrays' records a row leaving `from` holds that its entity doesn't take to `to`, null for a despawn. */
 const releaseStrings = (state: State, from: Archetype, row: number, to: Archetype | null): void => {
     const { strings } = state;
-    if (strings === null || !strings.active) return;
+    if (strings === null) return;
     const held = from.strings;
     for (let s = 0; s < held.length; s++) {
         const storage = held[s];
-        if (to === null || to.storageById[storage.component] === undefined) strings.retire(storage.views.u32[row]);
+        // Arrays' records are always kept, strings' while a joined thread may read them.
+        if ((strings.active || storage.layout.kind === "array") && (to === null || to.storageById[storage.component] === undefined)) strings.retire(storage.views.u32[row]);
     }
 };
 

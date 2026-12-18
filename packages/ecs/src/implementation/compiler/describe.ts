@@ -1,9 +1,10 @@
 // © 2026 Adobe. MIT License. See /LICENSE for details.
+import { itemsOf } from '../world/wasm-runtime.js';
 import type { Expression, Node, ObjectExpression, Program as Estree, SimpleCallExpression, SpreadElement } from 'estree';
-import { layoutOf, samePath, type Layout } from '../../interface/registry/layout.js';
+import { arrayConstructorNames, layoutOf, samePath, type Layout } from '../../interface/registry/layout.js';
 import type { Schema } from '../../interface/schema/schema.js';
 import type { Program } from '../world/kernel.js';
-import { generateWasmOrReason, type Type, type WasmColumn, type WasmLookup, type WasmScalar } from '../world/wasm.js';
+import { generateWasmOrReason, type Type, type WasmColumn, type WasmLookup, type WasmArray, type WasmScalar } from '../world/wasm.js';
 import { generateWgsl, type ScalarKind } from '../world/wgsl.js';
 import { usedBy } from './body-access.js';
 import type { CompiledKernel, KernelExplanation } from './compile-kernel.js';
@@ -230,7 +231,8 @@ export const describeSystems = async (sites: TransformedSites, format: (code: st
     };
     observe(program);
     /** Why a kernel can't read a value of a layout that isn't linear, as registration says (`unreadByKernels`). */
-    const unread = (layout: Layout): string => layout.kind === "string" ? "a string, which kernels don't read yet" : "which isn't stored in linear memory";
+    const unread = (layout: Layout): string => layout.kind === "string" ? "a string, which kernels don't read yet"
+        : layout.kind === "array" ? "an array of numbers, which kernels don't read yet" : "which isn't stored in linear memory";
     /**
      * How a kernel doesn't match the layouts of what it reads, as registering it finds (`kernelMismatch` in
      * `world/check-kernel.ts`): a tried kernel then runs as written, and a required one fails to register.
@@ -277,6 +279,16 @@ export const describeSystems = async (sites: TransformedSites, format: (code: st
         const columns: WasmColumn[] = [];
         for (const identity of explanation.columns) {
             const [kind = "", key = "", json = "[]"] = identity.split(" ");
+            if (kind === "array") {
+                const layout = layoutNamed(key);
+                if (layout === undefined) return { registration: elsewhere(key) };
+                if (typeof layout === "string") return { none: layout };
+                if (layout.kind !== "array") return { none: `it reads ${key} as an array of numbers, which it isn't` };
+                columns.push(layout.element !== null
+                    ? { view: "u32", stride: 4, offset: 0, boolean: false, component: idOf(key), element: layout.element }
+                    : { view: "u32", stride: 4, offset: 0, boolean: false, component: idOf(key), items: itemsOf(layout.items) });
+                continue;
+            }
             if (kind !== "field") {
                 const ticked = kind === "changed" || kind === "chunks" || kind === "blocks";
                 columns.push(ticked && !observed.has(key) ? { ...ticks, muted: true } : ticked ? ticks : dense);
@@ -331,7 +343,7 @@ export const describeSystems = async (sites: TransformedSites, format: (code: st
             const layout = layoutNamed((scalar.source === "shared" ? signature.shared : signature.resources)[scalar.index] ?? "");
             if (layout === undefined || typeof layout === "string") return null;
             // A typed array's in-place view gives its address and length; on the GPU, its copy's word address.
-            if (layout.kind === "linear" && layout.array !== undefined) return scalar.path.length === 1 && (scalar.path[0] === "byteOffset" || scalar.path[0] === "length" || scalar.path[0] === "address") ? "number" : null;
+            if ((layout.kind === "linear" && layout.array !== undefined) || layout.kind === "array") return scalar.path.length === 1 && (scalar.path[0] === "byteOffset" || scalar.path[0] === "length" || scalar.path[0] === "address") ? "number" : null;
             return leafType(layout, scalar.path);
         };
         const scalarKind = (scalar: WasmScalar): ScalarKind => {
@@ -364,8 +376,10 @@ export const describeSystems = async (sites: TransformedSites, format: (code: st
     };
 
     /** By resource, the typed array a kernel's resource is, from its layout; null for any other. */
-    const arraysOf = (explanation: KernelExplanation) => (resource: number) => {
+    const arraysOf = (explanation: KernelExplanation) => (resource: number): WasmArray | null => {
         const layout = layoutNamed(explanation.signature.resources[resource] ?? "");
+        // An array of numbers' length is its view's, read at each call.
+        if (typeof layout === "object" && layout.kind === "array") return layout.element === null ? { name: "Uint8Array", length: 0, items: itemsOf(layout.items) } : { name: arrayConstructorNames[layout.element], length: 0 };
         return typeof layout === "object" && layout.kind === "linear" ? layout.array ?? null : null;
     };
 

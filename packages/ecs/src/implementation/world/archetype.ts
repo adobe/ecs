@@ -1,12 +1,12 @@
 // © 2026 Adobe. MIT License. See /LICENSE for details.
 import { newer } from './ticks.js';
 import type { Entity } from '../../interface/entity/entity.js';
-import type { Layout, Views } from '../../interface/registry/layout.js';
+import { isRecorded, type Layout, type Views } from '../../interface/registry/layout.js';
 import { allocateArray, allocateViews, emptyViews, freeArray, growArray, type ArrayConstructor } from './arrays.js';
 import { blockShift, chunkShift } from './kernel.js';
 import type { Memory } from './memory.js';
 import { nullTag, startTag, type MoveLog } from './move-log.js';
-import type { StringStore } from './strings.js';
+import type { RecordStore } from './records.js';
 
 /** One component's storage in one archetype. Its views and ticks are replaced when the archetype grows. */
 export type Storage = {
@@ -19,7 +19,7 @@ export type Storage = {
      */
     views: Views;
     /** For a string, the records its handles name; null otherwise. */
-    readonly strings: StringStore | null;
+    readonly strings: RecordStore | null;
     /** Values, for an object layout the world's thread fills, and a string's on the world's thread. */
     readonly values: unknown[];
     /** For an object layout a joined thread fills, its log, and each row's tag (`move-log.ts`) in place of its value. */
@@ -156,9 +156,9 @@ export type Archetype = {
     capacity: number;
     /** Holds the resource entity, so queries and systems never see it. */
     readonly resource: boolean;
-    /** Whether a storage holds values as objects or strings, which a removed row must release. */
+    /** Whether a storage holds values as objects, strings or arrays of numbers, which a removed row must release. */
     readonly objects: boolean;
-    /** Its storages of strings, whose records a removed row lets go. */
+    /** Its storages of strings and arrays of numbers, whose records a removed row lets go. */
     readonly strings: readonly Storage[];
     /** The logs of the joined threads whose objects it holds, which its moves are appended to; null for none. */
     logs: MoveLog[] | null;
@@ -231,22 +231,22 @@ const allocateTicks = (memory: Memory, storage: Storage, capacity: number, tick:
     storage.blockChanged = aliased ? storage.blockAdded : allocateArray(memory, Uint32Array, blocksFor(capacity)).fill(tick);
 };
 
-/** Views of a new column, for a linear layout's or a string's `capacity` rows; a string's handles start at 0. */
+/** Views of a new column, for a linear layout's or a string's or array's `capacity` rows; their handles start at 0. */
 const columnOf = (memory: Memory, layout: Layout, capacity: number): Views => {
     if (capacity === 0) return emptyViews;
     if (layout.kind === "linear") return allocateViews(memory, capacity * layout.stride + columnSlack);
-    if (layout.kind !== "string") return emptyViews;
+    if (!isRecorded(layout)) return emptyViews;
     const views = allocateViews(memory, capacity * layout.stride + columnSlack);
     views.u32.fill(0);
     return views;
 };
 
-const createStorage = (memory: Memory, strings: StringStore | null, component: number, layout: Layout, capacity: number, ticked: boolean): Storage => {
+const createStorage = (memory: Memory, strings: RecordStore | null, component: number, layout: Layout, capacity: number, ticked: boolean): Storage => {
     const storage: Storage = {
         component,
         layout,
         views: columnOf(memory, layout, capacity),
-        strings: layout.kind === "string" ? strings : null,
+        strings: isRecorded(layout) ? strings : null,
         values: [],
         ...writeOf(layout),
         words: layout.kind === "linear" && (layout.stride & 3) === 0 ? layout.stride >> 2 : 0,
@@ -279,7 +279,7 @@ export const startTicks = (memory: Memory, archetype: Archetype, storage: Storag
  * Creates an archetype, listed in `bumped` for the layout directory's next flush; storages of components a joined
  * thread fills, by `remote`, hold their tags.
  */
-export const createArchetype = (memory: Memory, strings: StringStore | null, id: number, components: readonly number[], layouts: readonly Layout[], resource: boolean, ticked: ReadonlySet<number>, bumped: Archetype[], replaced: { count: number }, remote: readonly (MoveLog | undefined)[], shared: readonly (number | undefined)[] = noShared, sharedLayouts: readonly (Layout | undefined)[] = noLayouts, texts: readonly (string | undefined)[] = noTexts, key = ""): Archetype => {
+export const createArchetype = (memory: Memory, strings: RecordStore | null, id: number, components: readonly number[], layouts: readonly Layout[], resource: boolean, ticked: ReadonlySet<number>, bumped: Archetype[], replaced: { count: number }, remote: readonly (MoveLog | undefined)[], shared: readonly (number | undefined)[] = noShared, sharedLayouts: readonly (Layout | undefined)[] = noLayouts, texts: readonly (string | undefined)[] = noTexts, key = ""): Archetype => {
     const storages = components.map(component => createStorage(memory, strings, component, sharedLayouts[component] ?? layouts[component], 0, resource || ticked.has(component)));
     const storageById: (Storage | undefined)[] = [];
     for (const storage of storages) storageById[storage.component] = storage;
@@ -305,8 +305,8 @@ export const createArchetype = (memory: Memory, strings: StringStore | null, id:
         count: 0,
         capacity: 0,
         resource,
-        objects: storages.some(storage => storage.layout.kind === "object" || storage.layout.kind === "string"),
-        strings: storages.filter(storage => storage.layout.kind === "string"),
+        objects: storages.some(storage => storage.layout.kind === "object" || isRecorded(storage.layout)),
+        strings: storages.filter(storage => isRecorded(storage.layout)),
         version: 0,
         replaced,
         bumped,
@@ -335,10 +335,10 @@ const regrow = <T extends Float64Array | Uint32Array>(memory: Memory, array: T, 
 
 const growViews = (memory: Memory, storage: Storage, capacity: number, count: number): void => {
     const { layout } = storage;
-    if (layout.kind !== "linear" && layout.kind !== "string") return;
+    if (layout.kind !== "linear" && !isRecorded(layout)) return;
     const grown = allocateViews(memory, capacity * layout.stride + columnSlack);
     grown.u8.set(storage.views.u8.subarray(0, count * layout.stride));
-    if (layout.kind === "string") grown.u32.fill(0, count);
+    if (isRecorded(layout)) grown.u32.fill(0, count);
     freeHeld(memory, storage.views.u8);
     storage.views = grown;
 };
@@ -375,7 +375,7 @@ const grow = (memory: Memory, archetype: Archetype, capacity = Math.max(archetyp
 /** Gives a storage's arrays for `capacity` rows: a reclaimed archetype's, as when its first row arrived, or none. */
 const reset = (memory: Memory, storage: Storage, capacity: number): void => {
     const { layout } = storage;
-    if (layout.kind === "linear" || layout.kind === "string") {
+    if (layout.kind === "linear" || isRecorded(layout)) {
         freeHeld(memory, storage.views.u8);
         storage.views = columnOf(memory, layout, capacity);
     }
@@ -463,8 +463,8 @@ export const copyValue = (from: Storage, fromRow: number, to: Storage, toRow: nu
         for (let i = 0; i < words; i++) target[t + i] = source[s + i];
     }
     else if (layout.kind === "linear") copyElement(from.views, fromRow, to.views, toRow, layout.stride);
-    // A string's record goes with its value: its handle moves, and isn't let go.
-    else if (layout.kind === "string") {
+    // A string's or array's record goes with its value: its handle moves, and isn't let go.
+    else if (isRecorded(layout)) {
         to.views.u32[toRow] = from.views.u32[fromRow];
         to.values[toRow] = from.values[fromRow];
     }
@@ -500,8 +500,8 @@ export const swapRemove = (archetype: Archetype, row: number): number => {
     for (const storage of archetype.storages) {
         if (moved !== -1) copyCell(storage, last, storage, row);
         if (storage.layout.kind === "object" && storage.remote === null) storage.values[last] = undefined;
-        // A string's record went with the row's entity or was let go; the row past the count holds none.
-        else if (storage.layout.kind === "string") {
+        // A string's or array's record went with the row's entity or was let go; the row past the count holds none.
+        else if (isRecorded(storage.layout)) {
             storage.values[last] = undefined;
             storage.views.u32[last] = 0;
         }

@@ -2,7 +2,7 @@
 import type { Schema } from '../schema/schema.js';
 import type { Key as TraitKey } from '../trait/key.js';
 import { declarationsName } from './ids.js';
-import { layoutOf } from './layout.js';
+import { arrayItemsOf, layoutOf } from './layout.js';
 import { claimKey, declarationOf, failRegistration, firstKeyOf, installCatchUp, kindOf, labelOf, recordFailure, requireKey, sameDeclaration } from './names.js';
 import { isReduction } from './reduction.js';
 import { allowsNull, hasBoolean, isComparable, isEntity, isString, isStruct, isTypedArray, matchesSchema } from './schemas.js';
@@ -31,11 +31,11 @@ const isInstance = (value: unknown, name: string): boolean => {
 };
 
 /**
- * The thread a registered declaration's value lives on: none for a struct or a string, which live in shared memory,
- * else its `thread` or `"world"`. Only a value with a struct or string schema is known to be one.
+ * The thread a registered declaration's value lives on: none for a struct, a string or an array of numbers, which live in
+ * shared memory, else its `thread` or `"world"`. Only a value with such a schema is known to be one.
  */
 export const threadOfDeclaration = (declaration: AnyDeclaration): string | null => {
-    if (declaration.type !== undefined && (isStruct(declaration.type) || isString(declaration.type) || isTypedArray(declaration.type))) return null;
+    if (declaration.type !== undefined && (isStruct(declaration.type) || isString(declaration.type) || isTypedArray(declaration.type) || arrayItemsOf(declaration.type) !== null)) return null;
     // A shared component's value is its archetype's, which every thread reads.
     if (declaration.shared === true) return null;
     return typeof declaration.thread === "string" ? declaration.thread : "world";
@@ -97,6 +97,7 @@ const check = (kind: "component" | "resource", key: symbol, declaration: AnyDecl
         if (typeof thread !== "string" || thread === "") fail("thread is a thread's name.");
         if (type !== undefined && isStruct(type)) fail("a struct lives in shared memory, so it has no thread.");
         if (type !== undefined && isString(type)) fail("a string lives in shared memory, so it has no thread.");
+        if (type !== undefined && arrayItemsOf(type) !== null) fail("an array of structs or numbers lives in shared memory, so it has no thread.");
     }
     if (isInstance(declaration.default, "Node") && thread !== "main") fail(`a DOM Node lives on "main".`);
     const { shared } = declaration;

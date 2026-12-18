@@ -6,8 +6,8 @@ import type { SystemLookupLists } from '../../interface/system/access.js';
 import type { Commands } from '../../interface/system/commands.js';
 import { bytesOf, samePath, type Layout, type TypedArray, type View } from '../../interface/registry/layout.js';
 import { stampChanged, writeF32Lanes, writeGeneral, writeOf, type Archetype, type Storage } from './archetype.js';
-import { readCell, writeCell } from './cells.js';
-import { readString, writeString } from './strings.js';
+import { readCell, readDetached, writeCell } from './cells.js';
+import { copyArray, readArray, readString, writeArray, writeString } from './records.js';
 import { archetypeWord, entityArchetype, entityRow, entityWords, generationOf, generationScale, generationWord, indexOf, locate, rowWord } from './entities.js';
 import { ownTag } from './move-log.js';
 import { resourceCell } from './resources.js';
@@ -53,8 +53,12 @@ export type Row = {
 /** A constant storage's value, a shared component's its archetype's, found once per binding. */
 const constantOf = (storage: RowStorage): unknown => storage.layout.kind === "constant" ? storage.layout.value : undefined;
 
-/** Chosen once per component, so a read doesn't dispatch on the layout; tuples of f32 lanes are read as array literals. */
-const getterOf = (host: RowHost, layout: Layout, slot: Slot, row: Row): () => unknown => {
+/**
+ * Chosen once per component, so a read doesn't dispatch on the layout; tuples of f32 lanes are read as array literals.
+ * An array of numbers is its view in place, valid during the system; a system writing it may write its elements, so
+ * reading it there marks its row changed.
+ */
+const getterOf = (host: RowHost, layout: Layout, slot: Slot, row: Row, written: boolean): () => unknown => {
     // A shared component's value is the bound archetype's.
     if (layout.kind === "constant" && layout.shared === true) return () => slot.value;
     if (layout.kind === "constant") {
@@ -63,6 +67,13 @@ const getterOf = (host: RowHost, layout: Layout, slot: Slot, row: Row): () => un
     }
     if (layout.kind === "object" || (layout.kind === "string" && host.records !== true)) return () => slot.storage.values[row.index];
     if (layout.kind === "string") return () => readString(slot.storage, row.index);
+    if (layout.kind === "array" && written) return () => {
+        const { storage } = slot;
+        const { index } = row;
+        stampChanged(storage, index, host.tick);
+        return readArray(storage, index);
+    };
+    if (layout.kind === "array") return () => readArray(slot.storage, row.index);
     const { write, unitStride, unitOffset, lanes } = writeOf(layout);
     if (write === writeF32Lanes && lanes === 2) return () => {
         const { view } = slot;
@@ -101,6 +112,11 @@ const setterOf = (host: RowHost, layout: Layout, slot: Slot, row: Row): (value: 
     if (layout.kind === "string") return value => {
         const { storage } = slot;
         writeString(storage, row.index, value);
+        stampChanged(storage, row.index, host.tick);
+    };
+    if (layout.kind === "array") return value => {
+        const { storage } = slot;
+        writeArray(storage, row.index, value);
         stampChanged(storage, row.index, host.tick);
     };
     const { write, unitStride, unitOffset, lanes } = writeOf(layout);
@@ -198,7 +214,7 @@ export const createRow = (host: RowHost, archetype: RowArchetype, keys: readonly
             set: shared ? sharedSetterOf(key) : writes.includes(key) ? absentSetterOf(key) : undefined,
             enumerable: true,
         } : {
-            get: getterOf(host, layout, slot, row),
+            get: getterOf(host, layout, slot, row, writes.includes(key)),
             set: shared ? sharedSetterOf(key) : !writes.includes(key) ? undefined : absent[i] === false ? presentSetterOf(key, setterOf(host, layout, slot, row)) : setterOf(host, layout, slot, row),
             enumerable: true,
         });
@@ -231,6 +247,11 @@ const sharedGetterOf = (host: RowHost, layout: Layout, i: number): (this: Shared
     if (layout.kind === "string") return function (this: SharedValue): unknown {
         const row = this[rowOfValue];
         return readString(row.slots[i].storage, row.index);
+    };
+    // A list's rows outlive the system's view of an array, so they give copies.
+    if (layout.kind === "array") return function (this: SharedValue): unknown {
+        const row = this[rowOfValue];
+        return copyArray(readArray(row.slots[i].storage, row.index));
     };
     const { write, unitStride, unitOffset, lanes } = writeOf(layout);
     if (write === writeF32Lanes && lanes === 2) return function (this: SharedValue): unknown {
@@ -416,9 +437,10 @@ const createMatcher = (state: State, lookup: SystemLookupLists) => {
     return matcher;
 };
 
+
 const readAt = (archetype: Archetype, row: number, id: number): unknown => {
     const storage = archetype.storageById[id];
-    return storage === undefined ? undefined : readCell(storage, row);
+    return storage === undefined ? undefined : readDetached(storage, row);
 };
 
 /** What a lookup by entity reading nothing gives every entity it finds. */
@@ -624,7 +646,7 @@ const lookupOf = (matcher: ReturnType<typeof createMatcher>, read: readonly numb
         const { storages } = matcher;
         for (let i = 0; i < read.length; i++) {
             const storage = storages[i];
-            values[i] = storage === undefined ? undefined : readCell(storage, row);
+            values[i] = storage === undefined ? undefined : readDetached(storage, row);
         }
         if (writes) {
             values[read.length] = row;
@@ -692,6 +714,8 @@ export const createContext = (state: State, declaration: Pick<Resolved, "lookup"
         /** A resource's value: a typed array's view in place, which the body reads and writes; any other's copy. */
         const valueIn = (i: number, storage: Storage, at: number): unknown => {
             const { layout } = storage;
+            // An array of numbers a body writes may have its elements written, which marks it changed.
+            if (layout.kind === "array" && writes.has(keys[i])) stampChanged(storage, at, state.tick);
             if (layout.kind !== "linear" || layout.array === undefined) return readCell(storage, at);
             const cached = live[i];
             if (cached !== undefined && cached.bytes === storage.views.u8 && cached.row === at) return cached.array;

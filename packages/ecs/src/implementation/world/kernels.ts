@@ -2,12 +2,12 @@
 import type { Leaf } from '../../interface/system/leaf.js';
 import type { Archetype } from './archetype.js';
 import type { Kernel, KernelDescription, KernelModule } from './kernel.js';
-import { layoutOf, samePath, type Layout, type TypedArray } from '../../interface/registry/layout.js';
+import { arrayConstructorNames, layoutOf, samePath, type Layout, type TypedArray } from '../../interface/registry/layout.js';
 import type { LookupSetup, Source , KernelSetup } from './protocol.js';
 import { createArrayLookup } from './rows.js';
 import type { Since } from './index-lookups.js';
 import { commandIdOf, idOf, type Key, type State } from './state.js';
-import { instantiateWasm, type Type, type WasmColumn, type WasmKernel, type WasmLookup, type WasmRun, type WasmScalar } from './wasm-runtime.js';
+import { instantiateWasm, itemsOf, type Type, type WasmColumn, type WasmKernel, type WasmLookup, type WasmRun, type WasmScalar } from './wasm-runtime.js';
 import type { WasmArray } from './wasm.js';
 import type { TypedArrays } from '../../interface/schema/schema.js';
 import { createDirectory, lookupParameters, type Directory } from './directories.js';
@@ -18,6 +18,7 @@ import { labelOf } from '../../interface/registry/index.js';
 import { absentColumn, emptyViews } from './arrays.js';
 import type { WorldIndex } from './indexes.js';
 import { kernelIndexesOf, refreshSource, writeIndexParameters, type KernelIndex } from './kernel-indexes.js';
+import { structLeafOf } from './struct-arrays.js';
 import { createIndexReader, createIndexSource, type IndexReaderSetup } from './index-readers.js';
 
 /** A kernel without lookups passes no lookup parameters; read-only, so one is shared. */
@@ -56,6 +57,8 @@ export type BoundKernel = {
     };
     /** The kernel's columns for an archetype, rebuilt after the archetype grows. */
     readonly columnsOf: (archetype: Archetype) => readonly TypedArray[];
+    /** By `array` column, an archetype's typed arrays of that array of numbers by row, which a JS kernel reads; empty without one. */
+    readonly arraysOf: (archetype: Archetype) => readonly (readonly unknown[] | undefined)[];
     /** A parent archetype's columns of the parent's components the kernel reads through `up`. */
     readonly upColumnsOf: (archetype: Archetype) => readonly TypedArray[];
     /** Imports the kernel module and compiles its WASM for the components observed now; `kernel` throws until it resolves. */
@@ -133,6 +136,17 @@ export const bindKernel = (state: State, leaf: Leaf, description: KernelDescript
             return { kind: column.kind, id, leaf: 0 };
         }
         const layout = state.layouts[id];
+        if (column.kind === "array") {
+            if (layout.kind !== "array") return fail(`"${labelOf(column.component)}" isn't an array of numbers; rebuild.`);
+            // Its records' handles, a u32 a row; a JS kernel reads its typed arrays by row instead.
+            booleans.push(false);
+            strides.push(1);
+            offsets.push(0);
+            wasmColumns.push(layout.element !== null
+                ? { view: "u32", stride: 4, offset: 0, boolean: false, component: id, element: layout.element }
+                : { view: "u32", stride: 4, offset: 0, boolean: false, component: id, items: itemsOf(layout.items) });
+            return { kind: "array", id, leaf: 0 };
+        }
         if (state.shared[id] !== undefined) return fail(`"${labelOf(column.component)}" is shared, so it has no column: build the kernel with Compiler.plugin(), which reads its declaration's shared trait and passes its value to each call.`);
         if (layout.kind !== "linear") return fail(`"${labelOf(column.component)}" isn't stored in linear memory.`);
         const index = layout.leaves.findIndex(leaf => samePath(leaf.path, column.path));
@@ -261,12 +275,27 @@ export const bindKernel = (state: State, leaf: Leaf, description: KernelDescript
             if (source.kind === "changed") return storage.changed;
             if (source.kind === "chunks") return storage.chunkChanged;
             if (source.kind === "blocks") return storage.blockChanged;
+            if (source.kind === "array") return storage.views.u32;
             const layout = state.layouts[source.id];
             return layout.kind === "linear" ? storage.views[layout.leaves[source.leaf].view] : fail("a field column isn't linear.");
         });
         cache.set(archetype, { version: archetype.version, columns });
         return columns;
     };
+    const arrayed = sources.some(source => source.kind === "array");
+    /** Each leaf of its rows' arrays of structs, as JS kernels read and write it. */
+    const arrayLeaves = (description.arrayLeaves ?? []).map(leaf => {
+        const { path } = leaf;
+        const source = "column" in leaf ? sources[leaf.column] : undefined;
+        const resource = "resource" in leaf ? description.resources[leaf.resource] : undefined;
+        const layout = resource !== undefined ? state.layouts[idOf(state, resource)]
+            : source === undefined || source.kind === "entity" ? undefined : state.layouts[source.id];
+        return layout?.kind === "array" ? structLeafOf(layout.items, path) : fail("reads a leaf of an array that isn't one of structs; rebuild.");
+    });
+    const noArrays: readonly (readonly unknown[] | undefined)[] = [];
+    const arraysOf = (archetype: Archetype): readonly (readonly unknown[] | undefined)[] => arrayed
+        ? sources.map(source => source.kind === "array" ? archetype.storageById[source.id]?.values : undefined)
+        : noArrays;
     // A leaf's stride and offset depend only on its component's layout, so they're the same in every parent archetype.
     const upSources = (description.upColumns ?? []).map(column => {
         if (column.kind !== "field") return fail("reads a column through up that isn't a field.");
@@ -298,6 +327,8 @@ export const bindKernel = (state: State, leaf: Leaf, description: KernelDescript
     const arrays = (resource: number): WasmArray | null => {
         const key = description.resources[resource];
         const layout = key === undefined ? undefined : state.layouts[idOf(state, key)];
+        // An array of numbers' length is its view's, read at each call.
+        if (layout?.kind === "array") return layout.element === null ? { name: "Uint8Array", length: 0, items: itemsOf(layout.items) } : { name: arrayConstructorNames[layout.element], length: 0 };
         return layout?.kind === "linear" ? layout.array ?? null : null;
     };
     const scalarType = (scalar: WasmScalar): Type | null => scalar.source === "args"
@@ -368,6 +399,7 @@ export const bindKernel = (state: State, leaf: Leaf, description: KernelDescript
             return muted.some(Boolean) ? columns.map((column, k) => muted[k] ? mutedColumn : column) : columns;
         },
         upColumnsOf,
+        arraysOf,
         wasm: null,
         generateWasm: () => generate(muted),
         allPresent: archetype => {
@@ -393,7 +425,7 @@ export const bindKernel = (state: State, leaf: Leaf, description: KernelDescript
             bound.setup = { ...setup, muted, up: upSetup };
             loadedFor = muted.join();
             const module: KernelModule = await import(/* @vite-ignore */ description.url);
-            loaded = module.create(booleans, strides.map((stride, k) => muted[k] ? 0 : stride), offsets.map((offset, k) => muted[k] ? 0 : offset), upSetup.booleans, upSetup.strides, upSetup.offsets, setup.labels);
+            loaded = module.create(booleans, strides.map((stride, k) => muted[k] ? 0 : stride), offsets.map((offset, k) => muted[k] ? 0 : offset), upSetup.booleans, upSetup.strides, upSetup.offsets, setup.labels, arrayLeaves);
             compiled = null;
             if (bound.wasm === null) return;
             try {

@@ -1,6 +1,12 @@
 // © 2026 Adobe. MIT License. See /LICENSE for details.
 import type { BinaryOperator } from 'estree';
 import type { Path, Program } from '../world/kernel.js';
+
+/** The array of numbers whose elements a kernel reads and writes: the row's, by its `array` column, or a resource's. */
+export type ArraySource = Program.ArraySource;
+
+/** An array of numbers' identity within a kernel, which facts proven of it name. */
+export const arrayIdentity = (array: ArraySource): string => array.kind === "column" ? `c${array.column}` : `r${array.index}`;
 import type { Out } from './out.js';
 
 export type Binary = Exclude<BinaryOperator, "in" | "instanceof">;
@@ -30,6 +36,9 @@ export type Expression =
     | { readonly kind: "resource"; readonly index: number; readonly path: Path }
     /** Element `element` of resource `index`, a typed array's in place for a kernel; an array's own for one that isn't. */
     | { readonly kind: "resourceElement"; readonly index: number; readonly element: Expression }
+    /** Element `element` of an array of numbers, as in `Program`; `checked` unless the compiler proved it an index. */
+    | { readonly kind: "arrayElement"; readonly array: ArraySource; readonly element: Expression; readonly checked: boolean; readonly path: Path }
+    | { readonly kind: "arrayLength"; readonly array: ArraySource }
     | { readonly kind: "args"; readonly path: Path }
     /** A leaf of the call's archetype's value of shared component `index`, in `Signature.shared` order: a parameter of the call. */
     | { readonly kind: "shared"; readonly index: number; readonly path: Path }
@@ -63,6 +72,8 @@ export type Statement =
     | { readonly kind: "store"; readonly column: number; readonly value: Expression }
     /** Writes element `element` of resource `index`, a typed array, in place, as the typed array converts it. */
     | { readonly kind: "resourceStore"; readonly index: number; readonly element: Expression; readonly value: Expression }
+    /** Writes element `element` of an array of numbers in place, as in `Program`. */
+    | { readonly kind: "arrayStore"; readonly array: ArraySource; readonly element: Expression; readonly value: Expression; readonly checked: boolean; readonly path: Path }
     /** Stamps a changed column at the row, and its chunk and block columns at the row's chunk and block. */
     | { readonly kind: "stamp"; readonly column: number; readonly chunks: number; readonly blocks: number }
     | { readonly kind: "if"; readonly test: Expression; readonly consequent: Out; readonly alternate: Out }
@@ -109,7 +120,7 @@ export const references = (expression: Expression, matches: (node: Expression) =
         case "math": return expression.arguments.some(item => references(item, matches));
         case "observe": case "lane": return references(expression.value, matches);
         case "element": return references(expression.object, matches) || references(expression.index, matches);
-        case "resourceElement": return references(expression.element, matches);
+        case "resourceElement": case "arrayElement": return references(expression.element, matches);
         case "array": return expression.items.some(item => references(item, matches));
         case "record": return expression.fields.some(([, item]) => references(item, matches));
         default: return false;

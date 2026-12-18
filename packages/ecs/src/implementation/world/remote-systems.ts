@@ -7,7 +7,7 @@ import type { ExitedSystem } from '../../interface/system/sync-system.js';
 import type { Warning } from './failures.js';
 import { declarationOf, idOfItem, idOfKey, idOrNull, indexOfLookup, labelOf, threadOf, watchedBy, watchesEntries } from '../../interface/registry/index.js';
 import { unsharedKeyOf } from './index-keys.js';
-import { layoutOf } from '../../interface/registry/layout.js';
+import { isRecorded, layoutOf } from '../../interface/registry/layout.js';
 import { raiseRange, type Archetype } from './archetype.js';
 import type { LocalIds, Segment } from './command-ring.js';
 import type { ToJoined } from './joining.js';
@@ -515,8 +515,8 @@ export const unplaceable = (leaf: Leaf, thread: string): string | null => {
     if (leaf.declaration.order !== undefined) return `System "${leaf.name}" runs on thread "${thread}", which a joined thread fills, and orders its rows by an index, which runs only on the world's thread.`;
     if (leaf.declaration.target !== undefined) return `System "${leaf.name}" runs on thread "${thread}", which a joined thread fills, and on one entity, which runs only on the world's thread.`;
     const { components, resources } = leaf.declaration;
-    const string = [...components?.write ?? [], ...resources?.write ?? []].find(key => layoutOf(declarationOf(key)?.type).kind === "string");
-    if (string !== undefined) return `System "${leaf.name}" runs on thread "${thread}", which a joined thread fills, and writes "${labelOf(string)}", a string, which only the world's thread writes.`;
+    const recorded = [...components?.write ?? [], ...resources?.write ?? []].find(key => isRecorded(layoutOf(declarationOf(key)?.type)));
+    if (recorded !== undefined) return `System "${leaf.name}" runs on thread "${thread}", which a joined thread fills, and writes "${labelOf(recorded)}", ${layoutOf(declarationOf(recorded)?.type).kind === "string" ? "a string" : "an array of numbers"}, which only the world's thread writes.`;
     for (const lookup of Object.values(leaf.declaration.lookup ?? {})) {
         const index = indexOfLookup(lookup);
         const object = index === undefined ? undefined : unsharedKeyOf(index.declaration.key);

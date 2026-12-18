@@ -44,7 +44,7 @@ export const kernelMismatch = (leaf: Leaf, description: KernelDescription): stri
         const key = description.resources[index];
         if (key === undefined) return "writes a resource it doesn't read; rebuild.";
         const type = declarationOf(key)?.type;
-        if (type === undefined || !isTypedArray(type)) return `writes inside resource "${labelOf(key)}", which isn't a typed array: write a whole new value from a system that runs as written.`;
+        if (type === undefined || (!isTypedArray(type) && layoutOf(type).kind !== "array")) return `writes inside resource "${labelOf(key)}", which isn't a typed array: write a whole new value from a system that runs as written.`;
         if (!new Set<Key>(resources?.write).has(key)) return `writes resource "${labelOf(key)}", which isn't in resources.write.`;
     }
     for (const key of description.shared ?? []) {
@@ -59,9 +59,25 @@ export const kernelMismatch = (leaf: Leaf, description: KernelDescription): stri
             continue;
         }
         if (column.kind === "present") continue;
+        if (column.kind === "array") {
+            const layout = layoutOfKey(column.component);
+            if (layout !== null && layout.kind !== "array") return `reads "${labelOf(column.component)}" as an array of numbers, which it isn't; rebuild.`;
+            continue;
+        }
         const layout = layoutOfKey(column.component);
         if (layout !== null && layout.kind !== "linear") return `"${labelOf(column.component)}" isn't stored in linear memory.`;
         if (!hasLeaf(layout, column.path)) return `"${labelOf(column.component)}" has no scalar at [${column.path.join(", ")}]; destructure tuples and structs or index their fields.`;
+    }
+    for (const leaf of description.arrayLeaves ?? []) {
+        const { path } = leaf;
+        const array = "column" in leaf ? description.columns[leaf.column] : undefined;
+        if ("column" in leaf && array?.kind !== "array") return "reads a leaf of a column that isn't an array; rebuild.";
+        const key = array?.kind === "array" ? array.component : "resource" in leaf ? description.resources[leaf.resource] : undefined;
+        if (key === undefined) return "reads a leaf of an array it doesn't name; rebuild.";
+        const layout = layoutOfKey(key);
+        if (layout !== null && (layout.kind !== "array" || !layout.items.leaves.some(candidate => samePath(candidate.path, path)))) {
+            return `"${labelOf(key)}"'s elements have no scalar at [${path.join(", ")}]; read and write their members by name and literal index, and a whole element by a tuple or struct of them.`;
+        }
     }
     for (const shape of description.shapes) {
         if (!written.has(shape.component)) return `writes "${labelOf(shape.component)}", which isn't in its components' write.`;

@@ -356,6 +356,7 @@ const mark = Symbol();`);
         expect(await passed(components(`type: number; reduce: "+"`))).toContain("only a resource is reduced");
         expect(await passed(components(`type: string; thread: "main"`))).toContain("a string lives in shared memory");
         expect(await passed(components(`type: Vec3; thread: "main"`))).toContain("a struct lives in shared memory");
+        expect(await passed(components(`type: readonly F32[]; thread: "main"`))).toContain("an array of them lives in shared memory, so it has no thread");
         expect(await passed(components(`type: number; shared: 1`))).toContain("shared is `true`");
         expect(await passed(block(`interface Resources { [key]: { type: number; default: 0; shared: true } }`))).toContain("only a component is shared");
         expect(await passed(components(`type: ReadonlyMap<string, number>; shared: true`))).toContain("its value is comparable data");

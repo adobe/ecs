@@ -1,4 +1,5 @@
 // © 2026 Adobe. MIT License. See /LICENSE for details.
+import type { ArrayKind } from './augmentations.js';
 import type { Program } from 'estree';
 import { createModule, locateIn, type Module, type ModuleBinding } from './module-scope.js';
 import type { PackageCopies } from './package-copies.js';
@@ -19,6 +20,8 @@ export type LinkHost = {
     readonly reductions?: (file: string) => ReadonlyMap<string, string>;
     /** The components a file declares `shared`, by their keys' bindings. */
     readonly shared?: (file: string) => ReadonlySet<string>;
+    /** The components and resources a file declares arrays of structs or numbers, by their keys' bindings, with their kinds. */
+    readonly arrays?: (file: string) => ReadonlyMap<string, ArrayKind> | Promise<ReadonlyMap<string, ArrayKind>>;
     /** The copies of the package the files are in. */
     readonly packages: PackageCopies;
 };
@@ -34,6 +37,13 @@ export type Link = {
     readonly reductionOf?: (file: string, binding: string) => string | undefined;
     /** Whether the component `binding` of `file` declares `shared: true`, so kernels read its value per call. */
     readonly sharedOf?: (file: string, binding: string) => boolean;
+    /**
+     * The kind of array the component or resource `binding` of `file` is, which bodies are given views of, once
+     * `loadArrays` read the file; undefined for any other.
+     */
+    readonly arrayOf?: (file: string, binding: string) => ArrayKind | undefined;
+    /** Reads which components and resources a file declares arrays, for `arrayOf`. */
+    readonly loadArrays?: (file: string) => Promise<void>;
     /** The copies of the package the modules are in. */
     readonly packages: PackageCopies;
 };
@@ -123,6 +133,7 @@ export const createLinker = (host: LinkHost, parse: (code: string) => Program): 
     };
     const reductions = new Map<string, ReadonlyMap<string, string>>();
     const shared = new Map<string, ReadonlySet<string>>();
+    const arrays = new Map<string, ReadonlyMap<string, ArrayKind>>();
     return {
         module: file => modules.get(file) ?? pending(startLoad(file)),
         reductionOf: (file, binding) => {
@@ -135,6 +146,11 @@ export const createLinker = (host: LinkHost, parse: (code: string) => Program): 
             if (declared === undefined && host.shared !== undefined) shared.set(file, declared = host.shared(file));
             return declared?.has(binding) === true;
         },
+        arrayOf: (file, binding) => arrays.get(file)?.get(binding),
+        loadArrays: async file => {
+            if (arrays.has(file) || host.arrays === undefined) return;
+            arrays.set(file, await host.arrays(file));
+        },
         resolve: (specifier, importer) => resolutions.get(`${importer}\0${specifier}`) ?? pending(prefetch(specifier, importer)),
         packages: host.packages,
         add: module => { modules.set(module.file, module); },
@@ -142,6 +158,7 @@ export const createLinker = (host: LinkHost, parse: (code: string) => Program): 
             modules.delete(file);
             reductions.delete(file);
             shared.delete(file);
+            arrays.delete(file);
             loading.delete(file);
             versions.set(file, (versions.get(file) ?? 0) + 1);
             if (all) {

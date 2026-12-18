@@ -1,7 +1,7 @@
 // © 2026 Adobe. MIT License. See /LICENSE for details.
 import type { ExitedSystem } from '../../interface/system/sync-system.js';
 import { labelOf } from '../../interface/registry/index.js';
-import { objectLayout, viewsOf, type Layout } from '../../interface/registry/layout.js';
+import { isRecorded, objectLayout, viewsOf, type Layout } from '../../interface/registry/layout.js';
 import { writeOf } from './archetype.js';
 import { emptyViews } from './arrays.js';
 import { readCell } from './cells.js';
@@ -15,7 +15,7 @@ import {
     groupIndexWord, resourceOffsetsOf, rowsAt, tagsAt, valuesAt,
 } from './stop-lists.js';
 import type { Key } from './state.js';
-import type { StringStore } from './strings.js';
+import type { RecordStore } from './records.js';
 
 // A joined thread's exited systems (threads.md, "Exited systems on other threads"): as it replays each sync, before that sync's
 // entries apply, it runs them for the sync's stop list, reading the linear structs the world copied there and its own
@@ -39,7 +39,7 @@ export type ThreadExitedSystemsHost<A extends StopArchetype> = {
     readonly tableCount: () => number;
     readonly resourceRow: () => { readonly archetype: A; readonly row: number } | null;
     /** The records strings' columns name: a stop list's copies, for its strings. */
-    readonly strings: StringStore;
+    readonly strings: RecordStore;
     /** Posts what exited systems threw, by their index here, which the world reports out of band. */
     readonly failed: (errors: readonly (readonly [number, WorkerError])[]) => void;
 };
@@ -77,8 +77,8 @@ type ThreadExitedSystem = {
 };
 
 /** A storage a stop list's column holds, for a row over its stops. */
-const columnStorage = (component: number, layout: Layout, views: RowStorage["views"], values: unknown[], strings: StringStore | null): StopStorage => ({
-    component, layout, views, strings: layout.kind === "string" ? strings : null, values, ...writeOf(layout), ticked: false, added: noTicks, changed: noTicks, chunkAdded: noTicks, chunkChanged: noTicks, blockAdded: noTicks, blockChanged: noTicks, tags: noTags,
+const columnStorage = (component: number, layout: Layout, views: RowStorage["views"], values: unknown[], strings: RecordStore | null): StopStorage => ({
+    component, layout, views, strings: isRecorded(layout) ? strings : null, values, ...writeOf(layout), ticked: false, added: noTicks, changed: noTicks, chunkAdded: noTicks, chunkChanged: noTicks, blockAdded: noTicks, blockChanged: noTicks, tags: noTags,
 });
 
 /**
@@ -122,8 +122,8 @@ export const createThreadExitedSystems = <A extends StopArchetype>(host: ThreadE
                 objects.push(component);
                 starts.push(mirror.starts.get(component) ?? null);
             }
-            // A string's stop column holds handles of records the world copied for it.
-            else if (layout.kind === "linear" || layout.kind === "string") {
+            // A string's or array's stop column holds handles of records the world copied for it.
+            else if (layout.kind === "linear" || isRecorded(layout)) {
                 linear.push(component);
                 layouts.push(layout);
             }
@@ -153,7 +153,7 @@ export const createThreadExitedSystems = <A extends StopArchetype>(host: ThreadE
         keys.forEach((key, k) => {
             const layout = host.layoutOf(key);
             if (layout === undefined || layout.kind === "object") return;
-            if (layout.kind === "string") {
+            if (isRecorded(layout)) {
                 stringKeys.push(k);
                 stringLayouts.push(layout);
             }
@@ -299,7 +299,7 @@ export const createThreadExitedSystems = <A extends StopArchetype>(host: ThreadE
             let column = valuesAt(group, count, objects.length);
             for (let k = 0; k < linear.length; k++) {
                 const layout = layouts[k];
-                const stride = layout.kind === "linear" || layout.kind === "string" ? layout.stride : 0;
+                const stride = layout.kind === "linear" || isRecorded(layout) ? layout.stride : 0;
                 storageById[linear[k]] = columnStorage(linear[k], layout, viewsOf(buffer, column, count * stride), [], host.strings);
                 column += columnBytes(count, stride);
             }

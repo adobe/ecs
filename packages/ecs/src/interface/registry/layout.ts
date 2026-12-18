@@ -51,6 +51,10 @@ export type Leaf = {
  *   A typed array's has no leaves and its `array`: its elements, from each element's start, which `live` views in place.
  * - `string`: the world's thread's values, as `object`'s, and a 4-byte handle per row, in one column, to each one's
  *   record in shared memory, which other threads read; only the world's thread writes them.
+ * - `array`: a variable-length array of structs without entities, `items` its elements' layout, numbers' `element`
+ *   the view they're stored in: the world's thread's values, a typed array of numbers or a `StructArray`, and a 4-byte
+ *   handle per row, in one column, to each one's record in shared memory, which other threads read; only the world's
+ *   thread writes them.
  * - `object`: a JS array of values, on its logical thread only.
  */
 export type Layout =
@@ -64,7 +68,14 @@ export type Layout =
         readonly array?: TypedArrayLayout;
     }
     | { readonly kind: "string"; readonly stride: 4 }
+    | { readonly kind: "array"; readonly stride: 4; readonly element: View | null; readonly items: LinearLayout }
     | { readonly kind: "object" };
+
+/** A linear layout: of a struct, or of an array of structs' elements. */
+export type LinearLayout = Extract<Layout, { readonly kind: "linear" }>;
+
+/** Whether a layout's values are records in shared memory, named by a column of handles: a string's or an array's. */
+export const isRecorded = (layout: Layout): layout is Extract<Layout, { readonly kind: "string" | "array" }> => layout.kind === "string" || layout.kind === "array";
 
 /** A typed array's elements in a linear column: of its constructor, `length` of them, `bytes` each. */
 export type TypedArrayLayout = {
@@ -73,6 +84,11 @@ export type TypedArrayLayout = {
     readonly bytes: number;
     /** A view of a row's elements in place, which writes change. */
     readonly live: (views: Views, row: number) => TypedArrays[keyof TypedArrays];
+};
+
+/** The typed array each view's elements are, for an array of numbers stored in one. */
+export const arrayConstructorNames: { readonly [V in View]: keyof TypedArrays } = {
+    f32: "Float32Array", f64: "Float64Array", i32: "Int32Array", u32: "Uint32Array", i8: "Int8Array", u8: "Uint8Array", i16: "Int16Array", u16: "Uint16Array",
 };
 
 /** Bytes per element, by typed array. */
@@ -132,6 +148,55 @@ export const viewsOf = (buffer: ArrayBufferLike, byteOffset: number, byteLength:
     u16: new Uint16Array(buffer, byteOffset, byteLength >> 1),
     i16: new Int16Array(buffer, byteOffset, byteLength >> 1),
 });
+
+/** Whether a schema holds an entity anywhere. */
+const holdsEntity = (schema: Schema): boolean => {
+    if ("format" in schema) return true;
+    if ("anyOf" in schema) return schema.anyOf.some(holdsEntity);
+    if (!("type" in schema)) return false;
+    if (schema.type === "array") return holdsEntity(schema.items);
+    if (schema.type === "object") return Object.values(schema.properties).some(holdsEntity);
+    return false;
+};
+
+/** A variable-length array schema, of one with `null`, or null for any other schema. */
+const variableArrayOf = (schema: Schema): Extract<Schema, { readonly type: "array" }> | null => {
+    if ("anyOf" in schema) {
+        const arrays = schema.anyOf.filter(member => !("type" in member && member.type === "null") && !("const" in member && member.const === null));
+        return arrays.length === 1 && arrays.length < schema.anyOf.length ? variableArrayOf(arrays[0]) : null;
+    }
+    if (!("type" in schema) || schema.type !== "array" || schema.layout !== undefined) return null;
+    return schema.minItems !== undefined && schema.minItems === schema.maxItems ? null : schema;
+};
+
+/**
+ * The layout of a variable-length array's elements, structs laid out as a struct column's: numbers, booleans,
+ * fixed-length tuples and structs of those, without an entity; null for any other schema. The array may be `null`.
+ */
+export const arrayItemsOf = (schema: Schema): LinearLayout | null => {
+    const array = variableArrayOf(schema);
+    if (array === null || holdsEntity(array.items) || isTypedArray(array.items) || shapeOf(array.items) === null) return null;
+    const items = layoutOf(array.items);
+    return items.kind === "linear" ? items : null;
+};
+
+/**
+ * The view a variable-length array's numbers are stored in, as a column of them would be: an integer in the
+ * narrowest holding its range, f64 beyond, and `null` for any other schema, a fixed-length tuple's, an entity's or a
+ * boolean's among them. The array may be `null`.
+ */
+export const arrayElementOf = (schema: Schema): View | null => {
+    if ("anyOf" in schema) {
+        const arrays = schema.anyOf.filter(member => !("type" in member && member.type === "null") && !("const" in member && member.const === null));
+        return arrays.length === 1 && arrays.length < schema.anyOf.length ? arrayElementOf(arrays[0]) : null;
+    }
+    if (!("type" in schema) || schema.type !== "array" || schema.layout !== undefined) return null;
+    if (schema.minItems !== undefined && schema.minItems === schema.maxItems) return null;
+    if ("format" in schema.items) return null;
+    const item = shapeOf(schema.items);
+    if (item?.kind !== "scalar" || item.scalar === "boolean") return null;
+    return item.narrow ?? item.scalar;
+};
 
 /** A value's shape, before placement. */
 type Shape =
@@ -430,6 +495,9 @@ export const layoutOf = (schema: Schema | undefined): Layout => {
     if (schema === undefined) return objectLayout;
     if ("const" in schema) return { kind: "constant", value: schema.const };
     if (isString(schema)) return stringLayout;
+    const element = arrayElementOf(schema);
+    const items = arrayItemsOf(schema);
+    if (items !== null) return { kind: "array", stride: 4, element, items };
     if (isTypedArray(schema)) {
         if (schema.length === undefined) throw new Error("A typed array has a length: declare its `length`.");
         return typedArrayLayout(schema.array, schema.length);

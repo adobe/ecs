@@ -1,25 +1,29 @@
 // © 2026 Adobe. MIT License. See /LICENSE for details.
 import type { AssignmentExpression, Expression as SourceExpression, Node, Pattern, UpdateExpression } from 'estree';
 import { access } from './access.js';
-import { failPattern } from './bind.js';
+import { bind, failPattern } from './bind.js';
+import { helperBlock } from './calls.js';
+import { childScope } from './scope.js';
 import { set } from './booleans.js';
-import { changedColumns, fieldColumn, fieldRead } from './columns.js';
+import { arrayComponentOf, changedColumns, fieldColumn, fieldRead } from './columns.js';
 import { leavesOf, toData, type Data } from './data.js';
 import { fail } from './failure.js';
-import { isBinary, local, number, references, type Expression } from './ir.js';
+import { arrayIdentity, isBinary, local, not, number, references, type ArraySource, type Expression } from './ir.js';
 import { propertyKey } from './key.js';
 import type { Out } from './out.js';
 import { requireReadable } from './scalar.js';
 import { findLocal, type Scope } from './scope.js';
 import { snapshotLeaf } from './snapshot.js';
-import { fresh } from './unit.js';
-import { describeValue, type Value } from './value.js';
+import { fresh, label } from './unit.js';
+import { describeValue, scalarValue, type Value } from './value.js';
 
 /** One scalar store. `component` is set for row writes, which stamp the changed column. */
 type Target =
     | { readonly kind: "local"; readonly local: number }
     | { readonly kind: "column"; readonly column: number }
     | { readonly kind: "element"; readonly index: number; readonly element: Expression }
+    /** An element of an array of numbers, written in place. */
+    | { readonly kind: "array"; readonly array: ArraySource; readonly element: Expression; readonly checked: boolean; readonly path: readonly (number | string)[] }
     | { readonly kind: "lookup"; readonly local: number; readonly lookup: number; readonly read: number; readonly path: readonly (number | string)[] };
 type Store = { readonly target: Target; readonly value: Expression; readonly component: string | undefined };
 
@@ -50,6 +54,7 @@ const elementOf = (expression: Expression): { readonly index: number; readonly e
 
 const localTarget = (node: Node, expression: Expression, scope: Scope): Target => {
     if (expression.kind === "local") return { kind: "local", local: expression.local };
+    if (expression.kind === "arrayElement") return { kind: "array", array: expression.array, element: expression.element, checked: expression.checked, path: expression.path };
     const element = elementOf(expression);
     if (element === null) return fail(node, "this can't be assigned in a kernel");
     scope.unit.resourceWrites.add(element.index);
@@ -76,6 +81,19 @@ const targetValue = (node: SourceExpression | Pattern, scope: Scope, out: Out): 
     }
     // A typed array resource's elements are written in place.
     if (value.kind === "dynamic" && elementOf(value.expression) !== null) return value;
+    if (value.kind === "array") return fail(node, "a kernel writes an array of numbers' elements in place, keeping its length; run the system as written to give it a whole new value");
+    // So are an array of numbers' and of structs', where the body writes it: a row's, stamped changed once a row.
+    const written = value.kind === "arrayItem" ? value.array : value.kind === "scalar" && value.expression.kind === "arrayElement" ? value.expression.array : null;
+    if (written !== null) {
+        const array = written;
+        const component = array.kind === "column" ? arrayComponentOf(scope.unit, array.column) : undefined;
+        if (component !== undefined) {
+            requireWritable(node, scope, component);
+            scope.unit.arrayWrites.add(component);
+        }
+        else if (array.kind === "resource") scope.unit.resourceWrites.add(array.index);
+        return value;
+    }
     if (value.kind === "dynamic") {
         const found = foundOf(value.expression, scope);
         if (found !== null) {
@@ -111,6 +129,11 @@ const pair = (node: Node, target: Value, data: Data, scope: Scope): readonly Sto
         case "snapshot":
             return leavesOf(data).map(leaf => ({
                 target: { kind: "local", local: snapshotLeaf(unit, target.snapshot, [...target.path, ...leaf.path]) }, value: leaf.expression, component: undefined,
+            }));
+        // Each leaf of a struct of an array written alone, at its path, which registering the kernel checks is a leaf.
+        case "arrayItem":
+            return leavesOf(data).map(leaf => ({
+                target: { kind: "array", array: target.array, element: target.element, checked: target.checked, path: [...target.path, ...leaf.path] }, value: leaf.expression, component: undefined,
             }));
         case "scalar": case "dynamic": {
             const found = foundOf(target.expression, scope);
@@ -159,6 +182,7 @@ const reads = (value: Expression, target: Target): boolean => references(value, 
     ? node.kind === "local" && node.local === target.local
     : target.kind === "column" ? node.kind === "column" && node.column === target.column
     : target.kind === "lookup" ? node.kind === "element" && node.object.kind === "local" && node.object.local === target.local
+    : target.kind === "array" ? node.kind === "arrayElement" && node.array.kind === target.array.kind && (node.array.kind === "column" ? target.array.kind === "column" && node.array.column === target.array.column : target.array.kind === "resource" && node.array.index === target.array.index)
     : (node.kind === "resourceElement" || node.kind === "resource") && node.index === target.index);
 
 /**
@@ -178,6 +202,7 @@ const emit = (stores: readonly Store[], scope: Scope, out: Out): void => {
         out.push(target.kind === "local" ? set(unit, target.local, values[index], undefined)
             : target.kind === "column" ? { kind: "store", column: target.column, value: values[index] }
             : target.kind === "lookup" ? { kind: "lookupStore", local: target.local, lookup: target.lookup, read: target.read, path: target.path, value: values[index] }
+            : target.kind === "array" ? { kind: "arrayStore", array: target.array, element: target.element, value: values[index], checked: target.checked, path: target.path }
             : { kind: "resourceStore", index: target.index, element: target.element, value: values[index] });
     });
     const stamped = new Set<string>();
@@ -208,6 +233,10 @@ const compoundStore = (node: SourceExpression | Pattern, operator: string, opera
             const leaf = snapshotLeaf(unit, target.snapshot, target.path);
             return { target: { kind: "local", local: leaf }, value: combine(local(leaf)), component: undefined };
         }
+        case "arrayItem": {
+            const { array, element, checked, path } = target;
+            return { target: { kind: "array", array, element, checked, path }, value: combine({ kind: "arrayElement", array, element, checked, path }), component: undefined };
+        }
         case "scalar": case "dynamic": {
             const found = foundOf(target.expression, scope);
             if (found !== null) {
@@ -223,11 +252,78 @@ const compoundStore = (node: SourceExpression | Pattern, operator: string, opera
     }
 };
 
+/**
+ * `array = array.map(callback)`, an array of the row's or a resource's replaced whole by a map of itself, which keeps
+ * its length: a loop over its elements, the callback inlined with its element, held whole as its leaves, and index,
+ * each element's leaves stored in place. A callback reading another element of the array would read it already
+ * replaced, so that fails, and the system runs as written. False where the assignment isn't such a map.
+ */
+const mapReplace = (node: AssignmentExpression, scope: Scope, out: Out): boolean => {
+    const { right } = node;
+    if (right.type !== "CallExpression" || right.callee.type !== "MemberExpression" || right.callee.computed || right.callee.property.type !== "Identifier"
+        || right.callee.property.name !== "map" || right.arguments.length !== 1) return false;
+    const [callback] = right.arguments;
+    if (callback === undefined || (callback.type !== "ArrowFunctionExpression" && callback.type !== "FunctionExpression")) return false;
+    const unit = scope.unit;
+    const probe: Out = [];
+    const target = unit.expression(node.left, scope, probe);
+    if (target.kind !== "array" || probe.length > 0) return false;
+    const source = unit.expression(right.callee.object, scope, out);
+    if (source.kind !== "array") return false;
+    const { array, structs } = target;
+    const identity = arrayIdentity(array);
+    if (arrayIdentity(source.array) !== identity) return fail(node, "a kernel replaces an array whole only by a map of itself, which it writes in place: run the system as written to fill it from another");
+    if (callback.params.length > 2 || callback.async || callback.generator) return fail(callback, "a map replacing an array in a kernel takes an element and its index");
+    const component = array.kind === "column" ? arrayComponentOf(unit, array.column) : undefined;
+    if (component !== undefined) {
+        requireWritable(node, scope, component);
+        unit.arrayWrites.add(component);
+    }
+    else if (array.kind === "resource") unit.resourceWrites.add(array.index);
+    const outer = childScope(scope);
+    const index = fresh(unit, "k");
+    out.push(set(unit, index, number(0), "let"));
+    outer.facts.push({ local: index, array: identity, high: 0 });
+    const exit = label(unit);
+    const repeat = label(unit);
+    const next = label(unit);
+    const body: Out = [];
+    const inner = childScope(outer, { exit, next });
+    const element = local(index);
+    const item: Value = structs ? { kind: "arrayItem", array, element, checked: false, path: [] } : scalarValue({ kind: "arrayElement", array, element, checked: false, path: [] });
+    const [first, second] = callback.params;
+    const before = unit.replacing;
+    const replacing = { identity, index, reads: false };
+    unit.replacing = replacing;
+    if (first !== undefined) bind(first, item, "parameter", inner, body);
+    if (second !== undefined) bind(second, scalarValue(element), "parameter", inner, body);
+    const value = callback.body.type === "BlockStatement"
+        ? helperBlock("map", [{ statements: callback.body.body, scope: inner }], callback.body, body)
+        : unit.expression(callback.body, inner, body);
+    const stores = pair(node, item, toData(value, callback, inner), inner);
+    unit.replacing = before;
+    if (replacing.reads) return fail(callback, "this map reads other elements of the array it replaces, which a kernel writes in place, so it would read them replaced: run the system as written");
+    emit(stores, inner, body);
+    out.push({
+        kind: "block", label: exit, body: [{
+            kind: "loop", label: repeat,
+            body: [
+                { kind: "branchIf", label: exit, test: not({ kind: "binary", operator: "<", left: local(index), right: { kind: "arrayLength", array } }) },
+                { kind: "block", label: next, body },
+                set(unit, index, { kind: "binary", operator: "|", left: { kind: "binary", operator: "+", left: local(index), right: number(1) }, right: number(0) }, undefined),
+                { kind: "branch", label: repeat },
+            ],
+        }],
+    });
+    return true;
+};
+
 const logical = new Set(["&&=", "||=", "??="]);
 
 /** Compiles an assignment statement. */
 export const assign = (node: AssignmentExpression, scope: Scope, out: Out): void => {
     if (node.operator === "=") {
+        if (mapReplace(node, scope, out)) return;
         const value = scope.unit.expression(node.right, scope, out);
         return emit(collect(node.left, value, scope, out), scope, out);
     }

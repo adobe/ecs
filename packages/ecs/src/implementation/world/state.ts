@@ -24,7 +24,7 @@ import { createStructure, owner, weak, type Structure } from './structure.js';
 import { layoutOf, objectLayout, type Layout } from '../../interface/registry/layout.js';
 import { isTypedArray, numberConstants } from '../../interface/registry/schemas.js';
 import { createMemory, type Memory } from './memory.js';
-import { createStrings, type StringStore } from './strings.js';
+import { createRecords, type RecordStore } from './records.js';
 import { createLayoutDirectory, type LayoutDirectory } from './layout-directory.js';
 import { createJournal, type Journal } from './journal.js';
 import type { Row } from './rows.js';
@@ -161,7 +161,7 @@ export type State = {
     /** What the run in progress records of its changes, when it was asked for them; null otherwise. */
     recording: Recording | null;
     /** The records strings' columns name, in shared memory; null without it, where strings are held as objects. */
-    readonly strings: StringStore | null;
+    readonly strings: RecordStore | null;
     /** Whether each component is declared `transfer`, so a value whose command drops is released; and whether any is. */
     readonly transfers: boolean[];
     transferring: boolean;
@@ -386,7 +386,7 @@ export const createState = (shared?: boolean, wasm = true, simd = true, gpu = fa
         rowsPending: [],
         rowsTested: 0,
         recording: null,
-        strings: memory.shared ? createStrings(memory) : null,
+        strings: memory.shared ? createRecords(memory) : null,
         transfers: [],
         transferring: false,
         resources: new Set(),
