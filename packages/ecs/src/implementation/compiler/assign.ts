@@ -21,7 +21,7 @@ type Target =
     | { readonly kind: "column"; readonly column: number }
     | { readonly kind: "element"; readonly index: number; readonly element: Expression }
     /** An element of an array of numbers, written in place. */
-    | { readonly kind: "array"; readonly array: ArraySource; readonly element: Expression; readonly checked: boolean }
+    | { readonly kind: "array"; readonly array: ArraySource; readonly element: Expression; readonly checked: boolean; readonly path: readonly (number | string)[] }
     | { readonly kind: "lookup"; readonly local: number; readonly lookup: number; readonly read: number; readonly path: readonly (number | string)[] };
 type Store = { readonly target: Target; readonly value: Expression; readonly component: string | undefined };
 
@@ -52,7 +52,7 @@ const elementOf = (expression: Expression): { readonly index: number; readonly e
 
 const localTarget = (node: Node, expression: Expression, scope: Scope): Target => {
     if (expression.kind === "local") return { kind: "local", local: expression.local };
-    if (expression.kind === "arrayElement") return { kind: "array", array: expression.array, element: expression.element, checked: expression.checked };
+    if (expression.kind === "arrayElement") return { kind: "array", array: expression.array, element: expression.element, checked: expression.checked, path: expression.path };
     const element = elementOf(expression);
     if (element === null) return fail(node, "this can't be assigned in a kernel");
     scope.unit.resourceWrites.add(element.index);
@@ -80,9 +80,10 @@ const targetValue = (node: SourceExpression | Pattern, scope: Scope, out: Out): 
     // A typed array resource's elements are written in place.
     if (value.kind === "dynamic" && elementOf(value.expression) !== null) return value;
     if (value.kind === "array") return fail(node, "a kernel writes an array of numbers' elements in place, keeping its length; run the system as written to give it a whole new value");
-    // So are an array of numbers', where the body writes it: a row's, stamped changed once a row.
-    if (value.kind === "scalar" && value.expression.kind === "arrayElement") {
-        const { array } = value.expression;
+    // So are an array of numbers' and of structs', where the body writes it: a row's, stamped changed once a row.
+    const written = value.kind === "arrayItem" ? value.array : value.kind === "scalar" && value.expression.kind === "arrayElement" ? value.expression.array : null;
+    if (written !== null) {
+        const array = written;
         const component = array.kind === "column" ? arrayComponentOf(scope.unit, array.column) : undefined;
         if (component !== undefined) {
             requireWritable(node, scope, component);
@@ -126,6 +127,11 @@ const pair = (node: Node, target: Value, data: Data, scope: Scope): readonly Sto
         case "snapshot":
             return leavesOf(data).map(leaf => ({
                 target: { kind: "local", local: snapshotLeaf(unit, target.snapshot, [...target.path, ...leaf.path]) }, value: leaf.expression, component: undefined,
+            }));
+        // Each leaf of a struct of an array written alone, at its path, which registering the kernel checks is a leaf.
+        case "arrayItem":
+            return leavesOf(data).map(leaf => ({
+                target: { kind: "array", array: target.array, element: target.element, checked: target.checked, path: [...target.path, ...leaf.path] }, value: leaf.expression, component: undefined,
             }));
         case "scalar": case "dynamic": {
             const found = foundOf(target.expression, scope);
@@ -194,7 +200,7 @@ const emit = (stores: readonly Store[], scope: Scope, out: Out): void => {
         out.push(target.kind === "local" ? set(unit, target.local, values[index], undefined)
             : target.kind === "column" ? { kind: "store", column: target.column, value: values[index] }
             : target.kind === "lookup" ? { kind: "lookupStore", local: target.local, lookup: target.lookup, read: target.read, path: target.path, value: values[index] }
-            : target.kind === "array" ? { kind: "arrayStore", array: target.array, element: target.element, value: values[index], checked: target.checked }
+            : target.kind === "array" ? { kind: "arrayStore", array: target.array, element: target.element, value: values[index], checked: target.checked, path: target.path }
             : { kind: "resourceStore", index: target.index, element: target.element, value: values[index] });
     });
     const stamped = new Set<string>();
@@ -224,6 +230,10 @@ const compoundStore = (node: SourceExpression | Pattern, operator: string, opera
         case "snapshot": {
             const leaf = snapshotLeaf(unit, target.snapshot, target.path);
             return { target: { kind: "local", local: leaf }, value: combine(local(leaf)), component: undefined };
+        }
+        case "arrayItem": {
+            const { array, element, checked, path } = target;
+            return { target: { kind: "array", array, element, checked, path }, value: combine({ kind: "arrayElement", array, element, checked, path }), component: undefined };
         }
         case "scalar": case "dynamic": {
             const found = foundOf(target.expression, scope);

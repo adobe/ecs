@@ -288,6 +288,7 @@ export const compileKernel = (declaration: ObjectExpression, body: Node, module:
             ...unit.signature.shared.length === 0 ? [] : [`shared: [${unit.signature.shared.join(", ")}],`],
             `lookups: [${lookups.map(lookup => JSON.stringify(lookup.name)).join(", ")}],`,
             ...unit.probes.length === 0 ? [] : [`probes: [${unit.probes.join(", ")}],`, `rowLeaves: [${unit.rowLeaves.join(", ")}],`],
+            ...unit.arrayLeaves.length === 0 ? [] : [`arrayLeaves: [${unit.arrayLeaves.join(", ")}],`],
             ...up === null ? [] : ["up: true,", `upColumns: [${unit.upColumns.join(", ")}],`],
             ...ordered ? ["ordered: true,"] : [],
             `keys: [${keys.join(", ")}],`,
@@ -305,7 +306,9 @@ export const compileKernel = (declaration: ObjectExpression, body: Node, module:
         // Per-registration constants live in the closure. Each column's element index `i * s + o` is strength-reduced to
         // an induction variable in the loop update, which `continue rows` still runs.
         create: [
-            "(booleans, strides, offsets, upBooleans, upStrides, upOffsets, labels) => {",
+            "(booleans, strides, offsets, upBooleans, upStrides, upOffsets, labels, arrayLeaves) => {",
+            // Each leaf of an array of structs: how a checked index reads and writes it, and its view, stride and offset in it.
+            ...unit.arrayLeaves.map((_, k) => `const al${k} = arrayLeaves?.[${k}], lw${k} = al${k}?.view, ls${k} = al${k}?.unitStride, lo${k} = al${k}?.unitOffset, lb${k} = al${k}?.boolean;`),
             ...[...booleans].map(index => `const b${index} = booleans[${index}];`),
             ...unit.optionalColumns.size + unit.presences.size === 0 ? [] : [
                 "const absent = k => { throw new Error(`An entity lacks \"${labels[k]}\", optional in its system: add it with commands.add rather than assigning it.`); };",

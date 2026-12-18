@@ -7,6 +7,7 @@ import type { ReadonlyArrays } from '../resource/readonly-typed-array.js';
 import type { Comparison } from '../world/filter.js';
 import type { Listed, Property } from './property.js';
 import type { RequiredBy } from '../query/required.js';
+import type { IsStructArray } from '../schema/is-struct.js';
 
 export type ComponentValues = { readonly [K in Component.Key]: Component<K> };
 export type ResourceValues = { readonly [K in Resource.Key]: Resource<K> };
@@ -19,9 +20,17 @@ export type ReadonlyResourceValues = { readonly [K in Resource.Key]: ReadonlyArr
  */
 type ElementsWritten<E> = ReadonlyArray<E> & { [index: number]: E };
 
-/** A value as a system writing it holds it: an array of numbers with its elements writable, any other as declared. */
+/**
+ * A struct as a system writing an array of them holds it: its members writable, deeply, a tuple's by index, keeping its
+ * length; any struct of its shape assignable to it, read-only or not.
+ */
+type MembersWritten<T> = T extends readonly unknown[]
+    ? number extends T["length"] ? T : { -readonly [K in keyof T & `${number}`]: MembersWritten<T[K]> } & { readonly length: T["length"] } & ReadonlyArray<T[number]>
+    : T extends object ? { -readonly [K in keyof T]: MembersWritten<T[K]> } : T;
+
+/** A value as a system writing it holds it: an array of numbers or structs with its elements writable, any other as declared. */
 type Written<T> = T extends readonly unknown[]
-    ? number extends T["length"] ? [T[number]] extends [Entity] ? T : [T[number]] extends [number] ? ElementsWritten<T[number]> : T : T
+    ? number extends T["length"] ? IsStructArray<T> extends true ? [T[number]] extends [number] ? ElementsWritten<T[number]> : ElementsWritten<MembersWritten<T[number]>> : T : T
     : T;
 
 /** `Read` values are read-only, `Write` values writable, arrays of numbers element by element. */

@@ -1,5 +1,6 @@
 // © 2026 Adobe. MIT License. See /LICENSE for details.
-import { arraysIn, reductionsIn, registeredArraysIn, registeredReductionsIn, registeredSharedIn, sharedIn, type AugmentationHost } from './augmentations.js';
+import { declaredArrayKinds, reductionsIn, type ArrayKind, registeredArraysIn, registeredReductionsIn, registeredSharedIn, sharedIn, type AugmentationHost } from './augmentations.js';
+import { moduleOf } from './type-schemas.js';
 import { estreeOf } from './estree.js';
 import { describeSystems, type DescribedSystem } from './describe.js';
 import { describeFailure } from './failure.js';
@@ -196,13 +197,13 @@ export const createMemoryCompiler = (host: MemoryHost): MemoryCompiler => {
         return registeredSharedIn(parse(code, { lang }, file));
     };
 
-    const noArrays: ReadonlySet<string> = new Set();
-    /** The components and resources a file declares arrays of numbers, as the plugin reads them (`arraysOfFile` in `plugin.ts`). */
-    const arrays = (file: string): ReadonlySet<string> => {
+    const noArrays: ReadonlyMap<string, ArrayKind> = new Map();
+    /** The components and resources a file declares arrays of structs or numbers, as the plugin reads them (`arraysOfFile` in `plugin.ts`). */
+    const arrays = async (file: string): Promise<ReadonlyMap<string, ArrayKind>> => {
         const lang = languageOf(file);
         const code = files.get(file);
         if (lang === null || code === undefined) return noArrays;
-        if (lang !== "js") return code.includes("declare module") ? arraysIn(parse(code, { lang }, file)) : noArrays;
+        if (lang !== "js") return declaredArrayKinds(moduleOf(file, code, typeHost.parse(code, file)), typeHost);
         return code.includes("array") ? registeredArraysIn(parse(code, { lang }, file)) : noArrays;
     };
 

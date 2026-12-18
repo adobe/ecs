@@ -23,25 +23,27 @@ type ResourceShape = Shape & {
     readonly called: number[];
 };
 
-/** Whether a schema is a variable-length array of numbers, or one or `null`, which a system holds as a typed array. */
-const isNumberArray = (schema: Schema): boolean => {
-    if ("anyOf" in schema) return schema.anyOf.some(isNumberArray) && schema.anyOf.every(member => isNumberArray(member) || ("type" in member && member.type === "null"));
-    if (!("type" in schema) || schema.type !== "array" || (schema.minItems !== undefined && schema.minItems === schema.maxItems)) return false;
-    const { items } = schema;
-    return "type" in items && (items.type === "number" || (items.type === "integer" && !("format" in items)));
+/**
+ * Whether a schema is a variable-length array, or one or `null`, which a system may hold as a view: a typed array of
+ * numbers, or an array of structs.
+ */
+const isVariableArray = (schema: Schema): boolean => {
+    if ("anyOf" in schema) return schema.anyOf.some(isVariableArray) && schema.anyOf.every(member => isVariableArray(member) || ("type" in member && member.type === "null"));
+    return "type" in schema && schema.type === "array" && !(schema.minItems !== undefined && schema.minItems === schema.maxItems);
 };
 
-/** Whether a value is a typed array of numbers. */
-const isElements = (value: unknown): value is ArrayLike<number> => ArrayBuffer.isView(value) && "length" in value;
+/** Whether a value is a view of an array's elements, iterated as copies: anything iterable but an array or a string. */
+const isElements = (value: unknown): value is Iterable<unknown> =>
+    typeof value === "object" && value !== null && !Array.isArray(value) && Symbol.iterator in value;
 
 /** By world, its resources' shapes, kept for its life, so their systems register in it once. */
 const shapes = new WeakMap<WorldState, Map<Resource.Key, ResourceShape>>();
 
 const createShape = (state: WorldState, byKey: Map<Resource.Key, ResourceShape>, key: Resource.Key): ResourceShape => {
     const entry = createEntry<unknown>(undefined);
-    // An array of numbers is its system's view of its elements, so what's observed is a copy.
+    // An array of numbers or structs is its system's view of its elements, so what's observed is a copy.
     const type = Resource.declarations().get(key)?.type;
-    const valueOf = type !== undefined && isNumberArray(type)
+    const valueOf = type !== undefined && isVariableArray(type)
         ? (value: unknown): unknown => isElements(value) ? Array.from(value) : value
         : (value: unknown): unknown => value;
     const label = `Observe.resource(${key.description ?? "?"})`;

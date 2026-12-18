@@ -38,11 +38,14 @@ const assignsName = (node: Node, name: string): boolean => {
 };
 
 /** The array of numbers `node` names, compiled where it's read, or null for anything else or what would emit statements. */
-const arrayOfNode = (node: Node, scope: Scope): ArraySource | null => {
+const arrayOfNode = (node: Node, scope: Scope): ArraySource | null => arrayValueOf(node, scope)?.array ?? null;
+
+/** The array of structs or numbers `node` names, as `arrayOfNode` finds it, with whether it's of structs. */
+const arrayValueOf = (node: Node, scope: Scope): { readonly array: ArraySource; readonly structs: boolean } | null => {
     try {
         const out: Out = [];
         const value = scope.unit.expression(node, scope, out);
-        return value.kind === "array" && out.length === 0 ? value.array : null;
+        return value.kind === "array" && out.length === 0 ? { array: value.array, structs: value.structs } : null;
     } catch (error) {
         if (failureOf(error) !== undefined) return null;
         throw error;
@@ -144,7 +147,7 @@ const int32Step = (item: Out[number], counter: number): Out[number] => typeof it
  * `for (const x of a)` over an array of numbers: a loop over its indexes, each element read without a check, as every
  * index below its length is one of its indexes.
  */
-const forOf = (node: ForOfStatement, array: ArraySource, scope: Scope, out: Out): void => {
+const forOf = (node: ForOfStatement, array: ArraySource, structs: boolean, scope: Scope, out: Out): void => {
     const unit = scope.unit;
     const { left } = node;
     if (left.type !== "VariableDeclaration" || left.declarations.length !== 1 || (left.kind !== "const" && left.kind !== "let")) return fail(left, "for…of declares one const or let");
@@ -159,7 +162,7 @@ const forOf = (node: ForOfStatement, array: ArraySource, scope: Scope, out: Out)
     const inner = childScope(outer, { exit, next });
     const [declarator] = left.declarations;
     if (declarator === undefined) return fail(left, "for…of declares one const or let");
-    bind(declarator.id, scalarValue({ kind: "arrayElement", array, element: local(index), checked: false }), left.kind, inner, body);
+    bind(declarator.id, structs ? { kind: "arrayItem", array, element: local(index), checked: false, path: [] } : scalarValue({ kind: "arrayElement", array, element: local(index), checked: false, path: [] }), left.kind, inner, body);
     statement(node.body, inner, body);
     out.push({
         kind: "block", label: exit, body: [{
@@ -271,8 +274,8 @@ export const statement = (node: Node, scope: Scope, out: Out): void => {
         case "ForStatement": case "WhileStatement": case "DoWhileStatement":
             return loop(node, scope, out);
         case "ForOfStatement": {
-            const array = arrayOfNode(node.right, scope);
-            return array === null ? fail(node.right, "for…of goes over an array of numbers in a kernel") : forOf(node, array, scope, out);
+            const found = arrayValueOf(node.right, scope);
+            return found === null ? fail(node.right, "for…of goes over an array of structs or numbers in a kernel") : forOf(node, found.array, found.structs, scope, out);
         }
         case "BreakStatement": case "ContinueStatement":
             if (node.label) return fail(node, "labels are not in the kernel subset");

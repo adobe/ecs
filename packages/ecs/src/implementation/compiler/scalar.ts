@@ -34,6 +34,10 @@ export const scalar = (value: Value, node: Node, scope: Scope): Expression => {
             return fieldRead(scope.unit, value.component, value.path);
         case "snapshot":
             return local(snapshotLeaf(scope.unit, value.snapshot, value.path));
+        // A member of a struct in an array, a leaf at its path, which registering the kernel checks is one.
+        case "arrayItem":
+            if (value.path.length === 0) return fail(node, "a kernel reads a struct of an array by its members");
+            return { kind: "arrayElement", array: value.array, element: value.element, checked: value.checked, path: value.path };
         // A row tests as found, so a unique index's result compares with null as a lookup's does.
         case "indexed":
             return { kind: "rowFound", row: value.first, lookup: value.lookup };

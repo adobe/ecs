@@ -1,6 +1,6 @@
 // © 2026 Adobe. MIT License. See /LICENSE for details.
 import { blockShift, chunkShift, type Program } from '../world/kernel.js';
-import { printArray, printNumber } from './print.js';
+import { printArray, printNumber, structLeaf } from './print.js';
 import type { Unit } from './unit.js';
 
 /** A leaf a lookup by entity reads, `v${index}` in the code: its read and path. */
@@ -41,7 +41,11 @@ export const printProgram = (unit: Unit, program: Program, handleLookups: Readon
             }
             case "resource": return `r${node.index}${node.path.map(key => `[${JSON.stringify(key)}]`).join("")}`;
             case "resourceElement": return `r${node.index}[${expression(node.element)}]`;
-            case "arrayElement": return node.checked ? `(${printArray(node.array)}[${expression(node.element)}] ?? NaN)` : `${printArray(node.array)}[${expression(node.element)}]`;
+            case "arrayElement": {
+                const leaf = structLeaf(unit, node.array, node.path);
+                if (leaf !== null) return node.checked ? `(al${leaf}.read(${printArray(node.array)}, ${expression(node.element)}) ?? NaN)` : `${printArray(node.array)}.views[lw${leaf}][${expression(node.element)} * ls${leaf} + lo${leaf}]`;
+                return node.checked ? `(${printArray(node.array)}[${expression(node.element)}] ?? NaN)` : `${printArray(node.array)}[${expression(node.element)}]`;
+            }
             case "arrayLength": return `${printArray(node.array)}.length`;
             case "args": return `args${node.path.map(key => `[${JSON.stringify(key)}]`).join("")}`;
             case "shared": return `h${node.index}${node.path.map(key => `[${JSON.stringify(key)}]`).join("")}`;
@@ -83,7 +87,12 @@ export const printProgram = (unit: Unit, program: Program, handleLookups: Readon
             case "set": return `${local(node.local)} = ${expression(node.value)};`;
             case "store": return `c${node.column}[x${node.column}] = ${expression(node.value)};`;
             case "resourceStore": return `r${node.index}[${expression(node.element)}] = ${expression(node.value)};`;
-            case "arrayStore": return `${printArray(node.array)}[${expression(node.element)}] = ${expression(node.value)};`;
+            case "arrayStore": {
+                const leaf = structLeaf(unit, node.array, node.path);
+                if (leaf === null) return `${printArray(node.array)}[${expression(node.element)}] = ${expression(node.value)};`;
+                return node.checked ? `al${leaf}.write(${printArray(node.array)}, ${expression(node.element)}, ${expression(node.value)});`
+                    : `${printArray(node.array)}.views[lw${leaf}][${expression(node.element)} * ls${leaf} + lo${leaf}] = ${expression(node.value)};`;
+            }
             case "stamp": {
                 const row = `c${node.column}[x${node.column}] = tick;`;
                 return unit.stampedPerCall.has(node.chunks) ? row : `${row}\nc${node.blocks}[i >> ${blockShift}] = tick;\nc${node.chunks}[i >> ${chunkShift}] = tick;`;

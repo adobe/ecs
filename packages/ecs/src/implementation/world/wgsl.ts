@@ -500,7 +500,7 @@ export const generateWgsl = (
                 return fail(`it uses Math.${name}, which GPU kernels don't support`);
             }
             case "resourceElement": return readArray(expression.index, expression.element);
-            case "arrayElement": case "arrayLength": return fail("it reads an array of numbers, whose records GPU kernels don't read yet");
+            case "arrayElement": case "arrayLength": return fail("it reads an array of structs or numbers, whose records GPU kernels don't read yet");
             case "lane": {
                 const region = regions.get(expression.intrinsic);
                 if (region === undefined) return emit(expression.value);
@@ -546,7 +546,7 @@ export const generateWgsl = (
             }
             case "store": return `${indent}${store(statement.column, emit(statement.value))}`;
             case "resourceStore": return `${indent}${storeArray(statement.index, statement.element, emit(statement.value))}`;
-            case "arrayStore": return fail("it writes an array of numbers, whose records GPU kernels don't read yet");
+            case "arrayStore": return fail("it writes an array of structs or numbers, whose records GPU kernels don't read yet");
             // The CPU stamps the whole column once per dispatch instead.
             case "stamp": return "";
             case "if":

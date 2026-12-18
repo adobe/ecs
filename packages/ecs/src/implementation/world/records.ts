@@ -1,5 +1,6 @@
 // © 2026 Adobe. MIT License. See /LICENSE for details.
-import type { Layout, TypedArray, View, Views } from '../../interface/registry/layout.js';
+import type { Layout, LinearLayout, TypedArray, View, Views } from '../../interface/registry/layout.js';
+import { setStructs, StructArray } from './struct-arrays.js';
 import { coveringBuffer, type Memory } from './memory.js';
 
 // Records in shared memory (design.md, "A string's storage" and "An array's storage"): a string's or an array of
@@ -26,6 +27,10 @@ export type RecordStore = {
     readonly view: (handle: number, element: View) => TypedArray;
     /** A new record holding `values` as elements of `element`'s type, by its handle. */
     readonly writeArray: (values: ArrayLike<number>, element: View) => number;
+    /** A new record of `length` elements laid out as `items`, its bytes left to the caller, by its handle. */
+    readonly allocateStructs: (length: number, items: LinearLayout) => number;
+    /** The array of structs, laid out as `items`, the record `handle` names: kept while its generation is the same on a reader. */
+    readonly structs: (handle: number, items: LinearLayout) => StructArray;
     /** A new record of the same bytes, 0 for 0, for a copy a reader on another thread holds past its row's sync points. */
     readonly copy: (handle: number) => number;
     /** Lets a record go, 0 for none: it's freed at the end of the second sync point from now, when no reader holds it. */
@@ -35,7 +40,7 @@ export type RecordStore = {
 };
 
 /** What a cached record's text or view was made from: its handle's generation at the time. */
-type Cached = { generation: number; text: string; view: TypedArray | null };
+type Cached = { generation: number; text: string; view: TypedArray | StructArray | null };
 
 /** Code units decoded by one call of `String.fromCharCode`, which takes them as arguments. */
 const decodeChunk = 4096;
@@ -107,7 +112,7 @@ const viewOf = (store: Store, buffer: (bytes: number) => ArrayBufferLike) => (ha
     cover(store, buffer, handle * 8 + 8);
     const generation = store.words[word + 1];
     const cached = store.cache.get(handle);
-    if (cached !== undefined && cached.generation === generation && cached.view !== null) return cached.view;
+    if (cached !== undefined && cached.generation === generation && cached.view !== null && !(cached.view instanceof StructArray)) return cached.view;
     const bytes = store.words[word];
     cover(store, buffer, handle * 8 + 8 + bytes);
     const constructor = arrayConstructors[element];
@@ -118,6 +123,24 @@ const viewOf = (store: Store, buffer: (bytes: number) => ArrayBufferLike) => (ha
         cached.view = view;
     }
     return view;
+};
+
+/** A reader's array of structs over a record, made once per record and kept while its generation is the same. */
+const structsOf = (store: Store, buffer: (bytes: number) => ArrayBufferLike) => (handle: number, items: LinearLayout): StructArray => {
+    const word = handle << 1;
+    cover(store, buffer, handle * 8 + 8);
+    const generation = store.words[word + 1];
+    const cached = store.cache.get(handle);
+    if (cached !== undefined && cached.generation === generation && cached.view instanceof StructArray && cached.view.items === items) return cached.view;
+    const bytes = store.words[word];
+    cover(store, buffer, handle * 8 + 8 + bytes);
+    const array = new StructArray(store.units.buffer, handle * 8 + 8, bytes / items.stride, items);
+    if (cached === undefined) store.cache.set(handle, { generation, text: "", view: array });
+    else {
+        cached.generation = generation;
+        cached.view = array;
+    }
+    return array;
 };
 
 const unwritten = (): never => {
@@ -135,6 +158,8 @@ export const createRecordReader = (memory: WebAssembly.Memory): RecordStore => {
         write: unwritten,
         view: viewOf(store, buffer),
         writeArray: unwritten,
+        allocateStructs: unwritten,
+        structs: structsOf(store, buffer),
         copy: unwritten,
         retire: unwritten,
         settle: () => {},
@@ -206,6 +231,8 @@ export const createRecords = (memory: Memory): RecordStore => {
             return handle;
         },
         view,
+        allocateStructs: (length, items) => record(length * items.stride),
+        structs: (handle, items) => new StructArray(buffer(), handle * 8 + 8, store.words[handle << 1] / items.stride, items),
         writeArray: (values, element) => {
             const handle = record(values.length * arrayConstructors[element].BYTES_PER_ELEMENT);
             const target = view(handle, element);
@@ -263,8 +290,14 @@ export const writeString = (column: Column, row: number, value: unknown): void =
 /** What holds arrays of numbers: a column of handles, and its layout, which gives its elements' view. */
 type ArrayColumn = Column & { readonly layout: Layout };
 
-/** The view an array column's elements are, from its layout. */
-const elementOf = (column: ArrayColumn): View => column.layout.kind === "array" ? column.layout.element : "f64";
+/** The view an array of numbers' elements are, from its layout; null for an array of structs. */
+const elementOf = (column: ArrayColumn): View | null => column.layout.kind === "array" ? column.layout.element : "f64";
+
+/** The layout of an array of structs' elements. */
+const itemsOf = (column: ArrayColumn): LinearLayout => {
+    if (column.layout.kind !== "array") throw new Error("A column of arrays has an array's layout.");
+    return column.layout.items;
+};
 
 /**
  * An array column's value at `row`: the typed array the world's thread holds, or on another a view of its record,
@@ -276,7 +309,9 @@ export const readArray = (column: ArrayColumn, row: number): unknown => {
     const { strings } = column;
     if (strings === null) throw new Error("An array column has no records to read.");
     const handle = column.views.u32[row];
-    return handle === 0 ? null : strings.view(handle, elementOf(column));
+    if (handle === 0) return null;
+    const element = elementOf(column);
+    return element === null ? strings.structs(handle, itemsOf(column)) : strings.view(handle, element);
 };
 
 /** Whether a value is array-like: a typed array or an array. */
@@ -307,6 +342,10 @@ export const writeArray = (column: ArrayColumn, row: number, value: unknown): vo
         column.views.u32[row] = 0;
         return;
     }
+    if (old instanceof StructArray && old.length === value.length) {
+        if (!Object.is(old, value)) setStructs(old, value);
+        return;
+    }
     if (old !== null && old !== undefined && isArrayLike(old) && old.length === value.length && ArrayBuffer.isView(old)) {
         if (old !== value) Reflect.apply(Reflect.get(old, "set"), old, [value]);
         return;
@@ -314,6 +353,21 @@ export const writeArray = (column: ArrayColumn, row: number, value: unknown): vo
     // Kernels index elements with 32-bit integers.
     if (value.length >= 2 ** 31) throw new Error(`An array of numbers holds fewer than 2^31 elements, not ${value.length}.`);
     const element = elementOf(column);
+    if (element === null) {
+        const items = itemsOf(column);
+        let array: StructArray;
+        if (strings === null) array = new StructArray(new ArrayBuffer(value.length * items.stride), 0, value.length, items);
+        else {
+            const previous = column.views.u32[row];
+            const handle = strings.allocateStructs(value.length, items);
+            column.views.u32[row] = handle;
+            array = strings.structs(handle, items);
+            strings.retire(previous);
+        }
+        setStructs(array, value);
+        column.values[row] = array;
+        return;
+    }
     if (strings === null) {
         column.values[row] = ownArray(value, element);
         return;
@@ -326,8 +380,8 @@ export const writeArray = (column: ArrayColumn, row: number, value: unknown): vo
     strings.retire(previous);
 };
 
-/** A copy of an array of numbers' typed array as an array, `null` as it is: what a value outside a system is. */
-export const copyArray = (value: unknown): unknown => ArrayBuffer.isView(value) && isArrayLike(value) ? Array.from(value) : value;
+/** A copy of an array of numbers' typed array or of an array of structs as an array, of plain objects, `null` as it is: what a value outside a system is. */
+export const copyArray = (value: unknown): unknown => value instanceof StructArray ? value.toArray() : ArrayBuffer.isView(value) && isArrayLike(value) ? Array.from(value) : value;
 
 /** Archetypes as records are kept for them: their storages, each row's value and handle. */
 type Held = { readonly count: number; readonly storages: readonly (Column & { readonly layout: Layout })[] };

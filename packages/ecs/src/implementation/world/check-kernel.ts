@@ -68,6 +68,14 @@ export const kernelMismatch = (leaf: Leaf, description: KernelDescription): stri
         if (layout !== null && layout.kind !== "linear") return `"${labelOf(column.component)}" isn't stored in linear memory.`;
         if (!hasLeaf(layout, column.path)) return `"${labelOf(column.component)}" has no scalar at [${column.path.join(", ")}]; destructure tuples and structs or index their fields.`;
     }
+    for (const { column, path } of description.arrayLeaves ?? []) {
+        const array = description.columns[column];
+        if (array?.kind !== "array") return "reads a leaf of a column that isn't an array; rebuild.";
+        const layout = layoutOfKey(array.component);
+        if (layout !== null && (layout.kind !== "array" || !layout.items.leaves.some(leaf => samePath(leaf.path, path)))) {
+            return `"${labelOf(array.component)}"'s elements have no scalar at [${path.join(", ")}]; read and write their members by name and literal index.`;
+        }
+    }
     for (const shape of description.shapes) {
         if (!written.has(shape.component)) return `writes "${labelOf(shape.component)}", which isn't in its components' write.`;
         if (!exactly(layoutOfKey(shape.component), shape.leaves)) return `a whole-value write of "${labelOf(shape.component)}" doesn't match its schema.`;

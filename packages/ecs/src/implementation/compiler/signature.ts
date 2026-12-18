@@ -4,6 +4,7 @@ import type { Reduction } from '../../interface/resource/reduction.js';
 import { isReduction, reductionOperators } from '../../interface/registry/reduction.js';
 import { fail } from './failure.js';
 import type { Lists } from './lists.js';
+import type { ArrayKind } from './augmentations.js';
 import type { ModuleScope } from './module-scope.js';
 
 /**
@@ -49,8 +50,8 @@ export type Signature = {
     readonly ordered: boolean;
     /** Whether it filters on `added` or `changed` components, or on changed resources. */
     readonly filtered: boolean;
-    /** The components and resources it names that are arrays of numbers, whose elements it reads and writes in place. */
-    readonly arrays: ReadonlySet<string>;
+    /** The components and resources it names that are arrays of structs or numbers, whose elements it reads and writes in place, by kind. */
+    readonly arrays: ReadonlyMap<string, ArrayKind>;
 };
 
 const entry = <T>(name: string, value: T): readonly [string, T] => [name, value];
@@ -243,10 +244,13 @@ export const signature = (declaration: ObjectExpression, module: ModuleScope, li
     const looked = [...lookups.flatMap(lookup => lookup.read), ...up?.read ?? []].find(lists.shared);
     if (looked !== undefined) fail(declaration, `${looked} is shared, which a kernel reads only of its own rows, not through a lookup or up; run the system as written`);
     if (up !== null && ordered) fail(declaration, "a kernel can't use both up and order, which both decide the order of its rows");
-    const arrays = new Set([...components.get("read") ?? [], ...write, ...resources].filter(lists.array));
-    const optionalArray = [...arrays].find(key => components?.get("optional")?.includes(key) === true);
+    const arrays = new Map([...components.get("read") ?? [], ...write, ...resources].flatMap(key => {
+        const kind = lists.array(key);
+        return kind === undefined ? [] : [[key, kind] as const];
+    }));
+    const optionalArray = [...arrays.keys()].find(key => components?.get("optional")?.includes(key) === true);
     if (optionalArray !== undefined) fail(declaration, `${optionalArray} is an array of numbers and optional, which kernels don't read yet; list it in with, or run the system as written`);
-    const lookedArray = [...lookups.flatMap(lookup => lookup.read), ...up?.read ?? []].find(lists.array);
+    const lookedArray = [...lookups.flatMap(lookup => lookup.read), ...up?.read ?? []].find(key => lists.array(key) !== undefined);
     if (lookedArray !== undefined) fail(declaration, `${lookedArray} is an array of numbers, which a kernel reads only of its own rows and resources, not through a lookup or up; run the system as written`);
     if (arrays.size > 0 && (components.get("optional")?.length ?? 0) > 0) fail(declaration, "a kernel reading an array of numbers has no optional components yet: list them in with, or run the system as written");
     return { arrays, read: new Set(components.get("read")), write: new Set(write), has: new Set(components.get("with")), optional: new Set(components.get("optional")), shared, resources, reduced, lookups, up, ordered, filtered: changedResources.length > 0 || rowFiltered };

@@ -155,8 +155,9 @@ row[order] = values[at + 1];`);
         const compiled = await compile(`const values = row[bodies];
 for (let i = 0; i < values.length; i++) { values[i].mass = values[i].position[2] * 2; values[i].resting = true; }
 values[row[order]].mass = 1;`, "bodies, order");
-        // JS: the leaf's view of each row's array, at `i` times its stride plus its offset.
-        expect(compiled.js).toMatch(/al\d+\[i_\d+ \* \d+ \+ \d+\] = \(ar\d+\[i_\d+ \* \d+ \+ \d+\] \* 2\);/);
+        // JS: the leaf's view of each row's array, at `i` times its stride plus its offset; the unproven index through its leaf, which checks it.
+        expect(compiled.js).toMatch(/a\d+\[i\]\.views\[lw\d+\]\[i_\d+ \* ls\d+ \+ lo\d+\] = \(a\d+\[i\]\.views\[lw\d+\]\[i_\d+ \* ls\d+ \+ lo\d+\] \* 2\);/);
+        expect(compiled.js).toMatch(/al\d+\.write\(a\d+\[i\], c\d+\[x\d+\], 1\);/);
         expect(count(compiled.js, /c\d+\[x\d+\] = tick;/g)).toBe(1);
         const text = wat(compiled);
         // A store of the mass, of `resting` and of the mass at the row's order; a load of the position's z.

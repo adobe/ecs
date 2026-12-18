@@ -1,4 +1,5 @@
 // © 2026 Adobe. MIT License. See /LICENSE for details.
+import type { ArrayKind } from './augmentations.js';
 import type { ArrayExpression, Expression, Node } from 'estree';
 import { children } from './estree.js';
 import { resolveBinding, resolveExport, type Link, type Resolved } from './link.js';
@@ -44,8 +45,8 @@ export type Lists = {
     readonly key: (name: string, module: Module) => string | { readonly error: string };
     /** The keys the kernel names that its module doesn't bind, which its compiled module imports. */
     readonly imports: () => readonly KeyImport[];
-    /** Whether a key the kernel names is an array of numbers, as its declaration's module says. */
-    readonly array: (name: string) => boolean;
+    /** The kind of array a key the kernel names is, as its declaration's module says; undefined for any other key. */
+    readonly array: (name: string) => ArrayKind | undefined;
     /** Whether the component the kernel's module names `name` is declared `shared`, read through the build from the module declaring it. */
     readonly shared: (name: string) => boolean;
     /**
@@ -339,11 +340,11 @@ export const createLists = (kernel: Module, link: Link | null, nodes: readonly N
         }
         return result;
     };
-    const array = (name: string): boolean => {
+    const array = (name: string): ArrayKind | undefined => {
         const identity = identityOf(name);
-        if (identity === null) return false;
+        if (identity === null) return undefined;
         const [file = "", defined = ""] = identity.split("\0");
-        return link?.arrayOf?.(file, defined) === true;
+        return link?.arrayOf?.(file, defined);
     };
     return { names, component, key, query, imports: () => [...imported.values()], reduction, shared, array };
 };

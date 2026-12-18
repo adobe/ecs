@@ -1,4 +1,5 @@
 // © 2026 Adobe. MIT License. See /LICENSE for details.
+import { itemsOf } from '../world/wasm-runtime.js';
 import type { Expression, Node, ObjectExpression, Program as Estree, SimpleCallExpression, SpreadElement } from 'estree';
 import { arrayConstructorNames, layoutOf, samePath, type Layout } from '../../interface/registry/layout.js';
 import type { Schema } from '../../interface/schema/schema.js';
@@ -283,7 +284,9 @@ export const describeSystems = async (sites: TransformedSites, format: (code: st
                 if (layout === undefined) return { registration: elsewhere(key) };
                 if (typeof layout === "string") return { none: layout };
                 if (layout.kind !== "array") return { none: `it reads ${key} as an array of numbers, which it isn't` };
-                columns.push({ view: "u32", stride: 4, offset: 0, boolean: false, component: idOf(key), element: layout.element });
+                columns.push(layout.element !== null
+                    ? { view: "u32", stride: 4, offset: 0, boolean: false, component: idOf(key), element: layout.element }
+                    : { view: "u32", stride: 4, offset: 0, boolean: false, component: idOf(key), items: itemsOf(layout.items) });
                 continue;
             }
             if (kind !== "field") {
@@ -376,7 +379,7 @@ export const describeSystems = async (sites: TransformedSites, format: (code: st
     const arraysOf = (explanation: KernelExplanation) => (resource: number) => {
         const layout = layoutNamed(explanation.signature.resources[resource] ?? "");
         // An array of numbers' length is its view's, read at each call.
-        if (typeof layout === "object" && layout.kind === "array") return { name: arrayConstructorNames[layout.element], length: 0 };
+        if (typeof layout === "object" && layout.kind === "array") return layout.element === null ? null : { name: arrayConstructorNames[layout.element], length: 0 };
         return typeof layout === "object" && layout.kind === "linear" ? layout.array ?? null : null;
     };
 

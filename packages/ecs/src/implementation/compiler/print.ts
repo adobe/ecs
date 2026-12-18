@@ -15,6 +15,16 @@ const printPath = (path: Path): string => path.map(item => `[${JSON.stringify(it
 /** The presence of the optional component the key at `key` names. */
 const presenceOf = (unit: Unit, key: number): Expression => presence(unit, unit.keys[key] ?? "");
 
+/** The index in `arrayLeaves` of a leaf of a row's array of structs, listed once; null for an array of numbers. */
+export const structLeaf = (unit: Unit, array: ArraySource, path: readonly (number | string)[]): number | null => {
+    if (array.kind !== "column" || !unit.structColumns.has(array.column)) return null;
+    const text = JSON.stringify({ column: array.column, path });
+    const index = unit.arrayLeaves.indexOf(text);
+    if (index >= 0) return index;
+    unit.arrayLeaves.push(text);
+    return unit.arrayLeaves.length - 1;
+};
+
 /** An array of numbers in a JS kernel: the row's typed array, by the row's index, or a resource's. */
 export const printArray = (array: ArraySource): string => array.kind === "column" ? `a${array.column}[i]` : `r${array.index}`;
 
@@ -50,6 +60,13 @@ export const printExpression = (unit: Unit, expression: Expression, observed: bo
         case "resourceElement": return `r${expression.index}[${print(expression.element)}]`;
         // A checked read past the end is NaN, as WASM reads it; a proven one reads the element alone.
         case "arrayElement": {
+            const leaf = structLeaf(unit, expression.array, expression.path);
+            if (leaf !== null) {
+                // A checked leaf reads through its leaf, NaN past the end; a proven one, its view at the element's offset.
+                if (expression.checked) return `(al${leaf}.read(${printArray(expression.array)}, ${print(expression.element)}) ?? NaN)`;
+                const read = `${printArray(expression.array)}.views[lw${leaf}][${print(expression.element)} * ls${leaf} + lo${leaf}]`;
+                return observed ? `(lb${leaf} ? ${read} !== 0 : ${read})` : read;
+            }
             const read = `${printArray(expression.array)}[${print(expression.element)}]`;
             return expression.checked ? `(${read} ?? NaN)` : read;
         }
@@ -99,7 +116,13 @@ const printStatement = (unit: Unit, statement: Statement, labels: Labels): strin
         }
         case "resourceStore": return `r${statement.index}[${value(statement.element)}] = ${value(statement.value)};`;
         // A typed array drops a write past its end.
-        case "arrayStore": return `${printArray(statement.array)}[${value(statement.element)}] = ${value(statement.value)};`;
+        case "arrayStore": {
+            const leaf = structLeaf(unit, statement.array, statement.path);
+            if (leaf === null) return `${printArray(statement.array)}[${value(statement.element)}] = ${value(statement.value)};`;
+            // A checked leaf writes through its leaf, which drops a write past the end.
+            if (statement.checked) return `al${leaf}.write(${printArray(statement.array)}, ${value(statement.element)}, ${value(statement.value)});`;
+            return `${printArray(statement.array)}.views[lw${leaf}][${value(statement.element)} * ls${leaf} + lo${leaf}] = ${value(statement.value)};`;
+        }
         case "stamp": {
             const row = `c${statement.column}[x${statement.column}] = tick;`;
             return unit.stampedPerCall.has(statement.chunks) ? row : `${row}\nc${statement.blocks}[i >> ${blockShift}] = tick;\nc${statement.chunks}[i >> ${chunkShift}] = tick;`;

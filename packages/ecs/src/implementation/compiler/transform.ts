@@ -13,6 +13,7 @@ import { despawnSites, listSites, spawnSites } from './spawns.js';
 import { kernelOf, type KernelRequest } from './signature.js';
 import { usedBy, type Used } from './body-access.js';
 import { arrayUsesOf, escapeRewrites, mapFunction, sliceWith, type Rewrite } from './number-arrays.js';
+import type { ArrayKind } from './augmentations.js';
 import { checkPredicate, predicatesOf } from './predicates.js';
 import { accessText, followsAll, inOrder, resolvedDeclaration, unrequired, type QueryKeys } from './inferred.js';
 import { neverReachesCommands } from './terminal.js';
@@ -194,7 +195,8 @@ type KernelSite = { readonly node: SimpleCallExpression; readonly declaration: O
  * The module's `System.create` calls that compile to kernels, required or, when `automatic`, tried: at module scope,
  * with an inline body. Throws for a required one elsewhere or without one; a tried one there runs as written.
  */
-const kernelSites = (program: Program, locals: ReadonlyMap<string, "System">, automatic: boolean, module: Module, queries: QueryKeys, isArray: (key: string) => boolean): readonly KernelSite[] => {
+const kernelSites = (program: Program, locals: ReadonlyMap<string, "System">, automatic: boolean, module: Module, queries: QueryKeys, arrayKind: (key: string) => ArrayKind | undefined): readonly KernelSite[] => {
+    const isArray = (key: string): boolean => arrayKind(key) !== undefined;
     const sites: KernelSite[] = [];
     const visit = (node: Node, nested: boolean): void => {
         if (node.type === "CallExpression" && createdBy(node, locals) === "system") {
@@ -208,7 +210,7 @@ const kernelSites = (program: Program, locals: ReadonlyMap<string, "System">, au
                 if (!nested && inline && (request.required || automatic)) {
                     const positions = positionsOf("system", declaration);
                     // What it writes of arrays of numbers' elements, through consts and functions too, it writes.
-                    const elements = readsArrays(body, isArray) ? arrayUsesOf(body, positions, module.bindings, isArray, { map: "" }) : null;
+                    const elements = readsArrays(body, isArray) ? arrayUsesOf(body, positions, module.bindings, arrayKind, unwritten) : null;
                     const used = withElementWrites(inOrder(usedBy(declaration, body, module.bindings, positions), declaration, queries), elements);
                     requireRequired(used, declaration, body, queries);
                     // A kernel compiles from what its body uses, so the build must see every use.
@@ -266,6 +268,7 @@ export const transformKernels = async (
         reductionOf: linker.reductionOf,
         sharedOf: linker.sharedOf,
         arrayOf: linker.arrayOf,
+        loadArrays: linker.loadArrays,
         packages: linker.packages,
     };
     const attach = uniqueName(code, "attachKernel$");
@@ -279,13 +282,17 @@ export const transformKernels = async (
     const archetypeName = uniqueName(code, "archetype$");
     const copyName = uniqueName(code, "copyArray$");
     const mapName = uniqueName(code, "mapArray$");
+    /** The functions of the sites of structs' members in arrays, and how many there are. */
+    const arraySites: string[] = [];
+    let sites = 0;
     let mapping = false;
     /** Rewrites keeping bodies' arrays of numbers inside their runs (`number-arrays.ts`). */
     const arrayRewrites: Rewrite[] = [];
     const sliced = sliceWith(code, arrayRewrites);
     /** The keys, as written, that name arrays of numbers. */
-    let arrayKeys: ReadonlySet<string> = new Set();
+    let arrayKeys: ReadonlyMap<string, ArrayKind> = new Map();
     const isArray = (key: string): boolean => arrayKeys.has(key);
+    const arrayKind = (key: string): ArrayKind | undefined => arrayKeys.get(key);
     let indexing = false;
     let looking = false;
     let terminals = false;
@@ -314,7 +321,8 @@ export const transformKernels = async (
      */
     const arraysIn = (used: Used, created: Created, declared: ObjectExpression, body: Node, positions: { readonly row: number; readonly context: number }): Used => {
         if (arrayKeys.size === 0) return used;
-        const uses = arrayUsesOf(body, positions, module.bindings, isArray, { map: mapName });
+        const uses = arrayUsesOf(body, positions, module.bindings, arrayKind, { map: mapName, copy: copyName, site: base => `${base}${sites++}` });
+        arraySites.push(...uses.sites);
         mapping = mapping || uses.maps;
         const reading = created !== "system" || declaresTrue(declared, "readonly");
         const written = [...uses.row, ...uses.resources];
@@ -456,7 +464,7 @@ export const transformKernels = async (
         await checkPredicates(program, module, locals, link, whereReads);
         queries = await readQueries(program, module, locals, link);
         arrayKeys = await readArrayKeys(program, module, locals, link);
-        for (const { node, declaration, body, request, used } of kernelSites(program, locals, automatic, module, queryKeys, isArray)) {
+        for (const { node, declaration, body, request, used } of kernelSites(program, locals, automatic, module, queryKeys, arrayKind)) {
             let kernel: CompiledKernel;
             try {
                 kernel = await compileLinked(resolvedDeclaration(declaration, used), body, module, request, link, packages);
@@ -482,7 +490,7 @@ export const transformKernels = async (
                 compile: async (declaration, body, target) => {
                     try {
                         const positions = positionsOf("system", declaration);
-                        const elements = readsArrays(body, isArray) ? arrayUsesOf(body, positions, module.bindings, isArray, { map: "" }) : null;
+                        const elements = readsArrays(body, isArray) ? arrayUsesOf(body, positions, module.bindings, arrayKind, unwritten) : null;
                         const used = withElementWrites(inOrder(usedBy(declaration, body, module.bindings, positions), declaration, queryKeys), elements);
                         if (!followsAll(used, declaration)) return fail(body, "a kernel's body indexes its row and context by key directly, or destructures them by key, so the build sees what it reads and writes; it can't pass them on, alias or spread them");
                         return await compileLinked(resolvedDeclaration(declaration, used), body, module, { target, required: true }, link, packages);
@@ -503,8 +511,8 @@ export const transformKernels = async (
     for (const rewrite of arrayRewrites) {
         const inEdit = edits.some(edit => edit.start < edit.end && edit.start <= rewrite.start && rewrite.end <= edit.end);
         const inRewrite = arrayRewrites.some(other => other !== rewrite && other.start <= rewrite.start && rewrite.end <= other.end
-            && (other.start < rewrite.start || rewrite.end < other.end || arrayRewrites.indexOf(other) < arrayRewrites.indexOf(rewrite)));
-        if (!inEdit && !inRewrite) edits.push({ start: rewrite.start, end: rewrite.end, text: rewrite.text(sliced) });
+            && (other.start < rewrite.start || rewrite.end < other.end || arrayRewrites.indexOf(rewrite) < arrayRewrites.indexOf(other)));
+        if (!inEdit && !inRewrite) edits.push({ start: rewrite.start, end: rewrite.end, text: sliced(rewrite.start, rewrite.end) });
     }
     if (edits.length === 0) return null;
     let result = code;
@@ -521,7 +529,8 @@ export const transformKernels = async (
     const giving = accessing ? [`function ${accessName}(made, uses) { const key = Symbol.for(${JSON.stringify(accessName$)}); const map = globalThis[key] || (globalThis[key] = new WeakMap()); if (!map.has(made)) map.set(made, uses); return made; }`] : [];
     const indexed = indexing ? [archetypeFunction(archetypeName)] : [];
     const copying = [
-        ...arrayRewrites.length > 0 ? [`function ${copyName}(value) { return ArrayBuffer.isView(value) ? Array.from(value) : value; }`] : [],
+        ...arrayRewrites.length > 0 ? [`function ${copyName}(value) { return ArrayBuffer.isView(value) ? Array.from(value) : typeof value?.toArray === "function" ? value.toArray() : value; }`] : [],
+        ...arraySites,
         ...mapping ? [mapFunction(mapName)] : [],
     ];
     return { code: [...imports, result, ...prepared, ...marking, ...giving, ...indexed, ...copying].join("\n"), kernels, dependencies: [...dependencies], warnings };
@@ -536,6 +545,9 @@ const computedKeys = (node: Node, found: Map<string, Node>): void => {
     }
     for (const child of children(node)) computedKeys(child, found);
 };
+
+/** Names for rewrites that are read for what they find, never written into the module. */
+const unwritten = { map: "", copy: "", site: (base: string): string => base };
 
 /** What a body uses, with the arrays of numbers whose elements it may write as changed inside their values. */
 const withElementWrites = (used: Used, uses: { readonly row: ReadonlySet<string>; readonly resources: ReadonlySet<string> } | null): Used => {
@@ -556,8 +568,8 @@ const readsArrays = (body: Node, isArray: (key: string) => boolean): boolean => 
  * The keys, as written in the module's systems' bodies, that name arrays of numbers, as their declarations' modules
  * declare them. Loads what they import as reading reaches it.
  */
-const readArrayKeys = async (program: Program, module: Module, locals: ReadonlyMap<string, "System">, link: Link | null): Promise<ReadonlySet<string>> => {
-    const arrays = new Set<string>();
+const readArrayKeys = async (program: Program, module: Module, locals: ReadonlyMap<string, "System">, link: Link | null): Promise<ReadonlyMap<string, ArrayKind>> => {
+    const arrays = new Map<string, ArrayKind>();
     if (link === null || link.arrayOf === undefined) return arrays;
     const candidates = new Map<string, Node>();
     const collect = (node: Node): void => {
@@ -573,7 +585,9 @@ const readArrayKeys = async (program: Program, module: Module, locals: ReadonlyM
                 const definition = keyDefinitionOf(node, module, link);
                 if (definition !== null) {
                     const [file = "", binding = ""] = definition.split("\0");
-                    if (link.arrayOf(file, binding)) arrays.add(name);
+                    await link.loadArrays?.(file);
+                    const kind = link.arrayOf(file, binding);
+                    if (kind !== undefined) arrays.set(name, kind);
                 }
                 break;
             } catch (error) {

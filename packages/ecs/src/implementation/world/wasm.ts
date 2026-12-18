@@ -33,7 +33,7 @@ const op = {
     i32Eqz: 0x45, i32GeS: 0x4e,
     i64Eq: 0x51, i64Ne: 0x52, i64LtS: 0x53, i64GtS: 0x55, i64LeS: 0x57, i64GeS: 0x59,
     f64Eq: 0x61, f64Ne: 0x62, f64Lt: 0x63, f64Gt: 0x64, f64Le: 0x65, f64Ge: 0x66,
-    i32Eq: 0x46, i32LtS: 0x48, i32LeS: 0x4c, i32Clz: 0x67, i32Ctz: 0x68, i32Popcnt: 0x69, i32Add: 0x6a, i32Sub: 0x6b, i32Mul: 0x6c, i32And: 0x71, i32Or: 0x72, i32Xor: 0x73, i32Shl: 0x74, i32ShrS: 0x75, i32ShrU: 0x76,
+    i32Eq: 0x46, i32LtS: 0x48, i32LeS: 0x4c, i32Clz: 0x67, i32Ctz: 0x68, i32Popcnt: 0x69, i32Add: 0x6a, i32Sub: 0x6b, i32Mul: 0x6c, i32DivU: 0x6e, i32And: 0x71, i32Or: 0x72, i32Xor: 0x73, i32Shl: 0x74, i32ShrS: 0x75, i32ShrU: 0x76,
     f64Abs: 0x99, f64Neg: 0x9a, f64Ceil: 0x9b, f64Floor: 0x9c, f64Trunc: 0x9d, f64Sqrt: 0x9f,
     f64Add: 0xa0, f64Sub: 0xa1, f64Mul: 0xa2, f64Div: 0xa3, f64Min: 0xa4, f64Max: 0xa5,
     i64Add: 0x7c, i64Sub: 0x7d, i64Mul: 0x7e, i64ExtendI32S: 0xac, i64ExtendI32U: 0xad, i32RemS: 0x6f, i32RemU: 0x70,
@@ -294,16 +294,22 @@ export const generateWasmOrReason = (
     const viewsOfNames: { readonly [N in keyof TypedArrays]: View } = {
         Float32Array: "f32", Float64Array: "f64", Int32Array: "i32", Uint32Array: "u32", Int8Array: "i8", Uint8Array: "u8", Uint8ClampedArray: "u8", Int16Array: "i16", Uint16Array: "u16",
     };
-    /** The view an array of numbers' elements are stored in. */
-    const arrayElementView = (array: ArraySource): View => {
+    /**
+     * Where a leaf of an array's elements is: its view and its byte offset in an element `stride` bytes long, and
+     * whether it's a boolean. A number of an array of numbers is its whole element, its path `[]`.
+     */
+    const arrayLeafOf = (array: ArraySource, path: readonly (number | string)[]): { readonly view: View; readonly offset: number; readonly stride: number; readonly boolean: boolean } => {
         if (array.kind === "resource") {
             const found = arrays(array.index);
-            if (found === null) throw unsupported("it reads a resource as an array of numbers, which it isn't");
-            return viewsOfNames[found.name];
+            if (found === null || path.length > 0) throw unsupported("it reads a resource as an array of numbers, which it isn't");
+            const view = viewsOfNames[found.name];
+            return { view, offset: 0, stride: bytesOf(view), boolean: false };
         }
-        const element = columns[array.column]?.element;
-        if (element === undefined) throw unsupported("it reads an array of numbers whose column isn't one");
-        return element;
+        const column = columns[array.column];
+        if (column?.element !== undefined && path.length === 0) return { view: column.element, offset: 0, stride: bytesOf(column.element), boolean: false };
+        const leaf = column?.items?.leaves.find(candidate => candidate.path.length === path.length && candidate.path.every((key, k) => key === path[k]));
+        if (column?.items === undefined || leaf === undefined) throw unsupported(`it reads [${path.join(", ")}] of an array's elements, which isn't a leaf of them`);
+        return { view: leaf.view, offset: leaf.offset, stride: column.items.stride, boolean: leaf.boolean };
     };
     /** Whether read `read` of lookup `lookup` is its `changed`, after what it reads. */
     const isChanged = (lookup: number, read: number): boolean => (lookups[lookup]?.watched ?? 0) > 0 && read === lookups[lookup]?.reads;
@@ -345,7 +351,8 @@ export const generateWasmOrReason = (
             case "boolean": return "boolean";
             case "column": return columns[expression.column].boolean ? "boolean" : "number";
             case "resource": case "args": case "shared": return scalarTypes(scalarOfExpression(expression)) ?? "mixed";
-            case "resourceElement": case "arrayElement": case "arrayLength": return "number";
+            case "resourceElement": case "arrayLength": return "number";
+            case "arrayElement": return arrayLeafOf(expression.array, expression.path).boolean ? "boolean" : "number";
             case "local": return localTypes[expression.local] ?? "number";
             case "unary": return expression.operator === "!" ? "boolean" : "number";
             case "binary": return ["<", ">", "<=", ">=", "==", "!=", "===", "!=="].includes(expression.operator) ? "boolean" : "number";
@@ -419,8 +426,8 @@ export const generateWasmOrReason = (
             case "arrayLength": return "i32";
             // An element proven one of its indexes is its integer, where it holds integers.
             case "arrayElement": {
-                const view = arrayElementView(expression.array);
-                return expression.checked || !integerView(view) ? null : isSigned(view) ? "i32" : "u32";
+                const { view, boolean } = arrayLeafOf(expression.array, expression.path);
+                return expression.checked || boolean || !integerView(view) ? null : isSigned(view) ? "i32" : "u32";
             }
             case "local": return integerLocals[expression.local];
             case "unary": return expression.operator === "~" ? "i32" : expression.operator === "+" ? integerKind(expression.operand) : null;
@@ -1498,7 +1505,7 @@ export const generateWasmOrReason = (
                 code.push(op.localGet, ...unsigned(handleLocal(expression.handle, "found")), op.f64ConvertI32U);
                 return;
             case "resourceElement": return emitResourceElement(expression.index, expression.element);
-            case "arrayElement": return emitArrayElement(expression.array, expression.element, expression.checked);
+            case "arrayElement": return emitArrayElement(expression.array, expression.element, expression.checked, expression.path);
             case "arrayLength": arrayLengthOf(expression.array); code.push(op.f64ConvertI32U); return;
             case "lookupLeaf": return emitLookupLeaf(expression.handle, expression.read, expression.path);
             case "lookupHas": return emitLookupHas(expression.handle, expression.read);
@@ -1960,8 +1967,22 @@ export const generateWasmOrReason = (
         if (row !== undefined) return void code.push(op.localGet, ...unsigned(row.length));
         arrayRecord(array.column);
         code.push(op.i32Load, 2, 0);
-        const { align } = elementAccess[arrayNames[arrayElementView(array)]];
-        if (align > 0) code.push(op.i32Const, align, op.i32ShrU);
+        const { stride } = arrayLeafOf(array, columns[array.column]?.element !== undefined ? [] : columns[array.column]?.items?.leaves[0]?.path ?? []);
+        divideBy(stride);
+    };
+    /** Divides the i32 left by a whole number of bytes: a shift for a power of two. */
+    const divideBy = (bytes: number): void => {
+        if ((bytes & (bytes - 1)) === 0) {
+            if (bytes > 1) code.push(op.i32Const, 31 - Math.clz32(bytes), op.i32ShrU);
+        }
+        else code.push(op.i32Const, ...signed(bytes), op.i32DivU);
+    };
+    /** Multiplies the i32 left by a whole number of bytes: a shift for a power of two. */
+    const multiplyBy = (bytes: number): void => {
+        if ((bytes & (bytes - 1)) === 0) {
+            if (bytes > 1) code.push(op.i32Const, 31 - Math.clz32(bytes), op.i32Shl);
+        }
+        else code.push(op.i32Const, ...signed(bytes), op.i32Mul);
     };
     /**
      * Into i32 locals: an element's index, and whether it's one of the array's indexes, an integer from 0 below its
@@ -1990,14 +2011,15 @@ export const generateWasmOrReason = (
         code.push(op.localGet, ...unsigned(position), op.i32Const, 0, op.localGet, ...unsigned(within), op.select, op.localSet, ...unsigned(position));
         return { position, within };
     };
-    /** Leaves the address of an array of numbers' element at the index `index` leaves, an i32. */
-    const arrayAddress = (array: ArraySource, index: () => void): void => {
-        const { align } = elementAccess[arrayNames[arrayElementView(array)]];
+    /** Leaves the address of an array's element at the index `index` leaves, an i32, which a load adds its leaf's offset to. */
+    const arrayAddress = (array: ArraySource, stride: number, index: () => void): void => {
         arrayBase(array);
         index();
-        if (align > 0) code.push(op.i32Const, align, op.i32Shl);
+        multiplyBy(stride);
         code.push(op.i32Add);
     };
+    /** The load or store of a leaf's view, its alignment and its offset as its memory argument. */
+    const memoryOf = (view: View, offset: number): readonly number[] => [elementAccess[arrayNames[view]].align, ...unsigned(offset)];
     /** Leaves, as an i32, an index the compiler proved one of an array's: an integer from 0 below its length, which truncates exactly. */
     const emitProvenIndex = (element: Expression): void => {
         if (integerKind(element) !== null) return emitInteger(element);
@@ -2011,29 +2033,33 @@ export const generateWasmOrReason = (
         else if (view !== "f64") code.push(op.f64ConvertI32U);
     };
     /**
-     * Leaves an array of numbers' element as an f64: without a check where the compiler proved its index one, else NaN
-     * where it isn't, as `undefined` reads in arithmetic.
+     * Leaves a leaf of an array's element as an f64, a boolean's as 0 or 1: without a check where the compiler proved its
+     * index one, else NaN where it isn't, as `undefined` reads in arithmetic.
      */
-    const emitArrayElement = (array: ArraySource, element: Expression, checked: boolean): void => {
-        const view = arrayElementView(array);
-        const { load, align } = elementAccess[arrayNames[view]];
+    const emitArrayElement = (array: ArraySource, element: Expression, checked: boolean, path: readonly (number | string)[]): void => {
+        const { view, offset, stride, boolean } = arrayLeafOf(array, path);
+        const { load } = elementAccess[arrayNames[view]];
+        const loaded = (): void => {
+            code.push(load, ...memoryOf(view, offset));
+            if (boolean) code.push(op.i32Const, 0, op.i32Ne, op.f64ConvertI32U);
+            else elementToNumber(view);
+        };
         if (!checked) {
-            arrayAddress(array, () => emitProvenIndex(element));
-            code.push(load, align, 0);
-            return elementToNumber(view);
+            arrayAddress(array, stride, () => emitProvenIndex(element));
+            return loaded();
         }
         const { position, within } = arrayIndexAt(array, element);
-        arrayAddress(array, () => code.push(op.localGet, ...unsigned(position)));
-        code.push(load, align, 0);
-        elementToNumber(view);
+        arrayAddress(array, stride, () => code.push(op.localGet, ...unsigned(position)));
+        loaded();
         code.push(op.f64Const, ...float64(NaN), op.localGet, ...unsigned(within), op.select);
     };
-    /** Writes an array of numbers' element, converted as its typed array converts it: unchecked where proven one of its indexes, else only where it is one. */
-    const storeArrayElement = (array: ArraySource, element: Expression, value: Expression, checked: boolean): void => {
-        const view = arrayElementView(array);
-        const { store: storeOperation, align } = elementAccess[arrayNames[view]];
+    /** Writes a leaf of an array's element, converted as its view converts it: unchecked where proven one of its indexes, else only where it is one. */
+    const storeArrayElement = (array: ArraySource, element: Expression, value: Expression, checked: boolean, path: readonly (number | string)[]): void => {
+        const { view, offset, stride, boolean } = arrayLeafOf(array, path);
+        const { store: storeOperation } = elementAccess[arrayNames[view]];
         const converted = (): void => {
-            if (view === "f32") {
+            if (boolean) emitCondition(value);
+            else if (view === "f32") {
                 emit(value);
                 code.push(op.f32DemoteF64);
             }
@@ -2041,19 +2067,19 @@ export const generateWasmOrReason = (
             else emitInteger(value);
         };
         if (!checked) {
-            arrayAddress(array, () => emitProvenIndex(element));
+            arrayAddress(array, stride, () => emitProvenIndex(element));
             converted();
-            code.push(storeOperation, align, 0);
+            code.push(storeOperation, ...memoryOf(view, offset));
             return;
         }
         // The value is computed whether it's stored or not, as a body run as written computes it.
-        const stored = scratch(view === "f32" ? f32Type : view === "f64" ? f64Type : i32Type);
+        const stored = scratch(boolean ? i32Type : view === "f32" ? f32Type : view === "f64" ? f64Type : i32Type);
         converted();
         code.push(op.localSet, ...unsigned(stored));
         const { position, within } = arrayIndexAt(array, element);
         code.push(op.localGet, ...unsigned(within), op.if, 0x40);
-        arrayAddress(array, () => code.push(op.localGet, ...unsigned(position)));
-        code.push(op.localGet, ...unsigned(stored), storeOperation, align, 0, op.end);
+        arrayAddress(array, stride, () => code.push(op.localGet, ...unsigned(position)));
+        code.push(op.localGet, ...unsigned(stored), storeOperation, ...memoryOf(view, offset), op.end);
     };
 
     /** Labels from innermost: program blocks and loops count toward IR depths; `if`s and the row block don't. */
@@ -2918,7 +2944,7 @@ export const generateWasmOrReason = (
                 return;
             case "store": return store(current.column, current.value);
             case "resourceStore": return storeResourceElement(current.index, current.element, current.value);
-            case "arrayStore": return storeArrayElement(current.array, current.element, current.value, current.checked);
+            case "arrayStore": return storeArrayElement(current.array, current.element, current.value, current.checked, current.path);
             // A chunk column stays when its row column is muted, for a component held on the GPU.
             case "stamp":
                 if (columns[current.column].muted !== true) store(current.column, "tick");

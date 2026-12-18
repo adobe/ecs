@@ -137,9 +137,10 @@ export namespace Program {
         | { readonly kind: "resourceElement"; readonly index: number; readonly element: Expression }
         /**
          * Element `element` of an array of numbers: NaN where it isn't one of its indexes, as `undefined` reads in
-         * arithmetic. Unless `checked`, the compiler proved it one, and it's read without a check.
+         * arithmetic. Unless `checked`, the compiler proved it one, and it's read without a check. Of an array of
+         * structs, its leaf at `path`; of numbers, `[]`.
          */
-        | { readonly kind: "arrayElement"; readonly array: ArraySource; readonly element: Expression; readonly checked: boolean }
+        | { readonly kind: "arrayElement"; readonly array: ArraySource; readonly element: Expression; readonly checked: boolean; readonly path: Path }
         /** How many elements an array of numbers has, the same for the whole row. */
         | { readonly kind: "arrayLength"; readonly array: ArraySource }
         | { readonly kind: "args"; readonly path: Path }
@@ -197,7 +198,7 @@ export namespace Program {
          * Writes element `element` of an array of numbers, as its typed array converts the value: nothing where it isn't
          * one of its indexes, unchecked where the compiler proved it one.
          */
-        | { readonly kind: "arrayStore"; readonly array: ArraySource; readonly element: Expression; readonly value: Expression; readonly checked: boolean }
+        | { readonly kind: "arrayStore"; readonly array: ArraySource; readonly element: Expression; readonly value: Expression; readonly checked: boolean; readonly path: Path }
         /**
          * `columns[column][row] = tick`, `columns[chunks][row >> chunkShift] = tick` and
          * `columns[blocks][row >> blockShift] = tick`, for a changed column and its chunk and block columns.
@@ -280,6 +281,8 @@ export type KernelDescription = {
     readonly probes?: readonly Probe[];
     /** The scalar leaves bodies read of rows lookups through indexes gave: lookup, `read` index and path. */
     readonly rowLeaves?: readonly (readonly [number, number, Path])[];
+    /** Each leaf of its rows' arrays of structs it reads or writes: its `array` column, an index into `columns`, and its path. */
+    readonly arrayLeaves?: readonly { readonly column: number; readonly path: Path }[];
     /** Whether it reads `up`, and the scalar leaves of the parent's components it reads. */
     readonly up?: boolean;
     readonly upColumns?: readonly Column[];
@@ -311,5 +314,7 @@ export type KernelModule = {
      * Called once per registration. Per column `k`: `booleans[k]` is true when it stores booleans as 0 or 1, so reads convert them;
      * a row's element is at `row * strides[k] + offsets[k]`, in elements of the column's array.
      */
-    readonly create: (booleans: readonly boolean[], strides: readonly number[], offsets: readonly number[], upBooleans?: readonly boolean[], upStrides?: readonly number[], upOffsets?: readonly number[], labels?: readonly string[]) => Kernel;
+    readonly create: (booleans: readonly boolean[], strides: readonly number[], offsets: readonly number[], upBooleans?: readonly boolean[], upStrides?: readonly number[], upOffsets?: readonly number[], labels?: readonly string[],
+        /** By `KernelDescription.arrayLeaves`, how each leaf of an array of structs reads and writes, and its view, stride and offset. */
+        arrayLeaves?: readonly { readonly view?: string; readonly unitStride?: number; readonly unitOffset?: number; readonly boolean?: boolean }[]) => Kernel;
 };

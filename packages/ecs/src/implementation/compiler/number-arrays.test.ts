@@ -52,7 +52,7 @@ describe("arrays of numbers in bodies", () => {
     test("copy one a reading system lets escape into an array, and keep every use inside its run in place", async () => {
         const escaped = await transform(system("(row) => { kept.push(row[weights]); }", "readonly: true, components: { with: [weights] }"));
         expect(escaped).toContain("kept.push(copyArray$(row[weights]))");
-        expect(escaped).toContain("function copyArray$(value) { return ArrayBuffer.isView(value) ? Array.from(value) : value; }");
+        expect(escaped).toContain("function copyArray$(value) { return ArrayBuffer.isView(value) ? Array.from(value) : typeof value?.toArray === \"function\" ? value.toArray() : value; }");
         const returned = await transform(system("({ resources }) => resources[spectrum]", "readonly: true, resources: { read: [spectrum] }"));
         expect(returned).toContain("=> copyArray$(resources[spectrum])");
         const aliased = await transform(system("(row) => { const w = row[weights]; let total = 0; for (const x of w) total += x; kept.push(w, w.length, w[0]); }", "readonly: true, components: { with: [weights] }"));

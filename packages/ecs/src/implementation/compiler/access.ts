@@ -58,9 +58,12 @@ export const access = (value: Value, key: Key, node: Node, scope: Scope, optiona
             if (key.kind === "binding") {
                 if (!signature.read.has(key.name) && !signature.write.has(key.name)) fail(node, `${key.name} is not in components read or write`);
                 // A shared component is the call's archetype's value, which each call takes as a parameter.
-                if (signature.arrays.has(key.name)) {
+                const arrayKind = signature.arrays.get(key.name);
+                if (arrayKind !== undefined) {
                     scope.unit.used.read.add(key.name);
-                    return { kind: "array", array: { kind: "column", column: arrayColumn(scope.unit, key.name) }, component: key.name };
+                    const column = arrayColumn(scope.unit, key.name);
+                    if (arrayKind === "structs") scope.unit.structColumns.add(column);
+                    return { kind: "array", array: { kind: "column", column }, component: key.name, structs: arrayKind === "structs" };
                 }
                 const shared = signature.shared.indexOf(key.name);
                 if (shared >= 0) {
@@ -82,7 +85,10 @@ export const access = (value: Value, key: Key, node: Node, scope: Scope, optiona
             const index = key.kind === "binding" ? signature.resources.indexOf(key.name) : -1;
             if (key.kind !== "binding" || index < 0) return fail(node, `${key.kind === "binding" ? key.name : "resources"} is not in resources read`);
             scope.unit.used.resources.add(key.name);
-            if (signature.arrays.has(key.name)) return { kind: "array", array: { kind: "resource", index }, component: null };
+            const arrayKind = signature.arrays.get(key.name);
+            // Kernels read an array of structs of their rows alone.
+            if (arrayKind === "structs") return fail(node, `${key.name} is an array of structs, which a kernel reads only of its rows yet`);
+            if (arrayKind !== undefined) return { kind: "array", array: { kind: "resource", index }, component: null, structs: false };
             return { kind: "dynamic", expression: { kind: "resource", index, path: [] } };
         }
         case "reducers": {
@@ -143,8 +149,12 @@ export const access = (value: Value, key: Key, node: Node, scope: Scope, optiona
             const index: Expression | null = key.kind === "static" && typeof key.name === "number" ? number(key.name)
                 : key.kind === "value" ? scalar(key.value, node, scope) : null;
             if (index === null) return fail(node, "an array of numbers in a kernel gives its elements, by index, and its length");
-            return scalarValue({ kind: "arrayElement", array: value.array, element: index, checked: !provenIndex(scope, value.array, index) });
+            const checked = !provenIndex(scope, value.array, index);
+            if (value.structs) return { kind: "arrayItem", array: value.array, element: index, checked, path: [] };
+            return scalarValue({ kind: "arrayElement", array: value.array, element: index, checked, path: [] });
         }
+        case "arrayItem":
+            return name === undefined ? fail(node, "a struct's members in an array are indexed by literal elements or field names") : { ...value, path: [...value.path, name] };
         case "tuple":
             return typeof name === "number" && value.items[name] !== undefined
                 ? value.items[name]

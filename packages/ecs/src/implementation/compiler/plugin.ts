@@ -9,11 +9,11 @@ import { describeFailure } from './failure.js';
 import { identify as identifyModule, moduleIdOf, moduleLabelOf, type PackageOf } from './identify.js';
 import { buildId, kernelHash, parseKernelId, serveUrl } from './kernel-id.js';
 import { createLinker, type LinkHost, type Linker } from './link.js';
-import { arraysIn, reductionsIn, registeredArraysIn, registeredReductionsIn, registeredSharedIn, sharedIn, type AugmentationHost } from './augmentations.js';
+import { declaredArrayKinds, reductionsIn, registeredArraysIn, type ArrayKind, registeredReductionsIn, registeredSharedIn, sharedIn, type AugmentationHost } from './augmentations.js';
 import type { InputHost } from './input-schemas.js';
 import { inputPass, mayHaveInput } from './passes.js';
 import { copyForImporter, namespaceCopyOf, nodeCopies, packagePathOf, typesFileOf } from './paths.js';
-import type { TypedProgram } from './type-schemas.js';
+import { moduleOf, type TypedProgram } from './type-schemas.js';
 import { locateThroughMap } from './source-map.js';
 import { inlineKernels, inlinePlaceholder } from './inline-kernels.js';
 import { transformKernels } from './transform.js';
@@ -104,24 +104,52 @@ const sharedOfFile = (file: string): ReadonlySet<string> => {
     return registeredSharedIn(parseTypes(code, { lang }, file));
 };
 
-const noArrays: ReadonlySet<string> = new Set();
+const noArrays: ReadonlyMap<string, ArrayKind> = new Map();
+
+/** The package's own files' syntax as last parsed, which every module reading the package's types shares. */
+const parsed = new Map<string, { readonly code: string; readonly program: TypedProgram }>();
+
+/** How modules' types are read, resolving their imports through `resolved`. */
+const typeHostOf = (resolved: (specifier: string, importer: string) => Promise<Rollup.ResolvedId | null>): InputHost & AugmentationHost => ({
+    parse: (source, path) => {
+        const known = parsed.get(path);
+        if (known !== undefined && known.code === source) return known.program;
+        if (parseTypes === null) throw new Error("The plugin reads types once vite's parser has loaded.");
+        const program = parseTypes(source, { lang: path.endsWith("x") ? "tsx" : "ts" }, path);
+        if (packagePathOf(path) !== null) parsed.set(path, { code: source, program });
+        return program;
+    },
+    resolve: async (specifier, importer) => {
+        const found = await resolved(specifier, importer);
+        if (found === null) return null;
+        // A build that treats the package as external still reads its types, from the importer's copy.
+        const path = found.external ? (specifier === packageName ? copyForImporter(importer).index : null) : found.id.split("?")[0] ?? found.id;
+        return path === null || path.includes("\0") || !isAbsolute(path) ? null : typesFileOf(path);
+    },
+    load: file => readFile(file, "utf8"),
+    packagePath: packagePathOf,
+    isSystem: async (specifier, importer) => {
+        const found = await resolved(specifier, importer);
+        return found !== null && (found.external ? specifier === packageName : namespaceCopyOf(found.id, "System") !== null);
+    },
+});
 
 /**
- * The components and resources a file declares arrays of numbers: read from a TypeScript file's source, and from the
- * registrations a JavaScript file's build gave them, as a library's `dist` ships them.
+ * The components and resources a file declares arrays of structs or numbers, by kind: from the schemas a TypeScript
+ * file's types convert to, and from the registrations a JavaScript file's build gave them, as a library's `dist` ships them.
  */
-const arraysOfFile = (file: string): ReadonlySet<string> => {
+const arraysOfFile = async (file: string, host: InputHost & AugmentationHost): Promise<ReadonlyMap<string, ArrayKind>> => {
     const extension = file.slice(file.lastIndexOf(".") + 1);
     const lang = loaders[extension] ?? (extension === "js" || extension === "mjs" ? "js" : undefined);
     if (parseTypes === null || lang === undefined) return noArrays;
     let code: string;
     try {
-        code = readFileSync(file, "utf8");
+        code = await readFile(file, "utf8");
     }
     catch {
         return noArrays;
     }
-    if (lang === "ts" || lang === "tsx") return code.includes("declare module") ? arraysIn(parseTypes(code, { lang }, file)) : noArrays;
+    if (lang === "ts" || lang === "tsx") return code.includes("declare module") ? declaredArrayKinds(moduleOf(file, code, host.parse(code, file)), host) : noArrays;
     return code.includes("array") ? registeredArraysIn(parseTypes(code, { lang }, file)) : noArrays;
 };
 
@@ -129,7 +157,7 @@ const arraysOfFile = (file: string): ReadonlySet<string> => {
 const buildHost = (resolver: () => Rollup.PluginContext): LinkHost => ({
     reductions: reductionsOf,
     shared: sharedOfFile,
-    arrays: arraysOfFile,
+    arrays: file => arraysOfFile(file, typeHostOf(async (specifier, importer) => await resolver().resolve(specifier, importer, { skipSelf: true }))),
     resolve: async (specifier, importer) => {
         const resolved = await resolver().resolve(specifier, importer, { skipSelf: true });
         if (resolved === null) return { error: `${specifier} can't be resolved from ${importer}` };
@@ -185,8 +213,6 @@ const inputPlugin = (): Plugin => {
             dependents.set(file, parents);
         }
     };
-    /** The package's own files' syntax as last parsed, which every module reading the package's types shares. */
-    const parsed = new Map<string, { readonly code: string; readonly program: TypedProgram }>();
     const instance: Plugin = {
         name: `${packageName}/input`,
         enforce: "pre",
@@ -207,29 +233,8 @@ const inputPlugin = (): Plugin => {
             if (repeated || id.includes("\0") || !typed.test(file)) return null;
             if (!mayHaveInput(code)) return null;
             const { parseAst } = await import("vite");
-            const resolved = async (specifier: string, importer: string) => await this.resolve(specifier, importer, { skipSelf: true });
-            const host: InputHost & AugmentationHost = {
-                parse: (source, path) => {
-                    const known = parsed.get(path);
-                    if (known !== undefined && known.code === source) return known.program;
-                    const program = parseAst(source, { lang: path.endsWith("x") ? "tsx" : "ts" }, path);
-                    if (packagePathOf(path) !== null) parsed.set(path, { code: source, program });
-                    return program;
-                },
-                resolve: async (specifier, importer) => {
-                    const found = await resolved(specifier, importer);
-                    if (found === null) return null;
-                    // A build that treats the package as external still reads its types, from the importer's copy.
-                    const path = found.external ? (specifier === packageName ? copyForImporter(importer).index : null) : found.id.split("?")[0] ?? found.id;
-                    return path === null || path.includes("\0") || !isAbsolute(path) ? null : typesFileOf(path);
-                },
-                load: file => readFile(file, "utf8"),
-                packagePath: packagePathOf,
-                isSystem: async (specifier, importer) => {
-                    const found = await resolved(specifier, importer);
-                    return found !== null && (found.external ? specifier === packageName : namespaceCopyOf(found.id, "System") !== null);
-                },
-            };
+            parseTypes ??= parseAst;
+            const host = typeHostOf(async (specifier, importer) => await this.resolve(specifier, importer, { skipSelf: true }));
             const { result, dependencies } = await inputPass(code, file, host);
             for (const dependency of dependencies) this.addWatchFile(dependency);
             depend(file, dependencies);

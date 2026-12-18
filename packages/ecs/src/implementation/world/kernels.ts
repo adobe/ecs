@@ -7,7 +7,7 @@ import type { LookupSetup, Source , KernelSetup } from './protocol.js';
 import { createArrayLookup } from './rows.js';
 import type { Since } from './index-lookups.js';
 import { commandIdOf, idOf, type Key, type State } from './state.js';
-import { instantiateWasm, type Type, type WasmColumn, type WasmKernel, type WasmLookup, type WasmRun, type WasmScalar } from './wasm-runtime.js';
+import { instantiateWasm, itemsOf, type Type, type WasmColumn, type WasmKernel, type WasmLookup, type WasmRun, type WasmScalar } from './wasm-runtime.js';
 import type { WasmArray } from './wasm.js';
 import type { TypedArrays } from '../../interface/schema/schema.js';
 import { createDirectory, lookupParameters, type Directory } from './directories.js';
@@ -18,6 +18,7 @@ import { labelOf } from '../../interface/registry/index.js';
 import { absentColumn, emptyViews } from './arrays.js';
 import type { WorldIndex } from './indexes.js';
 import { kernelIndexesOf, refreshSource, writeIndexParameters, type KernelIndex } from './kernel-indexes.js';
+import { structLeafOf } from './struct-arrays.js';
 import { createIndexReader, createIndexSource, type IndexReaderSetup } from './index-readers.js';
 
 /** A kernel without lookups passes no lookup parameters; read-only, so one is shared. */
@@ -141,7 +142,9 @@ export const bindKernel = (state: State, leaf: Leaf, description: KernelDescript
             booleans.push(false);
             strides.push(1);
             offsets.push(0);
-            wasmColumns.push({ view: "u32", stride: 4, offset: 0, boolean: false, component: id, element: layout.element });
+            wasmColumns.push(layout.element !== null
+                ? { view: "u32", stride: 4, offset: 0, boolean: false, component: id, element: layout.element }
+                : { view: "u32", stride: 4, offset: 0, boolean: false, component: id, items: itemsOf(layout.items) });
             return { kind: "array", id, leaf: 0 };
         }
         if (state.shared[id] !== undefined) return fail(`"${labelOf(column.component)}" is shared, so it has no column: build the kernel with Compiler.plugin(), which reads its declaration's shared trait and passes its value to each call.`);
@@ -280,6 +283,12 @@ export const bindKernel = (state: State, leaf: Leaf, description: KernelDescript
         return columns;
     };
     const arrayed = sources.some(source => source.kind === "array");
+    /** Each leaf of its rows' arrays of structs, as JS kernels read and write it. */
+    const arrayLeaves = (description.arrayLeaves ?? []).map(({ column, path }) => {
+        const source = sources[column];
+        const layout = source === undefined || source.kind === "entity" ? undefined : state.layouts[source.id];
+        return layout?.kind === "array" ? structLeafOf(layout.items, path) : fail("reads a leaf of an array that isn't one of structs; rebuild.");
+    });
     const noArrays: readonly (readonly unknown[] | undefined)[] = [];
     const arraysOf = (archetype: Archetype): readonly (readonly unknown[] | undefined)[] => arrayed
         ? sources.map(source => source.kind === "array" ? archetype.storageById[source.id]?.values : undefined)
@@ -316,7 +325,7 @@ export const bindKernel = (state: State, leaf: Leaf, description: KernelDescript
         const key = description.resources[resource];
         const layout = key === undefined ? undefined : state.layouts[idOf(state, key)];
         // An array of numbers' length is its view's, read at each call.
-        if (layout?.kind === "array") return { name: arrayConstructorNames[layout.element], length: 0 };
+        if (layout?.kind === "array") return layout.element === null ? null : { name: arrayConstructorNames[layout.element], length: 0 };
         return layout?.kind === "linear" ? layout.array ?? null : null;
     };
     const scalarType = (scalar: WasmScalar): Type | null => scalar.source === "args"
@@ -413,7 +422,7 @@ export const bindKernel = (state: State, leaf: Leaf, description: KernelDescript
             bound.setup = { ...setup, muted, up: upSetup };
             loadedFor = muted.join();
             const module: KernelModule = await import(/* @vite-ignore */ description.url);
-            loaded = module.create(booleans, strides.map((stride, k) => muted[k] ? 0 : stride), offsets.map((offset, k) => muted[k] ? 0 : offset), upSetup.booleans, upSetup.strides, upSetup.offsets, setup.labels);
+            loaded = module.create(booleans, strides.map((stride, k) => muted[k] ? 0 : stride), offsets.map((offset, k) => muted[k] ? 0 : offset), upSetup.booleans, upSetup.strides, upSetup.offsets, setup.labels, arrayLeaves);
             compiled = null;
             if (bound.wasm === null) return;
             try {

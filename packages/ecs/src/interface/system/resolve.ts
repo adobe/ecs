@@ -4,7 +4,7 @@ import { indexDefinitionOf } from '../registry/indexes.js';
 import { declarationOf, firstKeyOf, labelOf } from '../registry/names.js';
 import { requiredBy, type Created } from '../query/declaration.js';
 import { archetypeQueryIn } from '../query/create.js';
-import { arrayElementOf } from '../registry/layout.js';
+import { arrayItemsOf } from '../registry/layout.js';
 import { isString, isStruct, isTypedArray } from '../registry/schemas.js';
 import type { CommandLists, ComponentAccess, ComponentLists, Lookup, SystemLookup, SystemLookupLists } from './access.js';
 
@@ -76,7 +76,7 @@ export const accessOf = (what: string, made: object): Access => {
 /** Whether a key is an array of numbers', whose elements a body writes in place. */
 const isNumberArrayKey = (key: Key): boolean => {
     const type = declarationOf(key)?.type;
-    return type !== undefined && arrayElementOf(type) !== null;
+    return type !== undefined && arrayItemsOf(type) !== null;
 };
 
 /**

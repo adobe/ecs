@@ -46,6 +46,10 @@ export type Unit = {
     readonly stampedPerCall: Map<number, PerCall>;
     /** Columns read where a boolean's identity is observable, so they need conversion. */
     readonly booleans: Set<number>;
+    /** The `array` columns of arrays of structs, whose leaves JS reads through `arrayLeaves`. */
+    readonly structColumns: Set<number>;
+    /** Each leaf of an array of structs the body reads or writes, as `[column, path]` in JSON, as `KernelDescription.arrayLeaves` lists them. */
+    readonly arrayLeaves: string[];
     /** The components that are arrays of numbers whose elements the body writes in place, each stamped once a row. */
     readonly arrayWrites: Set<string>;
     /** The resources, by index into the signature's, whose elements the body writes in place. */
@@ -107,7 +111,7 @@ export const createUnit = (signature: Signature, module: Module, lists: Lists, e
     const up = signature.up === null ? null : counter++;
     if (up !== null) names.set(up, "up");
     return {
-        signature, module, lists, link, packages, target, tried, columns: [], columnIndex: new Map(), chunks: new Set(), blocks: new Set(), stampedPerCall: new Map(), booleans: new Set(), arrayWrites: new Set(), resourceWrites: new Set(), readInPlace, optionalColumns: new Map(), presences: new Map(), presentAs: null, assignments: new Map(), observed: new Set(), names, shapes: new Set(), reducedShapes: new Set(), keys: [], structuredValues: new Set(), spawns: [], accumulators: [], active: new Set(),
+        signature, module, lists, link, packages, target, tried, columns: [], columnIndex: new Map(), chunks: new Set(), blocks: new Set(), stampedPerCall: new Map(), booleans: new Set(), arrayWrites: new Set(), structColumns: new Set(), arrayLeaves: [], resourceWrites: new Set(), readInPlace, optionalColumns: new Map(), presences: new Map(), presentAs: null, assignments: new Map(), observed: new Set(), names, shapes: new Set(), reducedShapes: new Set(), keys: [], structuredValues: new Set(), spawns: [], accumulators: [], active: new Set(),
         used: { read: new Set(), write: new Set(), resources: new Set(), lookups: new Map(), up: new Set() },
         up, upColumns: [], upColumnIndex: new Map(), upBooleans: new Set(), probes: [], rowLeaves: [], handles: new Set(), found: new Map(), lookupShapes: new Set(),
         next: () => counter++, expression, statement,

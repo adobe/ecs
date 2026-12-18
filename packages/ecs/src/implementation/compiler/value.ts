@@ -24,7 +24,9 @@ export type Value =
     | { readonly kind: "component"; readonly component: string; readonly path: Path; readonly up?: true }
     | { readonly kind: "snapshot"; readonly snapshot: Snapshot; readonly path: Path }
     /** An array of numbers, the row's or a resource's, read and written element by element in place: `component` names the row's. */
-    | { readonly kind: "array"; readonly array: ArraySource; readonly component: string | null }
+    | { readonly kind: "array"; readonly array: ArraySource; readonly component: string | null; readonly structs: boolean }
+    /** A member at `path` of an array of structs' element at `element`, `checked` unless proven one of its indexes. */
+    | { readonly kind: "arrayItem"; readonly array: ArraySource; readonly element: Expression; readonly checked: boolean; readonly path: Path }
     | { readonly kind: "found"; readonly lookup: number; readonly expression: Expression }
     | { readonly kind: "lookup"; readonly lookup: number }
     /**
@@ -60,7 +62,7 @@ export const scalarValue = (expression: Expression): Value => ({ kind: "scalar",
 
 const describe: { readonly [K in Value["kind"]]: string } = {
     scalar: "a number", dynamic: "a value", tuple: "a tuple", struct: "a struct", keyed: "a struct keyed by components", component: "a component value",
-    snapshot: "a component value", array: "an array of numbers", found: "a lookup result", lookup: "a lookup", indexed: "a lookup's list", listAt: "a list's at", indexRow: "a lookup's row", rowRead: "a value of a lookup's row", reducer: "a reduction", function: "a helper",
+    snapshot: "a component value", array: "an array of numbers", arrayItem: "a struct of an array", found: "a lookup result", lookup: "a lookup", indexed: "a lookup's list", listAt: "a list's at", indexRow: "a lookup's row", rowRead: "a value of a lookup's row", reducer: "a reduction", function: "a helper",
     method: "a method", row: "row", context: "the context", resources: "the resources", lookups: "the lookups", reducers: "the reductions", commands: "commands", math: "Math", namespace: "a namespace",
 };
 

@@ -1,6 +1,6 @@
 // © 2026 Adobe. MIT License. See /LICENSE for details.
 import { reductionOperators } from '../../interface/registry/reduction.js';
-import { arrayElementOf } from '../../interface/registry/layout.js';
+import { arrayElementOf, arrayItemsOf } from '../../interface/registry/layout.js';
 import { isComparable, isEntity, isString, isStruct, isTypedArray, matchesSchema } from '../../interface/registry/schemas.js';
 import type { Schema } from '../../interface/schema/schema.js';
 import { declarationsName } from '../../interface/registry/ids.js';
@@ -167,13 +167,14 @@ const literalValue = (node: Expression): unknown => {
     }
 };
 
-/** The components and resources a module's generated declarations give arrays of numbers as their `type` (`registeredTraitsIn`). */
-export const registeredArraysIn = (program: TypedProgram): ReadonlySet<string> => {
-    const found = new Set<string>();
+/** The components and resources a module's generated declarations give arrays of structs or numbers as their `type` (`registeredTraitsIn`). */
+export const registeredArraysIn = (program: TypedProgram): ReadonlyMap<string, ArrayKind> => {
+    const found = new Map<string, ArrayKind>();
     for (const kind of ["component", "resource"] as const) {
         for (const [binding, value] of registeredTraitsIn(program, kind, "type")) {
             // A declaration's recorded `type` is a schema written as a literal.
-            if (typeof value === "object" && value !== null && arrayElementOf(value as Schema) !== null) found.add(binding);
+            const array = typeof value === "object" && value !== null ? arrayKindOf(value as Schema) : undefined;
+            if (array !== undefined) found.set(binding, array);
         }
     }
     return found;
@@ -195,41 +196,22 @@ const qualifiedParts = (name: QueryName | Extract<QueryName, { readonly type: "T
     return left === null ? null : [...left, name.right.name];
 };
 
-/** The package's integer scalars, whose arrays are arrays of numbers. */
-const numberNames: ReadonlySet<string> = new Set(["F32", "I32", "U32", "U8", "I8", "U16", "I16"]);
+/** What an array a body is given is: numbers, as a typed array, or structs, read and written member by member. */
+export type ArrayKind = "numbers" | "structs";
 
-/** Whether a type is `number` or one of the package's scalars, by its name. */
-const isNumberType = (node: TypeNode): boolean => node.type === "TSNumberKeyword"
-    || (node.type === "TSTypeReference" && (node.typeArguments === null || node.typeArguments === undefined) && numberNames.has(typeNameParts(node.typeName).at(-1) ?? ""));
-
-/**
- * Whether a type is written as an array of numbers, or one or `null`: `readonly F32[]`, `number[]`,
- * `ReadonlyArray<U8>`. A type that names one through an alias isn't read.
- */
-const isNumberArrayType = (node: TypeNode): boolean => {
-    switch (node.type) {
-        case "TSUnionType": {
-            const others = node.types.filter(member => member.type !== "TSNullKeyword");
-            return others.length === 1 && others.length < node.types.length && isNumberArrayType(others[0]);
-        }
-        case "TSTypeOperator": return node.operator === "readonly" && node.typeAnnotation !== null && node.typeAnnotation !== undefined && isNumberArrayType(node.typeAnnotation);
-        case "TSArrayType": return isNumberType(node.elementType);
-        case "TSTypeReference": {
-            const name = typeNameParts(node.typeName).join(".");
-            const parameters = node.typeArguments?.params ?? [];
-            return (name === "ReadonlyArray" || name === "Array") && parameters.length === 1 && isNumberType(parameters[0]);
-        }
-        default: return false;
-    }
-};
+/** The kind of array a schema is, or undefined for any other schema. */
+const arrayKindOf = (schema: Schema): ArrayKind | undefined =>
+    arrayElementOf(schema) !== null ? "numbers" : arrayItemsOf(schema) !== null ? "structs" : undefined;
 
 /**
- * The components and resources a module's `declare module "@adobe/ecs"` blocks declare as arrays of numbers, by their
- * keys' bindings, as their `type`s are written: what a system's body is given as a view of its elements.
+ * The components and resources a module's `declare module "@adobe/ecs"` blocks declare as arrays of structs or
+ * numbers, by their keys' bindings, from the schemas their `type`s convert to, as registering them reads them.
  */
-export const arraysIn = (program: TypedProgram): ReadonlySet<string> => {
-    const found = new Set<string>();
-    for (const { interfaces } of augmentationsOf({ program })) {
+export const declaredArrayKinds = async (module: Module, host: AugmentationHost): Promise<ReadonlyMap<string, ArrayKind>> => {
+    const found = new Map<string, ArrayKind>();
+    if (!module.code.includes("declare module")) return found;
+    const converter = createConverter(host, module.file);
+    for (const { interfaces } of augmentationsOf(module)) {
         for (const declared of interfaces) {
             if (declared.id.name !== "Components" && declared.id.name !== "Resources") continue;
             for (const member of declared.body.body) {
@@ -239,7 +221,15 @@ export const arraysIn = (program: TypedProgram): ReadonlySet<string> => {
                 for (const property of declaration.members) {
                     if (property.type !== "TSPropertySignature" || property.computed || property.key.type !== "Identifier" || property.key.name !== "type") continue;
                     const type = property.typeAnnotation?.typeAnnotation;
-                    if (type !== undefined && isNumberArrayType(type)) found.add(member.key.name);
+                    if (type === undefined) continue;
+                    try {
+                        const kind = arrayKindOf(await converter.convert(type, module, new Set(), "declaration"));
+                        if (kind !== undefined) found.set(member.key.name, kind);
+                    }
+                    catch (error) {
+                        // A type that isn't data, or fails, is no array of structs: registering it says why.
+                        if (!isNotData(error) && !isThrown(error)) throw error;
+                    }
                 }
             }
         }
@@ -485,7 +475,7 @@ export const augmentationInsertions = async (module: Module, host: AugmentationH
         if (placed !== undefined && !/^"[^"]+"$/.test(placed.text)) fail(module, placed.node, `${name}'s thread is a thread's name`);
         if (placed !== undefined && schema !== undefined && isString(schema)) fail(module, placed.node, `${name} is a string: a string lives in shared memory, so it has no thread`);
         if (placed !== undefined && schema !== undefined && isStruct(schema)) fail(module, placed.node, `${name} is a struct: a struct lives in shared memory, so it has no thread`);
-        if (placed !== undefined && schema !== undefined && arrayElementOf(schema) !== null) fail(module, placed.node, `${name} is an array of numbers: an array of numbers lives in shared memory, so it has no thread`);
+        if (placed !== undefined && schema !== undefined && arrayItemsOf(schema) !== null) fail(module, placed.node, `${name} is an array of structs or numbers: an array of them lives in shared memory, so it has no thread`);
         const shared = builtIns.get("shared");
         if (shared !== undefined) {
             if (shared.text !== "true") fail(module, shared.node, `${name}'s shared is \`true\``);

@@ -37,7 +37,7 @@ export type Expression =
     /** Element `element` of resource `index`, a typed array's in place for a kernel; an array's own for one that isn't. */
     | { readonly kind: "resourceElement"; readonly index: number; readonly element: Expression }
     /** Element `element` of an array of numbers, as in `Program`; `checked` unless the compiler proved it an index. */
-    | { readonly kind: "arrayElement"; readonly array: ArraySource; readonly element: Expression; readonly checked: boolean }
+    | { readonly kind: "arrayElement"; readonly array: ArraySource; readonly element: Expression; readonly checked: boolean; readonly path: Path }
     | { readonly kind: "arrayLength"; readonly array: ArraySource }
     | { readonly kind: "args"; readonly path: Path }
     /** A leaf of the call's archetype's value of shared component `index`, in `Signature.shared` order: a parameter of the call. */
@@ -73,7 +73,7 @@ export type Statement =
     /** Writes element `element` of resource `index`, a typed array, in place, as the typed array converts it. */
     | { readonly kind: "resourceStore"; readonly index: number; readonly element: Expression; readonly value: Expression }
     /** Writes element `element` of an array of numbers in place, as in `Program`. */
-    | { readonly kind: "arrayStore"; readonly array: ArraySource; readonly element: Expression; readonly value: Expression; readonly checked: boolean }
+    | { readonly kind: "arrayStore"; readonly array: ArraySource; readonly element: Expression; readonly value: Expression; readonly checked: boolean; readonly path: Path }
     /** Stamps a changed column at the row, and its chunk and block columns at the row's chunk and block. */
     | { readonly kind: "stamp"; readonly column: number; readonly chunks: number; readonly blocks: number }
     | { readonly kind: "if"; readonly test: Expression; readonly consequent: Out; readonly alternate: Out }
