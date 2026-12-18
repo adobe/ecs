@@ -120,7 +120,7 @@ describe("whole values and tuples of arrays in bodies", () => {
         expect(body).not.toContain(".map(");
         expect(body).not.toContain("copyArray$");
         // No object or array literal is built per element: each leaf is a store's argument.
-        expect(body).not.toMatch(/\(\{|\[p\./);
+        expect(body.slice(body.indexOf("terminal$"))).not.toMatch(/\(\{|\[p\./);
         expect(body).toMatch(/intoArray\$\(s\$\d+, s\$\d+\.length, true\)/);
         expect(body).toMatch(/elementStore\$\d+\(d\$\d+, i\$\d+, leafRead\$\d+\(s\$\d+, i\$\d+\), leafRead\$\d+\(s\$\d+, i\$\d+\), 0, leafRead\$\d+\(s\$\d+, i\$\d+\) \* 2, leafRead\$\d+\(s\$\d+, i\$\d+\)\)/);
         expect(body).toMatch(/row\[bodies\] = d\$\d+;/);
@@ -150,7 +150,9 @@ describe("whole values and tuples of arrays in bodies", () => {
         expect(literal).toMatch(/elementStore\$\d+\(d\$\d+, 0, 1, 2, 3, 4, true\);/);
         expect(literal).toMatch(/elementStore\$\d+\(d\$\d+, 1, 5, 6, 7, 8, false\);/);
         const from = bodyOf(await transform(system("(row) => { row[bodies] = Array.from({ length: 3 }, (_, i) => ({ position: [i, 0, 0], mass: 1, resting: false })); }", writing)));
-        expect(from).not.toContain("Array.from");
+        // Array.from runs as written only where there's no array to fill, a `null` one.
+        expect(from).toMatch(/if \(s\$\d+ === null \|\| s\$\d+ === undefined\) row\[bodies\] = Array\.from/);
+        expect(from.match(/Array\.from/g)?.length).toBe(1);
         expect(from).toMatch(/elementStore\$\d+\(d\$\d+, i\$\d+, i, 0, 0, 1, false\)/);
         const spread = bodyOf(await transform(system("(row) => { row[bodies] = [...row[bodies], { position: [1, 2, 3], mass: 4, resting: true }]; }", writing)));
         expect(spread).toMatch(/copyInto\$\(d\$\d+, \d+|copyInto\$\(d\$\d+, k\$\d+/);

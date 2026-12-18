@@ -11,7 +11,7 @@ import { nodeCopies, ownCopy } from '../compiler/paths.js';
 import { estreeOf } from '../compiler/estree.js';
 import { printWat } from '../compiler/wat.js';
 import type { Program } from './kernel.js';
-import { generateWasmOrReason, type WasmColumn } from './wasm.js';
+import { generateWasmOrReason, type ArrayItems, type WasmColumn } from './wasm.js';
 
 const parse = (code: string) => estreeOf(parseAst(code));
 
@@ -33,7 +33,7 @@ const bodyItems = {
 } as const;
 
 /** `route`'s Vec3s, 12 bytes each. */
-const routeItems = { stride: 12, leaves: [0, 1, 2].map(k => ({ path: [k], view: "f32", offset: 4 * k, boolean: false })) } as const;
+const routeItems: ArrayItems = { stride: 12, leaves: [0, 1, 2].map(k => ({ path: [k], view: "f32", offset: 4 * k, boolean: false })) };
 
 /** A kernel of `body` over `samples`, an array of f32s, and `order`, a number: its JS and its program. */
 const compile = async (body: string, components = "samples, order"): Promise<{ readonly js: string; readonly program: Program; readonly columns: readonly WasmColumn[] }> => {
@@ -197,7 +197,8 @@ row[samples] = row[samples].map(x => x * 2);`, "bodies, samples");
         expect(compiled.js).not.toMatch(/= \[|\{ position/);
         // Each leaf of each element stored at its offset, and each number in place.
         expect(count(compiled.js, /a\d+\[i\]\.views\[lw\d+\]\[k_\d+ \* ls\d+ \+ lo\d+\] = /g)).toBe(5);
-        expect(compiled.js).toMatch(/a\d+\[i\]\[k_\d+\] = \(a\d+\[i\]\[k_\d+\] \* 2\);/);
+        expect(compiled.js).toMatch(/let x_\d+ = a\d+\[i\]\[k_\d+\];/);
+        expect(compiled.js).toMatch(/a\d+\[i\]\[k_\d+\] = \(x_\d+ \* 2\);/);
         const text = wat(compiled);
         expect(count(text, /f32\.store/g)).toBe(5);
         expect(count(text, /i32\.store8/g)).toBe(1);

@@ -281,8 +281,8 @@ export type KernelDescription = {
     readonly probes?: readonly Probe[];
     /** The scalar leaves bodies read of rows lookups through indexes gave: lookup, `read` index and path. */
     readonly rowLeaves?: readonly (readonly [number, number, Path])[];
-    /** Each leaf of its rows' arrays of structs it reads or writes: its `array` column, an index into `columns`, and its path. */
-    readonly arrayLeaves?: readonly { readonly column: number; readonly path: Path }[];
+    /** Each leaf of its rows' and resources' arrays of structs it reads or writes: its `array` column, an index into `columns`, or its resource, and its path. */
+    readonly arrayLeaves?: readonly ({ readonly column: number; readonly path: Path } | { readonly resource: number; readonly path: Path })[];
     /** Whether it reads `up`, and the scalar leaves of the parent's components it reads. */
     readonly up?: boolean;
     readonly upColumns?: readonly Column[];

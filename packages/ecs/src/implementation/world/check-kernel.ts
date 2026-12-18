@@ -68,12 +68,15 @@ export const kernelMismatch = (leaf: Leaf, description: KernelDescription): stri
         if (layout !== null && layout.kind !== "linear") return `"${labelOf(column.component)}" isn't stored in linear memory.`;
         if (!hasLeaf(layout, column.path)) return `"${labelOf(column.component)}" has no scalar at [${column.path.join(", ")}]; destructure tuples and structs or index their fields.`;
     }
-    for (const { column, path } of description.arrayLeaves ?? []) {
-        const array = description.columns[column];
-        if (array?.kind !== "array") return "reads a leaf of a column that isn't an array; rebuild.";
-        const layout = layoutOfKey(array.component);
-        if (layout !== null && (layout.kind !== "array" || !layout.items.leaves.some(leaf => samePath(leaf.path, path)))) {
-            return `"${labelOf(array.component)}"'s elements have no scalar at [${path.join(", ")}]; read and write their members by name and literal index.`;
+    for (const leaf of description.arrayLeaves ?? []) {
+        const { path } = leaf;
+        const array = "column" in leaf ? description.columns[leaf.column] : undefined;
+        if ("column" in leaf && array?.kind !== "array") return "reads a leaf of a column that isn't an array; rebuild.";
+        const key = array?.kind === "array" ? array.component : "resource" in leaf ? description.resources[leaf.resource] : undefined;
+        if (key === undefined) return "reads a leaf of an array it doesn't name; rebuild.";
+        const layout = layoutOfKey(key);
+        if (layout !== null && (layout.kind !== "array" || !layout.items.leaves.some(candidate => samePath(candidate.path, path)))) {
+            return `"${labelOf(key)}"'s elements have no scalar at [${path.join(", ")}]; read and write their members by name and literal index, and a whole element by a tuple or struct of them.`;
         }
     }
     for (const shape of description.shapes) {

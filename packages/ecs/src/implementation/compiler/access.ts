@@ -86,9 +86,8 @@ export const access = (value: Value, key: Key, node: Node, scope: Scope, optiona
             if (key.kind !== "binding" || index < 0) return fail(node, `${key.kind === "binding" ? key.name : "resources"} is not in resources read`);
             scope.unit.used.resources.add(key.name);
             const arrayKind = signature.arrays.get(key.name);
-            // Kernels read an array of structs of their rows alone.
-            if (arrayKind === "structs") return fail(node, `${key.name} is an array of structs, which a kernel reads only of its rows yet`);
-            if (arrayKind !== undefined) return { kind: "array", array: { kind: "resource", index }, component: null, structs: false };
+            if (arrayKind === "structs") scope.unit.structResources.add(index);
+            if (arrayKind !== undefined) return { kind: "array", array: { kind: "resource", index }, component: null, structs: arrayKind === "structs" };
             return { kind: "dynamic", expression: { kind: "resource", index, path: [] } };
         }
         case "reducers": {
@@ -150,6 +149,8 @@ export const access = (value: Value, key: Key, node: Node, scope: Scope, optiona
                 : key.kind === "value" ? scalar(key.value, node, scope) : null;
             if (index === null) return fail(node, "an array of numbers in a kernel gives its elements, by index, and its length");
             const checked = !provenIndex(scope, value.array, index);
+            const { replacing } = scope.unit;
+            if (replacing !== null && replacing.identity === arrayIdentity(value.array) && !(index.kind === "local" && index.local === replacing.index)) replacing.reads = true;
             if (value.structs) return { kind: "arrayItem", array: value.array, element: index, checked, path: [] };
             return scalarValue({ kind: "arrayElement", array: value.array, element: index, checked, path: [] });
         }

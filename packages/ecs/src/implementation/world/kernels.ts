@@ -284,9 +284,12 @@ export const bindKernel = (state: State, leaf: Leaf, description: KernelDescript
     };
     const arrayed = sources.some(source => source.kind === "array");
     /** Each leaf of its rows' arrays of structs, as JS kernels read and write it. */
-    const arrayLeaves = (description.arrayLeaves ?? []).map(({ column, path }) => {
-        const source = sources[column];
-        const layout = source === undefined || source.kind === "entity" ? undefined : state.layouts[source.id];
+    const arrayLeaves = (description.arrayLeaves ?? []).map(leaf => {
+        const { path } = leaf;
+        const source = "column" in leaf ? sources[leaf.column] : undefined;
+        const resource = "resource" in leaf ? description.resources[leaf.resource] : undefined;
+        const layout = resource !== undefined ? state.layouts[idOf(state, resource)]
+            : source === undefined || source.kind === "entity" ? undefined : state.layouts[source.id];
         return layout?.kind === "array" ? structLeafOf(layout.items, path) : fail("reads a leaf of an array that isn't one of structs; rebuild.");
     });
     const noArrays: readonly (readonly unknown[] | undefined)[] = [];
@@ -325,7 +328,7 @@ export const bindKernel = (state: State, leaf: Leaf, description: KernelDescript
         const key = description.resources[resource];
         const layout = key === undefined ? undefined : state.layouts[idOf(state, key)];
         // An array of numbers' length is its view's, read at each call.
-        if (layout?.kind === "array") return layout.element === null ? null : { name: arrayConstructorNames[layout.element], length: 0 };
+        if (layout?.kind === "array") return layout.element === null ? { name: "Uint8Array", length: 0, items: itemsOf(layout.items) } : { name: arrayConstructorNames[layout.element], length: 0 };
         return layout?.kind === "linear" ? layout.array ?? null : null;
     };
     const scalarType = (scalar: WasmScalar): Type | null => scalar.source === "args"

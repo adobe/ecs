@@ -15,10 +15,10 @@ const printPath = (path: Path): string => path.map(item => `[${JSON.stringify(it
 /** The presence of the optional component the key at `key` names. */
 const presenceOf = (unit: Unit, key: number): Expression => presence(unit, unit.keys[key] ?? "");
 
-/** The index in `arrayLeaves` of a leaf of a row's array of structs, listed once; null for an array of numbers. */
+/** The index in `arrayLeaves` of a leaf of a row's or a resource's array of structs, listed once; null for an array of numbers. */
 export const structLeaf = (unit: Unit, array: ArraySource, path: readonly (number | string)[]): number | null => {
-    if (array.kind !== "column" || !unit.structColumns.has(array.column)) return null;
-    const text = JSON.stringify({ column: array.column, path });
+    if (array.kind === "column" ? !unit.structColumns.has(array.column) : !unit.structResources.has(array.index)) return null;
+    const text = JSON.stringify(array.kind === "column" ? { column: array.column, path } : { resource: array.index, path });
     const index = unit.arrayLeaves.indexOf(text);
     if (index >= 0) return index;
     unit.arrayLeaves.push(text);

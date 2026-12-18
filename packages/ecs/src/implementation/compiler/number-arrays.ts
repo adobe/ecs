@@ -78,13 +78,16 @@ const isName = (node: Node, parent: Node | undefined): boolean => {
     }
 };
 
-/** Whether `member` is written: assigned, updated or deleted, where `ancestors` ends with its parent. */
-const isWritten = (member: Node, parent: Node | undefined): boolean =>
+/**
+ * Whether `member` is written: assigned, updated or deleted, where `ancestors` ends with its parent; a property's value
+ * is written in a pattern, which `grandparent`, where given, says it is.
+ */
+const isWritten = (member: Node, parent: Node | undefined, grandparent?: Node): boolean =>
     (parent?.type === "AssignmentExpression" && parent.left === member) || parent?.type === "UpdateExpression"
     || (parent?.type === "UnaryExpression" && parent.operator === "delete")
     || ((parent?.type === "ForOfStatement" || parent?.type === "ForInStatement") && parent.left === member)
     || parent?.type === "ArrayPattern" || parent?.type === "AssignmentPattern" || parent?.type === "RestElement"
-    || (parent?.type === "Property" && parent.value === member);
+    || (parent?.type === "Property" && parent.value === member && (grandparent === undefined || grandparent.type === "ObjectPattern"));
 
 /** The name of the property a non-computed member reads; null for a computed one. */
 const propertyName = (member: Node): string | null =>
@@ -122,8 +125,14 @@ const functionAround = (ancestors: readonly Node[]): Node | undefined => {
  */
 export const arrayUsesOf = (
     body: Node, positions: { readonly row: number; readonly context: number }, module: ModuleScope, kindOf: (key: string) => ArrayKind | undefined,
-    /** The names of the module's functions the rewrites call: mapping, copying, and each site's of a struct's member. */
-    names: { readonly map: string; readonly copy: string; readonly site: (base: string) => string },
+    /**
+     * The names of the module's functions the rewrites call: mapping, copying, each site's of a struct's member, and
+     * filling a whole value's storage; and how many numbers a vector namespace's values hold, by its local name.
+     */
+    names: {
+        readonly map: string; readonly copy: string; readonly site: (base: string) => string;
+        readonly into: string; readonly copyInto: string; readonly vector: (name: string) => number | undefined;
+    },
 ): ArrayUses => {
     const isArray = (key: string): boolean => kindOf(key) !== undefined;
     const uses = { row: new Set<string>(), resources: new Set<string>() };
@@ -209,6 +218,15 @@ export const arrayUsesOf = (
     collect(body.body, body);
     const parents = ancestorsIn(body);
 
+    /** Names of `const`s holding an array of structs, and of any array. */
+    const structNames = new Set<string>();
+    const constNames = new Set<string>();
+    /** The calls of `map` a whole value written fuses, whose arrays are read in place. */
+    const fused = new Set<Node>();
+
+    /** A replacement's text, given the slicing that applies the replacements inside it. */
+    type Text = (slice: (start: number, end: number) => string) => string;
+
     /** What following a value found: whether it may write elements, and where it escapes, if it does. */
     type Found = { written: boolean; escape: { readonly at: Node; readonly why: string } | null; readonly structs: boolean };
 
@@ -218,6 +236,160 @@ export const arrayUsesOf = (
     /** Whether a node is computed only from names and literals, so it reads the same each time and changes nothing. */
     const simple = (node: Node): boolean => node.type === "Identifier" || node.type === "Literal"
         || (node.type === "MemberExpression" && simple(node.object) && (!node.computed || simple(node.property)));
+
+    /** The text of a value written, with whether it needs no parentheses as an operand. */
+    type Part = { readonly text: Text; readonly atomic: boolean };
+    /** A leaf, or a part, a whole value written stores, by its path in the element, and its value; `node` the value's node unless it's computed from its parts. */
+    type Entry = { readonly path: Path; readonly part: Part; readonly node: Node | null };
+    /** By node, text replacing it inside a whole value written: a mapped element's members, as their leaves' reads. */
+    type Substitutions = ReadonlyMap<Node, { readonly site: string; readonly at: string; readonly path: Path }>;
+    const noSubstitutions: Substitutions = new Map();
+
+    const literalKey = (node: Node): string | number | null =>
+        node.type === "Literal" && (typeof node.value === "string" || typeof node.value === "number") ? node.value : null;
+
+    /** A site's function reading the leaf, or a copy of the part, at `path` of an element; reads of the same path share one. */
+    const readSites = new Map<string, string>();
+    const readSite = (base: string, path: Path): string => {
+        const key = `${base} ${JSON.stringify(path)}`;
+        const known = readSites.get(key);
+        if (known !== undefined) return known;
+        const name = names.site(base);
+        const member = path.map(item => `[${JSON.stringify(item)}]`).join("");
+        sites.push(`function ${name}(v, i) { if (typeof v?.leaf !== "function") return v[i]${member}; let l = ${name}.l; if (l === undefined || l.items !== v.items) l = ${name}.l = v.leaf(${JSON.stringify(path)}); return l.read(v, i); }`);
+        readSites.set(key, name);
+        return name;
+    };
+    /** A site's function writing the leaf, or each leaf of the part, at `path` of an element. */
+    const storeSite = (path: Path): string => {
+        const name = names.site("leafStore$");
+        const member = path.map(item => `[${JSON.stringify(item)}]`).join("");
+        sites.push(`function ${name}(v, i, x) { if (typeof v?.leaf !== "function") return v[i]${member} = x; let l = ${name}.l; if (l === undefined || l.items !== v.items) l = ${name}.l = v.leaf(${JSON.stringify(path)}); return l.write(v, i, x); }`);
+        return name;
+    };
+    /**
+     * A site's function writing several leaves, or parts, of an element at once, each given as an argument: a tuple
+     * or struct written whole, stored with no value made. An array that isn't one of structs is given the value whole.
+     */
+    const elementStoreSite = (base: Path, paths: readonly Path[]): string => {
+        const name = names.site("elementStore$");
+        const member = base.map(item => `[${JSON.stringify(item)}]`).join("");
+        const parameters = paths.map((_, k) => `x${k}`);
+        sites.push(`function ${name}(v, i, ${parameters.join(", ")}) { if (typeof v?.leaf !== "function") { v[i]${member} = ${literalOf(paths.map(path => path.slice(base.length)), parameters)}; return; } `
+            + `let l = ${name}.l; if (l === undefined || l[0].items !== v.items) l = ${name}.l = [${paths.map(path => `v.leaf(${JSON.stringify(path)})`).join(", ")}]; `
+            + `${parameters.map((parameter, k) => `l[${k}].write(v, i, ${parameter});`).join(" ")} }`);
+        return name;
+    };
+
+    /** Whether a node is an operand needing no parentheses. */
+    const isAtomic = (node: Node): boolean => node.type === "Identifier" || node.type === "Literal" || node.type === "MemberExpression" || node.type === "CallExpression" || node.type === "ArrayExpression";
+    const operand = (part: Part, slice: (start: number, end: number) => string): string => part.atomic ? part.text(slice) : `(${part.text(slice)})`;
+    /** A node's text, with what `substitutions` replaces inside it replaced. */
+    const textOf = (node: Node, substitutions: Substitutions): Text => slice => {
+        const inside = [...substitutions].filter(([at]) => at.start >= node.start && at.end <= node.end).sort(([a], [b]) => a.start - b.start);
+        let text = "";
+        let from = node.start;
+        for (const [at, { site, at: given }] of inside) {
+            text += (at.start > from ? slice(from, at.start) : "") + `${site}(${given})`;
+            from = at.end;
+        }
+        return text + (node.end > from ? slice(from, node.end) : "");
+    };
+    const partOf = (node: Node, substitutions: Substitutions): Part => ({ text: textOf(node, substitutions), atomic: isAtomic(node) || substitutions.has(node) });
+
+    /** A member of a struct of an array of structs at an index, `values[i].a.b`, named and indexed simply, as reading it each time reads the same. */
+    const structMemberAt = (node: Node): { readonly value: Node; readonly index: Node; readonly path: Path } | null => {
+        const path: (string | number)[] = [];
+        let at = node;
+        while (at.type === "MemberExpression") {
+            const object: Node = at.object;
+            const key = at.computed ? literalKey(at.property) : at.property.type === "Identifier" ? at.property.name : null;
+            if (at.computed && key === null) {
+                const access = arrayAccess(object);
+                const alias = object.type === "Identifier" ? aliases.get(object.name) : undefined;
+                const named = object.type === "Identifier" && structNames.has(object.name);
+                const kind = access !== null ? kindOf(access.key) : alias !== undefined ? kindOf(alias.key) : named ? "structs" : undefined;
+                return kind === "structs" && simple(object) && simple(at.property) ? { value: object, index: at.property, path: path.reverse() } : null;
+            }
+            if (key === null) return null;
+            path.push(key);
+            at = object;
+        }
+        return null;
+    };
+
+    /** Vectors' arithmetic, per number, by function name: what each number of the result is of each argument's. */
+    const vectorFunctions: ReadonlyMap<string, { readonly vectors: readonly boolean[]; readonly of: (parts: readonly Part[], slice: (start: number, end: number) => string) => string; readonly atomic: boolean }> = new Map([
+        ["add", { vectors: [true, true], of: ([a, b], slice) => `${a && operand(a, slice)} + ${b && operand(b, slice)}`, atomic: false }],
+        ["subtract", { vectors: [true, true], of: ([a, b], slice) => `${a && operand(a, slice)} - ${b && operand(b, slice)}`, atomic: false }],
+        ["multiply", { vectors: [true, true], of: ([a, b], slice) => `${a && operand(a, slice)} * ${b && operand(b, slice)}`, atomic: false }],
+        ["scale", { vectors: [true, false], of: ([a, b], slice) => `${a && operand(a, slice)} * ${b && operand(b, slice)}`, atomic: false }],
+        ["negate", { vectors: [true], of: ([a], slice) => `-${a && operand(a, slice)}`, atomic: false }],
+        ["min", { vectors: [true, true], of: ([a, b], slice) => `Math.min(${a?.text(slice)}, ${b?.text(slice)})`, atomic: true }],
+        ["max", { vectors: [true, true], of: ([a, b], slice) => `Math.max(${a?.text(slice)}, ${b?.text(slice)})`, atomic: true }],
+    ]);
+
+    /** A call of a vector namespace's arithmetic, `Vec3.add(a, b)`, as each of its numbers; null where it isn't one, or an argument can't be read per number. */
+    const vectorParts = (node: Node, substitutions: Substitutions): readonly Part[] | null => {
+        if (node.type !== "CallExpression" || node.callee.type !== "MemberExpression" || node.callee.computed || node.callee.object.type !== "Identifier"
+            || node.callee.property.type !== "Identifier" || !isModuleName(node.callee.object.name)) return null;
+        const size = names.vector(node.callee.object.name);
+        const operation = vectorFunctions.get(node.callee.property.name);
+        if (size === undefined || operation === undefined || node.arguments.length !== operation.vectors.length) return null;
+        const byArgument: (readonly Part[])[] = [];
+        for (const [position, argument] of node.arguments.entries()) {
+            if (argument.type === "SpreadElement") return null;
+            const parts = operation.vectors[position] ? componentsOf(argument, size, substitutions)
+                : simple(argument) || substitutions.has(argument) ? Array.from({ length: size }, () => partOf(argument, substitutions)) : null;
+            if (parts === null) return null;
+            byArgument.push(parts);
+        }
+        return Array.from({ length: size }, (_, k) => ({ text: slice => operation.of(byArgument.map(parts => parts[k] ?? { text: () => "NaN", atomic: true }), slice), atomic: operation.atomic }));
+    };
+
+    /** A vector's `size` numbers, each read where it's used; null where they can't be. */
+    const componentsOf = (node: Node, size: number, substitutions: Substitutions): readonly Part[] | null => {
+        if (node.type === "ArrayExpression") {
+            if (node.elements.length !== size || node.elements.some(item => item === null || item.type === "SpreadElement")) return null;
+            return node.elements.map(item => partOf(item ?? node, substitutions));
+        }
+        const vector = vectorParts(node, substitutions);
+        if (vector !== null) return vector.length === size ? vector : null;
+        const mapped = substitutions.get(node);
+        if (mapped !== undefined) {
+            return Array.from({ length: size }, (_, k) => {
+                const site = readSite("leafRead$", [...mapped.path, k]);
+                return { text: () => `${site}(${mapped.at})`, atomic: true };
+            });
+        }
+        const member = structMemberAt(node);
+        if (member !== null) {
+            return Array.from({ length: size }, (_, k) => {
+                const site = readSite("leafRead$", [...member.path, k]);
+                return { text: slice => `${site}(${slice(member.value.start, member.value.end)}, ${slice(member.index.start, member.index.end)})`, atomic: true };
+            });
+        }
+        if (!simple(node) || node.type === "Literal") return null;
+        return Array.from({ length: size }, (_, k) => ({ text: slice => `${textOf(node, substitutions)(slice)}[${k}]`, atomic: true }));
+    };
+
+    /** A whole value written at `base` of an element, as the leaves or parts its literals and vectors' arithmetic give. */
+    const flatten = (node: Node, base: Path, substitutions: Substitutions): readonly Entry[] => {
+        if (node.type === "ObjectExpression" && node.properties.every(property => property.type === "Property" && property.kind === "init" && !property.method
+            && (property.computed ? literalKey(property.key) !== null : property.key.type === "Identifier"))) {
+            return node.properties.flatMap(property => {
+                if (property.type !== "Property") return [];
+                const key = property.computed ? literalKey(property.key) : property.key.type === "Identifier" ? property.key.name : null;
+                return key === null ? [] : flatten(property.value, [...base, key], substitutions);
+            });
+        }
+        if (node.type === "ArrayExpression" && node.elements.every(item => item !== null && item.type !== "SpreadElement")) {
+            return node.elements.flatMap((item, k) => item === null ? [] : flatten(item, [...base, k], substitutions));
+        }
+        const vector = vectorParts(node, substitutions);
+        if (vector !== null) return vector.map((part, k) => ({ path: [...base, k], part, node: null }));
+        return [{ path: base, part: partOf(node, substitutions), node }];
+    };
 
     /**
      * A member of an array of structs at an index, `value[index].a.b`, its path literal keys: a read of it a call of
@@ -243,19 +415,16 @@ export const arrayUsesOf = (
         }
         const parent = ancestors[depth - 1];
         const index = element.property;
-        const member = path.map(key => `[${JSON.stringify(key)}]`).join("");
-        /** A site's function: its leaf, made once for the array's element layout, else, for an array that isn't one of structs, as written. */
-        const siteOf = (base: string, write: boolean): string => {
-            const name = names.site(base);
-            const leaf = `let l = ${name}.l; if (l === undefined || l.items !== v.items) l = ${name}.l = v.leaf(${JSON.stringify(path)});`;
-            sites.push(write
-                ? `function ${name}(v, i, x) { if (typeof v?.leaf !== "function") return v[i]${member} = x; ${leaf} return l.write(v, i, x); }`
-                : `function ${name}(v, i) { if (typeof v?.leaf !== "function") return v[i]${member}; ${leaf} return l.read(v, i); }`);
-            return name;
-        };
+        const siteOf = (base: string, write: boolean): string => write ? storeSite(path) : readSite(base, path);
         const at = (slice: (start: number, end: number) => string): string => `${slice(value.start, value.end)}, ${slice(index.start, index.end)}`;
         if (parent?.type === "AssignmentExpression" && parent.left === top) {
             found.written = true;
+            // A tuple, a struct or Vec3's arithmetic written whole, in a statement: each leaf stored, with no value made.
+            const entries = parent.operator === "=" && ancestors[depth - 2]?.type === "ExpressionStatement" ? flatten(parent.right, path, noSubstitutions) : null;
+            if (entries !== null && (entries.length !== 1 || entries[0]?.node === null)) {
+                const store = elementStoreSite(path, entries.map(entry => entry.path));
+                return void rewrites.push({ start: parent.start, end: parent.end, text: slice => `${store}(${at(slice)}, ${entries.map(entry => entry.part.text(slice)).join(", ")})` });
+            }
             const store = siteOf("leafStore$", true);
             if (parent.operator === "=") return void rewrites.push({ start: parent.start, end: parent.end, text: slice => `${store}(${at(slice)}, ${slice(parent.right.start, parent.right.end)})` });
             const operator = parent.operator.slice(0, -1);
@@ -273,9 +442,154 @@ export const arrayUsesOf = (
             const read = siteOf("leafRead$", false);
             return void rewrites.push({ start: parent.start, end: parent.end, text: slice => `${store}(${at(slice)}, ${read}(${at(slice)}) ${parent.operator === "++" ? "+" : "-"} 1)` });
         }
-        if (isWritten(top, parent)) fail(top, "a member of a struct in an array is written by assigning it");
+        if (isWritten(top, parent, ancestors[depth - 2])) fail(top, "a member of a struct in an array is written by assigning it");
         const read = siteOf(path.length === 0 ? "elementRead$" : "leafRead$", false);
         rewrites.push({ start: top.start, end: top.end, text: slice => `${read}(${at(slice)})` });
+    };
+
+    /** Whether `node` refers to any of `names`. */
+    const mentions = (node: Node, names: ReadonlySet<string>): boolean => {
+        const visit = (at: Node, parent: Node | undefined): boolean => (at.type === "Identifier" && names.has(at.name) && !isName(at, parent))
+            || children(at).some(child => visit(child, at));
+        return visit(node, undefined);
+    };
+
+    /**
+     * The reads of members of a mapped element, the parameter `name` of `callback`, as reads of their leaves of the
+     * element at `at`; null where it's used otherwise, whole, written or declared again, or inside an index.
+     */
+    const memberSubstitutions = (callback: FunctionNode, name: string, at: string): Substitutions | null => {
+        let again = false;
+        declaredIn(callback.body, declared => { again = again || declared === name; });
+        if (again) return null;
+        const found = new Map<Node, { readonly site: string; readonly at: string; readonly path: Path }>();
+        let usable = true;
+        const visit = (node: Node, ancestors: readonly Node[]): void => {
+            if (node.type === "Identifier" && node.name === name && !isName(node, ancestors.at(-1))) {
+                const path: (string | number)[] = [];
+                let top: Node = node;
+                let depth = ancestors.length - 1;
+                for (;;) {
+                    const up = ancestors[depth];
+                    if (up?.type !== "MemberExpression" || up.object !== top) break;
+                    const key = up.computed ? literalKey(up.property) : up.property.type === "Identifier" ? up.property.name : null;
+                    if (key === null) break;
+                    path.push(key);
+                    top = up;
+                    depth--;
+                }
+                const indexed = ancestors.some((ancestor, k) => ancestor.type === "MemberExpression" && ancestor.computed && (ancestors[k + 1] ?? node) === ancestor.property);
+                if (path.length === 0 || indexed || isWritten(top, ancestors[depth], ancestors[depth - 1])) usable = false;
+                else found.set(top, { site: readSite("leafRead$", path), at, path });
+                return;
+            }
+            for (const child of children(node)) visit(child, [...ancestors, node]);
+        };
+        visit(callback.body, []);
+        return usable ? found : null;
+    };
+
+    /** What a callback returns: an arrow's expression, or a block's one `return`'s; null for any other. */
+    const returned = (callback: FunctionNode): Node | null => {
+        if (callback.body.type !== "BlockStatement") return callback.body;
+        const [only, ...rest] = callback.body.body;
+        return rest.length === 0 && only?.type === "ReturnStatement" && only.argument !== null && only.argument !== undefined ? only.argument : null;
+    };
+
+    /**
+     * A whole value of an array written in the statement `statement`, `target = value`, filled straight into storage
+     * where the build sees how: a map of an array, an array literal, `Array.from({ length }, f)`, each element's leaves
+     * stored as they're computed. Its storage, where the length is the same and nothing it reads is the array, is the
+     * array's own; else a new one, which assigning it copies in or keeps.
+     */
+    const wholeWrite = (target: Node, assignment: Node & { readonly type: "AssignmentExpression" }, statement: Node, structs: boolean): void => {
+        const written = arrayAccess(target);
+        if (written === null) return;
+        const { right } = assignment;
+        const arrays = new Set([...rowName === null ? [] : [rowName], ...contextName === null ? [] : [contextName], ...resourceNames, ...aliases.keys(), ...constNames]);
+        const n = names.site("");
+        const [source, destination, at, count, length] = ["s$", "d$", "i$", "k$", "n$"].map(base => `${base}${n}`);
+        /** A store of an element at `index` of what `node` gives, its members substituted. */
+        const store = (node: Node, index: string, substitutions: Substitutions): Text | null => {
+            if (!structs) return slice => `${destination}[${index}] = (${textOf(node, substitutions)(slice)});`;
+            const entries = flatten(node, [], substitutions);
+            const site = elementStoreSite([], entries.map(entry => entry.path));
+            return slice => `${site}(${destination}, ${index}, ${entries.map(entry => entry.part.text(slice)).join(", ")});`;
+        };
+        const assigned = (slice: (start: number, end: number) => string): string => `${slice(target.start, target.end)} = ${destination};`;
+        const fallback = (slice: (start: number, end: number) => string): string => `if (${source} === null || ${source} === undefined) ${slice(assignment.start, assignment.end)}; else`;
+        const intoUsed = (): void => void sites.push(`function ${names.into}(s, n, inPlace) { if (inPlace && s.length === n) return s; return typeof s.leaf === "function" ? new s.constructor(new ArrayBuffer(n * s.items.stride), 0, n, s.items) : ArrayBuffer.isView(s) ? new s.constructor(n) : new Array(n); }`);
+        if (right.type === "CallExpression" && right.callee.type === "MemberExpression" && !right.callee.computed && right.callee.property.type === "Identifier") {
+            const [callback, ...others] = right.arguments.slice(-1);
+            const fn = callback !== undefined && isFunctionNode(callback) && !("async" in callback && callback.async === true) && !("generator" in callback && callback.generator === true) ? callback : null;
+            if (fn === null || others.length > 0 || fn.params.length > 2 || !fn.params.every(parameter => parameter.type === "Identifier")) return;
+            const result = returned(fn);
+            if (result === null) return;
+            const [element, index] = fn.params.map(parameter => parameter.type === "Identifier" ? parameter.name : "");
+            const own = index === undefined ? "" : `const ${index} = ${at}; `;
+            const { object } = right.callee;
+            // `source.map(f)`: an element and its index each turn, the element's members its leaves.
+            if (right.callee.property.name === "map" && right.arguments.length === 1 && object.type !== "Super") {
+                const from = arrayAccess(object);
+                const inPlace = from !== null && from.group === written.group && from.key === written.key && !mentions(fn.body, arrays);
+                const substitutions = structs && element !== undefined ? memberSubstitutions(fn, element, `${source}, ${at}`) : noSubstitutions;
+                if (substitutions === null) return;
+                const stored = store(result, at, substitutions);
+                if (stored === null) return;
+                fused.add(right);
+                intoUsed();
+                const held = !structs && element !== undefined ? `const ${element} = ${source}[${at}]; ` : "";
+                return void rewrites.push({
+                    start: statement.start, end: statement.end,
+                    text: slice => `{ const ${source} = ${slice(object.start, object.end)}; const ${destination} = ${names.into}(${source}, ${source}.length, ${inPlace}); `
+                        + `for (let ${at} = 0; ${at} < ${source}.length; ${at}++) { ${held}${own}${stored(slice)} } ${assigned(slice)} }`,
+                });
+            }
+            // `Array.from({ length }, f)`: an index each turn, its unused element `undefined`.
+            const [shape] = right.arguments;
+            if (object.type === "Identifier" && object.name === "Array" && !isModuleName("Array") && !declared.has("Array") && right.callee.property.name === "from"
+                && right.arguments.length === 2 && shape?.type === "ObjectExpression" && shape.properties.length === 1) {
+                const [property] = shape.properties;
+                if (property?.type !== "Property" || property.computed || property.key.type !== "Identifier" || property.key.name !== "length" || property.kind !== "init") return;
+                if (element !== undefined && mentions(fn.body, new Set([element]))) return;
+                const stored = store(result, at, noSubstitutions);
+                if (stored === null) return;
+                intoUsed();
+                const inPlace = !mentions(fn.body, arrays) && !mentions(property.value, arrays);
+                return void rewrites.push({
+                    start: statement.start, end: statement.end,
+                    text: slice => `{ const ${source} = ${slice(target.start, target.end)}; ${fallback(slice)} { const ${length} = ${slice(property.value.start, property.value.end)}; `
+                        + `const ${destination} = ${names.into}(${source}, ${length}, ${inPlace}); for (let ${at} = 0; ${at} < ${length}; ${at}++) { ${own}${stored(slice)} } ${assigned(slice)} } }`,
+                });
+            }
+            return;
+        }
+        // An array literal: its elements stored in turn, and its spreads' copied.
+        if (right.type !== "ArrayExpression" || right.elements.some(item => item === null)) return;
+        const items = right.elements.flatMap(item => item === null ? [] : [item]);
+        const spreads = items.filter(item => item.type === "SpreadElement");
+        const inPlace = spreads.length === 0 && !mentions(right, arrays);
+        const parts = items.map((item, k) => {
+            if (item.type === "SpreadElement") return { spread: `p$${n}_${k}`, node: item.argument, stored: null };
+            return { spread: null, node: item, stored: store(item, spreads.length === 0 ? `${k}` : count, noSubstitutions) };
+        });
+        if (parts.some(part => part.spread === null && part.stored === null)) return;
+        intoUsed();
+        if (spreads.length > 0) {
+            sites.push(`function ${names.copyInto}(d, k, s) { if (typeof d.leaf === "function" && s instanceof d.constructor && s.items === d.items) { d.views.u8.set(s.views.u8, k * d.items.stride); return k + s.length; } `
+                + `if (ArrayBuffer.isView(d)) { d.set(s, k); return k + s.length; } const write = typeof d.leaf === "function" ? d.leaf([]) : null; for (const x of s) { if (write === null) d[k] = x; else write.write(d, k, x); k++; } return k; }`);
+        }
+        const lengthOf = spreads.length === 0 ? `${items.length}` : [...parts.flatMap(part => part.spread === null ? [] : [`${part.spread}.length`]), ...items.length > spreads.length ? [`${items.length - spreads.length}`] : []].join(" + ");
+        rewrites.push({
+            start: statement.start, end: statement.end,
+            text: slice => {
+                const held = parts.flatMap(part => part.spread === null ? [] : [`const ${part.spread} = ${slice(part.node.start, part.node.end)}; `]).join("");
+                const filled = parts.map(part => part.spread !== null ? `${count} = ${names.copyInto}(${destination}, ${count}, ${part.spread});`
+                    : spreads.length === 0 ? part.stored?.(slice) ?? "" : `${part.stored?.(slice) ?? ""} ${count}++;`).join(" ");
+                return `{ const ${source} = ${slice(target.start, target.end)}; ${fallback(slice)} { ${held}const ${destination} = ${names.into}(${source}, ${lengthOf}, ${inPlace}); `
+                    + `${spreads.length === 0 ? "" : `let ${count} = 0; `}${filled} ${assigned(slice)} } }`;
+            },
+        });
     };
 
     /**
@@ -298,6 +612,7 @@ export const arrayUsesOf = (
                 if (isWritten(parent, grandparent)) fail(parent, "an array of numbers keeps its length in a system: assign it a whole new value instead");
                 return;
             }
+            if (fused.has(grandparent ?? value)) return;
             if (found.structs && name !== null && grandparent?.type === "CallExpression" && grandparent.callee === parent) {
                 if (lengthChanging.has(name)) fail(parent, `an array keeps its length in a system, so it has no ${name}: assign it a whole new value instead`);
                 if (inPlace.has(name)) fail(parent, `an array of structs is written element by element, by index, so its ${name} isn't called in a system`);
@@ -346,8 +661,11 @@ export const arrayUsesOf = (
             }
             return escape(value, `it calls its ${name}, which may keep it`);
         }
-        // A whole value written replaces it, holding no view.
-        if (parent.type === "AssignmentExpression" && parent.left === value && parent.operator === "=") return;
+        // A whole value written replaces it, holding no view: filled straight into storage where the build sees how.
+        if (parent.type === "AssignmentExpression" && parent.left === value && parent.operator === "=") {
+            if (rewrite && grandparent?.type === "ExpressionStatement") wholeWrite(value, parent, grandparent, found.structs);
+            return;
+        }
         if (parent.type === "ForOfStatement" && parent.right === value) return;
         if (parent.type === "SpreadElement" && (grandparent?.type === "ArrayExpression" || grandparent?.type === "CallExpression" || grandparent?.type === "NewExpression")) return;
         if (isTested(value, parent)) return;
@@ -364,6 +682,8 @@ export const arrayUsesOf = (
             const count = new Map<string, number>();
             declaredIn(scope.body, declaredName => count.set(declaredName, (count.get(declaredName) ?? 0) + 1));
             if (count.get(name) !== 1 || scope.params.some(parameter => patternNames(parameter).includes(name))) return escape(value, `${name} is declared again`);
+            if (found.structs) structNames.add(name);
+            constNames.add(name);
             return followName(name, scope, found, rewrite, seen, parent.id);
         }
         if (parent.type === "CallExpression" && parent.callee !== value) {
@@ -474,6 +794,19 @@ const isImmediate = (fn: Node, parent: Node): boolean => {
     if (parent.type !== "CallExpression" || parent.callee === fn) return false;
     const name = propertyName(parent.callee);
     return name !== null && (reading.has(name) || fresh.has(name) || name === "sort");
+};
+
+/** A path in an array's element: its members' names and tuples' indexes. */
+type Path = readonly (string | number)[];
+
+/** An object or array literal holding `values` at `paths`, as JS: what a whole value written at them would be. */
+const literalOf = (paths: readonly Path[], values: readonly string[]): string => {
+    const only = paths[0];
+    if (paths.length === 1 && only !== undefined && only.length === 0) return values[0] ?? "undefined";
+    const keys = [...new Set(paths.map(path => path[0]))];
+    const of = (key: string | number | undefined): string => literalOf(paths.flatMap(path => path[0] === key ? [path.slice(1)] : []), values.filter((_, k) => paths[k]?.[0] === key));
+    if (keys.every(key => typeof key === "number")) return `[${keys.map(of).join(", ")}]`;
+    return `{ ${keys.map(key => `${JSON.stringify(key)}: ${of(key)}`).join(", ")} }`;
 };
 
 const binaryOperators: ReadonlySet<string> = new Set(["+", "-", "*", "/", "%", "**", "<<", ">>", ">>>", "&", "|", "^"]);

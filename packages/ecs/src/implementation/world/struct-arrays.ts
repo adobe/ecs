@@ -126,6 +126,10 @@ export class StructArray {
     leaf(path: Path): StructLeaf {
         return structLeafOf(this.items, path);
     }
+    /** Where its elements start in their buffer, which a WASM kernel addresses a resource's at. */
+    get byteOffset(): number {
+        return this.views.u8.byteOffset;
+    }
     /** A copy of the element at `index`, or undefined for one it doesn't have. */
     at(index: number): unknown {
         const k = elementIndex(index, this.length);

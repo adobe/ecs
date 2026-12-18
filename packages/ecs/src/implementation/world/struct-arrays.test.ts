@@ -1,9 +1,9 @@
 // © 2026 Adobe. MIT License. See /LICENSE for details.
 import { describe, expect, it } from "vitest";
 import type { Entity } from "../../interface/entity/entity.js";
-import { Vec3, type F32 } from "../../interface/math/index.js";
 import { workers } from "../../interface/resources/workers.js";
-import { System } from "../../interface/system/system.js";
+// Vec3 from the package, as an app imports it with System, so the build reads its arithmetic per number.
+import { System, Vec3, type F32 } from "../../index.js";
 import { Query } from "../../interface/query/query-type.js";
 import { createWorld, join } from "./create.js";
 import { readEach, readResource, select } from "./reads.test-helper.js";

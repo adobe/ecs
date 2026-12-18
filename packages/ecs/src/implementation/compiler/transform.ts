@@ -282,6 +282,14 @@ export const transformKernels = async (
     const archetypeName = uniqueName(code, "archetype$");
     const copyName = uniqueName(code, "copyArray$");
     const mapName = uniqueName(code, "mapArray$");
+    const intoName = uniqueName(code, "intoArray$");
+    const copyIntoName = uniqueName(code, "copyInto$");
+    const specifiers = packageSpecifiersOf(program, locals);
+    /** How many numbers the values of a vector namespace the module imports from the package hold, by its local name. */
+    const vector = (name: string): number | undefined => {
+        const binding = module.bindings.get(name);
+        return binding?.kind === "import" && specifiers.has(binding.specifier) ? vectorSizes.get(binding.imported) : undefined;
+    };
     /** The functions of the sites of structs' members in arrays, and how many there are. */
     const arraySites: string[] = [];
     let sites = 0;
@@ -321,7 +329,7 @@ export const transformKernels = async (
      */
     const arraysIn = (used: Used, created: Created, declared: ObjectExpression, body: Node, positions: { readonly row: number; readonly context: number }): Used => {
         if (arrayKeys.size === 0) return used;
-        const uses = arrayUsesOf(body, positions, module.bindings, arrayKind, { map: mapName, copy: copyName, site: base => `${base}${sites++}` });
+        const uses = arrayUsesOf(body, positions, module.bindings, arrayKind, { map: mapName, copy: copyName, site: base => `${base}${sites++}`, into: intoName, copyInto: copyIntoName, vector });
         arraySites.push(...uses.sites);
         mapping = mapping || uses.maps;
         const reading = created !== "system" || declaresTrue(declared, "readonly");
@@ -530,7 +538,7 @@ export const transformKernels = async (
     const indexed = indexing ? [archetypeFunction(archetypeName)] : [];
     const copying = [
         ...arrayRewrites.length > 0 ? [`function ${copyName}(value) { return ArrayBuffer.isView(value) ? Array.from(value) : typeof value?.toArray === "function" ? value.toArray() : value; }`] : [],
-        ...arraySites,
+        ...new Set(arraySites),
         ...mapping ? [mapFunction(mapName)] : [],
     ];
     return { code: [...imports, result, ...prepared, ...marking, ...giving, ...indexed, ...copying].join("\n"), kernels, dependencies: [...dependencies], warnings };
@@ -547,7 +555,10 @@ const computedKeys = (node: Node, found: Map<string, Node>): void => {
 };
 
 /** Names for rewrites that are read for what they find, never written into the module. */
-const unwritten = { map: "", copy: "", site: (base: string): string => base };
+const unwritten = { map: "", copy: "", site: (base: string): string => base, into: "", copyInto: "", vector: (): undefined => undefined };
+
+/** How many numbers each of the package's vector namespaces' values hold. */
+const vectorSizes: ReadonlyMap<string, number> = new Map([["Vec2", 2], ["Vec3", 3], ["Vec4", 4]]);
 
 /** What a body uses, with the arrays of numbers whose elements it may write as changed inside their values. */
 const withElementWrites = (used: Used, uses: { readonly row: ReadonlySet<string>; readonly resources: ReadonlySet<string> } | null): Used => {

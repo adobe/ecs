@@ -4,7 +4,7 @@ import type { Expression, Node, ObjectExpression, Program as Estree, SimpleCallE
 import { arrayConstructorNames, layoutOf, samePath, type Layout } from '../../interface/registry/layout.js';
 import type { Schema } from '../../interface/schema/schema.js';
 import type { Program } from '../world/kernel.js';
-import { generateWasmOrReason, type Type, type WasmColumn, type WasmLookup, type WasmScalar } from '../world/wasm.js';
+import { generateWasmOrReason, type Type, type WasmColumn, type WasmLookup, type WasmArray, type WasmScalar } from '../world/wasm.js';
 import { generateWgsl, type ScalarKind } from '../world/wgsl.js';
 import { usedBy } from './body-access.js';
 import type { CompiledKernel, KernelExplanation } from './compile-kernel.js';
@@ -376,10 +376,10 @@ export const describeSystems = async (sites: TransformedSites, format: (code: st
     };
 
     /** By resource, the typed array a kernel's resource is, from its layout; null for any other. */
-    const arraysOf = (explanation: KernelExplanation) => (resource: number) => {
+    const arraysOf = (explanation: KernelExplanation) => (resource: number): WasmArray | null => {
         const layout = layoutNamed(explanation.signature.resources[resource] ?? "");
         // An array of numbers' length is its view's, read at each call.
-        if (typeof layout === "object" && layout.kind === "array") return layout.element === null ? null : { name: arrayConstructorNames[layout.element], length: 0 };
+        if (typeof layout === "object" && layout.kind === "array") return layout.element === null ? { name: "Uint8Array", length: 0, items: itemsOf(layout.items) } : { name: arrayConstructorNames[layout.element], length: 0 };
         return typeof layout === "object" && layout.kind === "linear" ? layout.array ?? null : null;
     };
 

@@ -9,12 +9,12 @@ import { entityWords } from './entities.js';
 
 import {
     indexParameterCount, importsOf, instantiateWasm, noSharedValues, scalarOfExpression, scalarValue, scalarValues,
-    type Type, type WasmColumn, type WasmIndexLookup, type WasmKernel, type WasmKeyValue, type WasmLookup, type WasmProbe, type WasmRun, type WasmScalar,
+    type ArrayItems, type Type, type WasmColumn, type WasmIndexLookup, type WasmKernel, type WasmKeyValue, type WasmLookup, type WasmProbe, type WasmRun, type WasmScalar,
 } from './wasm-runtime.js';
 
 export {
     indexParameterCount, importsOf, instantiateWasm, noSharedValues, scalarOfExpression, scalarValue, scalarValues,
-    type Type, type WasmColumn, type WasmIndexLookup, type WasmKernel, type WasmKeyValue, type WasmLookup, type WasmProbe, type WasmRun, type WasmScalar,
+    type ArrayItems, type Type, type WasmColumn, type WasmIndexLookup, type WasmKernel, type WasmKeyValue, type WasmLookup, type WasmProbe, type WasmRun, type WasmScalar,
 };
 
 type Expression = Program.Expression;
@@ -237,7 +237,8 @@ const readsArrays = (statements: readonly Statement[]): boolean => {
 };
 
 /** A typed array resource as kernels address it: its elements' type and how many it has. */
-export type WasmArray = { readonly name: keyof TypedArrays; readonly length: number };
+/** A resource read in place: a typed array, or an array of structs, its bytes as a `Uint8Array`'s and its elements laid out as `items`. */
+export type WasmArray = { readonly name: keyof TypedArrays; readonly length: number; readonly items?: ArrayItems };
 
 export const generateWasmOrReason = (
     source: Program,
@@ -301,6 +302,11 @@ export const generateWasmOrReason = (
     const arrayLeafOf = (array: ArraySource, path: readonly (number | string)[]): { readonly view: View; readonly offset: number; readonly stride: number; readonly boolean: boolean } => {
         if (array.kind === "resource") {
             const found = arrays(array.index);
+            if (found?.items !== undefined) {
+                const leaf = found.items.leaves.find(candidate => candidate.path.length === path.length && candidate.path.every((key, k) => key === path[k]));
+                if (leaf === undefined) throw unsupported(`it reads [${path.join(", ")}] of a resource's elements, which isn't a leaf of them`);
+                return { view: leaf.view, offset: leaf.offset, stride: found.items.stride, boolean: leaf.boolean };
+            }
             if (found === null || path.length > 0) throw unsupported("it reads a resource as an array of numbers, which it isn't");
             const view = viewsOfNames[found.name];
             return { view, offset: 0, stride: bytesOf(view), boolean: false };
