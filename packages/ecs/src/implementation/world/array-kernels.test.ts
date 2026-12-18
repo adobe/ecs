@@ -14,16 +14,27 @@ const parse = (code: string) => estreeOf(parseAst(code));
 
 const header = `import { System } from "ecs";
 const samples = "samples";
+const bodies = "bodies";
 const order = "order";
 `;
 
+/** `bodies`' structs, `{ position: Vec3; mass: F32; resting: boolean }`, as the world lays them out: 20 bytes each. */
+const bodyItems = {
+    stride: 20,
+    leaves: [
+        { path: ["position", 0], view: "f32", offset: 0, boolean: false }, { path: ["position", 1], view: "f32", offset: 4, boolean: false },
+        { path: ["position", 2], view: "f32", offset: 8, boolean: false }, { path: ["mass"], view: "f32", offset: 12, boolean: false },
+        { path: ["resting"], view: "u8", offset: 16, boolean: true },
+    ],
+} as const;
+
 /** A kernel of `body` over `samples`, an array of f32s, and `order`, a number: its JS and its program. */
-const compile = async (body: string): Promise<{ readonly js: string; readonly program: Program; readonly columns: readonly WasmColumn[] }> => {
-    const source = `${header}export const k = System.create({ kernel: true, components: { with: [samples, order] } }, (row) => {\n${body}\n});\n`;
+const compile = async (body: string, components = "samples, order"): Promise<{ readonly js: string; readonly program: Program; readonly columns: readonly WasmColumn[] }> => {
+    const source = `${header}export const k = System.create({ kernel: true, components: { with: [${components}] } }, (row) => {\n${body}\n});\n`;
     const result = await transformKernels(source, "/test.js", parse, async specifier => specifier === "ecs" ? ownCopy : null,
         index => JSON.stringify(`kernel:${index}`), createLinker({
             packages: nodeCopies,
-            arrays: file => new Set(file === "/test.js" ? ["samples"] : []),
+            arrays: file => new Map(file === "/test.js" ? [["samples", "numbers"], ["bodies", "structs"]] as const : []),
             resolve: async specifier => specifier === "ecs" ? ownCopy.index : { error: `${specifier} can't be resolved` },
             load: async () => ({ code: "" }),
         }, parse));
@@ -34,7 +45,11 @@ const compile = async (body: string): Promise<{ readonly js: string; readonly pr
     const program = JSON.parse(found[1] ?? "null") as Program;
     // Its columns as the world gives them: `samples`' handles, `order`'s f64s, and tick columns.
     const kinds = [.../\ncolumns: \[(.*)\],\n/.exec(result.code)?.[1]?.matchAll(/kind: "(\w+)"/g) ?? []].map(match => match[1]);
-    const columns = kinds.map((kind): WasmColumn => kind === "array" ? { view: "u32", stride: 4, offset: 0, boolean: false, component: 0, element: "f32" }
+    const arrays = [.../\ncolumns: \[(.*)\],\n/.exec(result.code)?.[1]?.matchAll(/kind: "array", component: (\w+)/g) ?? []].map(match => match[1]);
+    let array = 0;
+    const columns = kinds.map((kind): WasmColumn => kind === "array" ? (arrays[array++] === "bodies"
+        ? { view: "u32", stride: 4, offset: 0, boolean: false, component: 0, items: bodyItems }
+        : { view: "u32", stride: 4, offset: 0, boolean: false, component: 0, element: "f32" })
         : kind === "field" ? { view: "f64", stride: 8, offset: 0, boolean: false, component: 1 }
         : { view: "u32", stride: 4, offset: 0, boolean: false, component: -1 });
     return { js: result.kernels[0] ?? "", program, columns };
@@ -134,5 +149,24 @@ row[order] = values[at + 1];`);
         expect([...new Float32Array(memory.buffer, 136 * 8 + 8, 3)]).toEqual([13, 16, 0]);
         expect(orders[0]).toBe(10);
         expect(orders[1]).toBeNaN();
+    });
+
+    it("store one member of a struct at an index alone, at its offset, with no check where proven, and stamp the row once", async () => {
+        const compiled = await compile(`const values = row[bodies];
+for (let i = 0; i < values.length; i++) { values[i].mass = values[i].position[2] * 2; values[i].resting = true; }
+values[row[order]].mass = 1;`, "bodies, order");
+        // JS: the leaf's view of each row's array, at `i` times its stride plus its offset.
+        expect(compiled.js).toMatch(/al\d+\[i_\d+ \* \d+ \+ \d+\] = \(ar\d+\[i_\d+ \* \d+ \+ \d+\] \* 2\);/);
+        expect(count(compiled.js, /c\d+\[x\d+\] = tick;/g)).toBe(1);
+        const text = wat(compiled);
+        // A store of the mass, of `resting` and of the mass at the row's order; a load of the position's z.
+        expect(count(text, /f32\.store/g)).toBe(2);
+        expect(count(text, /i32\.store8/g)).toBe(1);
+        expect(count(text, /f32\.load/g)).toBe(1);
+        expect(text).toMatch(/f32\.store offset=12/);
+        expect(text).toMatch(/f32\.load offset=8/);
+        // Only the store at the row's order is checked: it's behind a test, and nothing reads NaN.
+        expect(count(text, /\bif\b/g)).toBe(count(wat(await compile(`const values = row[bodies];
+for (let i = 0; i < values.length; i++) { values[i].mass = values[i].position[2] * 2; values[i].resting = true; }`, "bodies, order")), /\bif\b/g) + 1);
     });
 });

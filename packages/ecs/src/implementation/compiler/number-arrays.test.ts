@@ -13,6 +13,7 @@ const header = `import { System } from "ecs";
 const weights = "weights";
 const order = "order";
 const spectrum = "spectrum";
+const bodies = "bodies";
 const kept = [];
 `;
 
@@ -21,7 +22,7 @@ const transform = async (source: string): Promise<string> => {
     const result = await transformKernels(`${header}${source}`, "/test.js", parse, async specifier => specifier === "ecs" ? ownCopy : null,
         index => JSON.stringify(`kernel:${index}`), createLinker({
             packages: nodeCopies,
-            arrays: file => new Set(file === "/test.js" ? ["weights", "spectrum"] : []),
+            arrays: file => new Map(file === "/test.js" ? [["weights", "numbers"], ["spectrum", "numbers"], ["bodies", "structs"]] as const : []),
             resolve: async specifier => specifier === "ecs" ? ownCopy.index : { error: `${specifier} can't be resolved` },
             load: async () => ({ code: "" }),
         }, parse));
@@ -89,5 +90,20 @@ describe("arrays of numbers in bodies", () => {
             .toContain("failure: a kernel writes an array of numbers' elements in place, keeping its length");
         expect(await transform("export const k = System.create({ components: { with: [weights, order] } }, (row) => { row[weights] = [row[order]]; });\n"))
             .not.toContain("attachKernel");
+    });
+
+    test("rewrite a struct's member at an index to a store of that leaf alone, and a read of one to a load", async () => {
+        const written = await transform(system("(row) => { const values = row[bodies]; for (let i = 0; i < values.length; i++) values[i].mass = values[i].position[2]; }", "kernel: false, components: { with: [bodies] }"));
+        expect(written).not.toContain("values[i].mass");
+        expect(written).not.toContain("values[i].position[2]");
+        expect(written).toMatch(/leafStore\$\d+\(values, i, leafRead\$\d+\(values, i\)\)/);
+        expect(written).toContain("mutate: [bodies]");
+    });
+
+    test("give an element of an array of structs used whole as a copy, and fail the build where a writing system lets one escape", async () => {
+        const read = await transform(system("(row) => { kept.push(row[bodies][1]); }", "readonly: true, components: { with: [bodies] }"));
+        expect(read).toMatch(/kept\.push\(elementRead\$\d+\(row\[bodies\], 1\)\)/);
+        expect(await transform(system("(row) => { row[bodies][0].mass = 1; kept.push(row[bodies]); }", "kernel: false, components: { with: [bodies] }")))
+            .toContain("failure: this system writes bodies");
     });
 });
