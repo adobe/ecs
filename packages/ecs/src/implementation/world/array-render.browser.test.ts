@@ -10,8 +10,12 @@ import { gpu } from "./gpu.test-helper.js";
 const trail = Symbol("arrayRenderTest/trail");
 const shades = Symbol("arrayRenderTest/shades");
 const tag = Symbol("arrayRenderTest/tag");
+const palette = Symbol("arrayRenderTest/palette");
 
 declare module "@adobe/ecs" {
+    interface Resources {
+        [palette]: { type: readonly U8[]; default: [] };
+    }
     interface Components {
         [trail]: { type: readonly Vec3[] };
         [shades]: { type: readonly U8[] };
@@ -106,5 +110,64 @@ describe("arrays in render systems", () => {
     it.runIf(gpu)("draw what the CPU wrote in place, uploaded first, and what a GPU kernel wrote", async () => {
         expect(await drawn([nudge])).toEqual(lit([0, 0, 10], [1, 1, 20], [5, 2, 30], [7, 0, 200]));
         expect(await drawn([nudge, lower])).toEqual(lit([0, 1, 10], [1, 2, 20], [5, 3, 30], [7, 1, 200]));
+    });
+});
+
+/** A CPU system writing the palette's first entry. */
+const repaint = System.create({}, ({ resources }) => { resources[palette][0] = 90; });
+
+/** The red of each pixel a render system drawing each entity's first point in its palette entry, by row, leaves. */
+const paletted = async (systems: readonly System[]): Promise<number[]> => {
+    const own = await device();
+    const texture = own.createTexture({ size: [size, size], format: "rgba8unorm", usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC });
+    let pipeline: GPURenderPipeline | null = null;
+    const draw = System.render({ shader: { accessors: { point: trail }, resources: { tint: palette } } }, ({ encoder, tables }) => {
+        if (pipeline === null) return;
+        const pass = encoder.beginRenderPass({ colorAttachments: [{ view: texture.createView(), loadOp: "clear", clearValue: [0, 0, 0, 0], storeOp: "store" }] });
+        pass.setPipeline(pipeline);
+        for (const table of tables) {
+            table.bind(pass);
+            pass.draw(1, table.count);
+        }
+        pass.end();
+    });
+    const module = own.createShaderModule({
+        code: `${Gpu.wgsl(draw)}
+struct Out { @builtin(position) position: vec4f, @location(0) red: f32 }
+@vertex fn vertex(@builtin(instance_index) row: u32) -> Out {
+    let at = point(row, 0u);
+    // A row past the palette's end reads its last entry.
+    let entry = min(u32(at.x) / 7u, tint_length() - 1u);
+    return Out(vec4f((at.x + 0.5) / ${size}.0 * 2.0 - 1.0, 1.0 - (at.y + 0.5) / ${size}.0 * 2.0, 0.0, 1.0), f32(tint(entry)) / 255.0);
+}
+@fragment fn fragment(input: Out) -> @location(0) vec4f { return vec4f(input.red, 0.0, 0.0, 1.0); }`,
+    });
+    pipeline = own.createRenderPipeline({
+        layout: own.createPipelineLayout({ bindGroupLayouts: [Gpu.layout(own)] }),
+        vertex: { module, entryPoint: "vertex" },
+        fragment: { module, entryPoint: "fragment", targets: [{ format: "rgba8unorm" }] },
+        primitive: { topology: "point-list" },
+    });
+    const world = createWorld({ [workers]: 0, [gpuDevice]: own, [palette]: [50, 60] });
+    await world.run(spawn);
+    for (const system of systems) await world.run(system);
+    await world.run(draw);
+    const staging = own.createBuffer({ size: size * 256, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
+    const encoder = own.createCommandEncoder();
+    encoder.copyTextureToBuffer({ texture }, { buffer: staging, bytesPerRow: 256 }, [size, size]);
+    own.queue.submit([encoder.finish()]);
+    await staging.mapAsync(GPUMapMode.READ);
+    const bytes = new Uint8Array(staging.getMappedRange());
+    const reds = Array.from({ length: size * size }, (_, k) => bytes[Math.floor(k / size) * 256 + (k % size) * 4] ?? 0);
+    await world.dispose();
+    own.destroy();
+    return reds;
+};
+
+describe("resource arrays in render systems", () => {
+    it.runIf(gpu)("read a resource's array by index, with no row, and what the CPU wrote to it, uploaded first", async () => {
+        // The first entity's first point is at x 0, entry 0; the second's at x 7, entry 1.
+        expect(await paletted([])).toEqual(lit([0, 0, 50], [7, 0, 60]));
+        expect(await paletted([repaint])).toEqual(lit([0, 0, 90], [7, 0, 60]));
     });
 });

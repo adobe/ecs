@@ -9,7 +9,13 @@ const check = <_T extends true>() => { };
 const tint = Symbol("gpuTypeTest/tint");
 const trail = Symbol("gpuTypeTest/trail");
 const names = Symbol("gpuTypeTest/names");
+const palette = Symbol("gpuTypeTest/palette");
+const title = Symbol("gpuTypeTest/title");
 declare module '@adobe/ecs' {
+    export interface Resources {
+        [palette]: { type: readonly (readonly [number, number, number, number])[]; default: [] };
+        [title]: { type: string; default: "" };
+    }
     export interface Components {
         [tint]: { type: number };
         [trail]: { type: readonly (readonly [number, number, number])[] };
@@ -34,3 +40,8 @@ export const used = [code, layout(device)];
 export const polyline = System.render({ shader: { accessors: { points: trail } } }, () => {});
 // @ts-expect-error an array of strings is an object, which the GPU doesn't hold
 export const labels = System.render({ shader: { accessors: { label: names } } }, () => {});
+
+// A shader reads arrays of resources too, by name, with no row; any other resource isn't on the GPU.
+export const painted = System.render({ shader: { accessors: { points: trail }, resources: { colors: palette } } }, () => {});
+// @ts-expect-error a string isn't an array of structs or numbers
+export const titled = System.render({ shader: { accessors: { points: trail }, resources: { name: title } } }, () => {});
