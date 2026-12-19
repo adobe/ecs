@@ -4,6 +4,8 @@ import { Device, Surface, Target } from '@adobe/ecs-gpu';
 import { enabled, move, moveOnCpu, position, spawn, visible } from '../../particles/model/index.js';
 import { drawFrame, spawnView } from '../../particles/view/index.js';
 import * as ParticlesView from '../../particles/view/index.js';
+import * as Comets from '../../comets/model/index.js';
+import * as CometsView from '../../comets/view/index.js';
 
 /*
  * Starts the particles sample on the page that loads it. `?mode=gpu` moves particles on the GPU, `cpu` on workers (uploading
@@ -32,13 +34,15 @@ async function start(): Promise<void> {
     Surface.observe(canvas, world, surface);
     await world.run(spawnView, { surface });
     // The mode picks the move a frame runs, or none, so the moves are alternatives rather than one plugin's systems.
+    // Comets' trails advance on the GPU in the moving modes, and are drawn over the particles in every mode.
     const frames: Record<Mode, System> = {
-        gpu: System.create({ systems: [move, drawFrame] }),
-        cpu: System.create({ systems: [moveOnCpu, drawFrame] }),
-        static: drawFrame,
+        gpu: System.create({ systems: [move, Comets.advance, drawFrame, CometsView.draw] }),
+        cpu: System.create({ systems: [moveOnCpu, Comets.advance, drawFrame, CometsView.draw] }),
+        static: System.create({ systems: [drawFrame, CometsView.draw] }),
     };
     const frame = frames[mode];
     await world.run(spawn, { count, width, height });
+    await world.run(Comets.spawn, { count: 256, length: 48, width, height });
     /** For automated checks: a few drawn particles' positions, which an observer system reads back from the GPU. */
     const probed: (readonly number[])[] = [];
     const probe = System.create({ readonly: true, components: { with: [position, visible, enabled] } }, row => {
@@ -48,6 +52,16 @@ async function start(): Promise<void> {
         probed.length = 0;
         await world.run(probe);
         return [...probed];
+    });
+    /** For automated checks: the first comet's trail, which the GPU advances and an observer system reads back. */
+    let first: readonly (readonly number[])[] = [];
+    const probeTrail = System.create({ readonly: true, components: { with: [Comets.trail] } }, row => {
+        if (first.length === 0) first = row[Comets.trail];
+    });
+    Reflect.set(globalThis, "sampleTrail", async () => {
+        first = [];
+        await world.run(probeTrail);
+        return first;
     });
 
     // At most two frames of GPU work in flight, so the CPU can't run ahead of the GPU.

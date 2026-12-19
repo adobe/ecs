@@ -5,6 +5,7 @@ const samples = Symbol();
 const peaks = Symbol();
 const hits = Symbol();
 const name = Symbol();
+const levels = Symbol();
 
 /** A drum hit: when it sounds in its pattern, how loud, and where. */
 type Hit = { readonly time: F32; readonly gain: F32; readonly pan: Vec3 };
@@ -15,6 +16,9 @@ declare module "@adobe/ecs" {
         [peaks]: { type: readonly U8[] | null };
         [hits]: { type: readonly Hit[] };
         [name]: { type: string };
+    }
+    interface Resources {
+        [levels]: { type: readonly F32[]; default: [1, 0.5] };
     }
 }
 
@@ -53,10 +57,11 @@ const extend = System.create({ components: { with: [samples] } }, row => {
     row[samples] = [...row[samples], 0];
 });
 
-// A render system drawing each row's hits, an instance a row and a vertex a hit: its shader reads them by index.
+// A render system drawing each row's hits, an instance a row and a vertex a hit: its shader reads them by index, and
+// a resource's levels with no row.
 let pipeline: GPURenderPipeline | null = null;
 let target: GPUTextureView | null = null;
-const plot = System.render({ shader: { accessors: { hit: hits } } }, ({ encoder, tables }) => {
+const plot = System.render({ shader: { accessors: { hit: hits }, resources: { level: levels } } }, ({ encoder, tables }) => {
     if (pipeline === null || target === null) return;
     const pass = encoder.beginRenderPass({ colorAttachments: [{ view: target, loadOp: "clear", storeOp: "store" }] });
     pass.setPipeline(pipeline);
@@ -110,7 +115,7 @@ export const main = async (): Promise<void> => {
     flush("extended:");
     // Without a device, plot is skipped.
     await world.run(plot);
-    for (const accessor of shaderCode.match(/fn hit\w*\(.*?\) -> [\w<>]+/g) ?? []) console.log(accessor);
+    for (const accessor of shaderCode.match(/fn (?:hit|level)\w*\(.*?\) -> [\w<>]+/g) ?? []) console.log(accessor);
     console.log("kept:", kept.map(values => `${Array.isArray(values) ? "array" : "view"} ${values.join(" ")}`).sort().join("; "));
     // A joined thread reads them from shared memory.
     const channel = new MessageChannel();
