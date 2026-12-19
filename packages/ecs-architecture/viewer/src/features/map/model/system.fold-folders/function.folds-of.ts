@@ -44,4 +44,4 @@ export const foldsOf = (
     return found;
 };
 
-const ownKinds = new Set<MapNode["kind"]>(["component", "resource", "index", "archetype", "system", "element", "plugin"]);
+const ownKinds = new Set<MapNode["kind"]>(["component", "resource", "index", "archetype", "type", "member", "system", "element", "plugin"]);

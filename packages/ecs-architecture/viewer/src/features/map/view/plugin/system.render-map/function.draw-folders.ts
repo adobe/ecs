@@ -31,7 +31,7 @@ const drawFolder = (drawing: Drawing, folder: MapNode): MapFolder => {
     const element = document.createElement("map-folder");
     const typeSpace = typeSpaceOf(drawing, folder);
     element.heading = typeSpace?.name ?? folder.name;
-    if (typeSpace !== undefined) element.tag = "archetype";
+    if (typeSpace !== undefined) element.tag = typeSpace.kind === "archetype" ? "archetype" : "type";
     element.focusable = true;
     drawing.place(element, folder.id);
     const expansion = drawing.expansion(folder.id);
@@ -61,9 +61,9 @@ const fold = (drawing: Drawing, element: MapFolder, key: string): void => {
     drawing.folded(element, key);
 };
 
-/** The name of the archetype a folder is the TypeSpace of, `Todo` for `todo/`; undefined for any other folder. */
+/** The name of the TypeSpace a folder is, `Todo` for `todo/`; undefined for any other folder. */
 const typeSpaceName = (drawing: Drawing, folder: MapNode): string | undefined => typeSpaceOf(drawing, folder)?.name;
 
-/** The archetype a folder is the TypeSpace of; undefined for any other folder. */
+/** The archetype or type a folder is the TypeSpace of; undefined for any other folder. */
 const typeSpaceOf = (drawing: Drawing, folder: MapNode): MapNode | undefined =>
-    drawing.childrenOf(folder.id).find(each => each.kind === "archetype" && each.typeSpace === folder.id);
+    drawing.childrenOf(folder.id).find(each => (each.kind === "archetype" || each.kind === "type") && each.typeSpace === folder.id);

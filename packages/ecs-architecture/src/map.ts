@@ -6,7 +6,7 @@ import { dirname } from './implementation/path.js';
 
 /**
  * A node's id: `<kind>:<where>`, stable, readable and unique. `<where>` is a folder's path in the source folder, `.` for
- * the root; `<file>#<name>` for what a file declares (component, resource, index, archetype, system, element, plugin, definitions); a
+ * the root; `<file>#<name>` for what a file declares (component, resource, index, archetype, type, member, system, element, plugin, definitions); a
  * part of one after a dot: `property:<file>#<Class>.<property>`, `event:<file>#<Class>.<event>`,
  * `field:<file>#<system>.<field>`, `field:<file>#<Class>.<event>.<field>`, `connect:<file>#<plugin>`,
  * `listener:<file>#<plugin>.<event>` (then `.2`, `.3` for the same event again).
@@ -83,6 +83,25 @@ export type ArchetypeNode = Common & {
     readonly spawnedBy: readonly NodeId[];
     /** Whether its module's public files export it. */
     readonly exported: boolean;
+};
+
+/** A TypeSpace that is not an archetype: a type and a namespace of one name, headed by the type as written. */
+export type TypeNode = Common & {
+    readonly kind: 'type';
+    /** The TypeSpace's folder. */
+    readonly typeSpace: NodeId;
+    /** Its type as written, after the `=`. */
+    readonly type: string;
+    /** The members it makes public. */
+    readonly members: readonly NodeId[];
+};
+
+/** A function, constant or type a TypeSpace makes public. */
+export type MemberNode = Common & {
+    readonly kind: 'member';
+    readonly declares: 'function' | 'constant' | 'type';
+    /** A function's signature, a constant's type, a type's definition, as written; absent when it writes none. */
+    readonly type?: string;
 };
 
 /** A system a module exports or a plugin adds. */
@@ -186,7 +205,7 @@ export type ListenerNode = Common & {
 
 export type ArchitectureNode =
     | FolderNode | DeclarationNode | IndexNode | ArchetypeNode | SystemNode | ElementNode | PropertyNode | EventNode | FieldNode
-    | PluginNode | ConnectNode | DefinitionsNode | ListenerNode;
+    | TypeNode | MemberNode | PluginNode | ConnectNode | DefinitionsNode | ListenerNode;
 
 /** An application's architecture, flat: every node by its id, each referring to others by id. */
 export type ArchitectureDocument = {
@@ -381,6 +400,24 @@ const documentOf = (root: Folder, name: string, compiled: ReadonlyMap<string, Co
                 exported: true, doc: archetype.doc, source: archetype.source, file: archetype.file, line: archetype.line,
             };
         }
+    }
+    for (const folder of folders) {
+        const { typeSpace } = folder;
+        if (typeSpace === undefined) continue;
+        const parent = `folder:${folder.path}`;
+        const members = typeSpace.members.map(member => {
+            const id = `member:${member.file}#${member.name}`;
+            nodes[id] = {
+                kind: 'member', name: member.name, parent, declares: member.declares, ...(member.type === '' ? {} : { type: member.type }),
+                doc: member.doc, source: member.source, file: member.file, line: member.line,
+            };
+            return id;
+        });
+        if (folder.archetypes.length > 0 || typeSpace.type === '') continue;
+        nodes[`type:${typeSpace.file}#${typeSpace.name}`] = {
+            kind: 'type', name: typeSpace.name, parent, typeSpace: parent, type: typeSpace.type, members,
+            doc: typeSpace.doc, source: typeSpace.source, file: typeSpace.file, line: typeSpace.line,
+        };
     }
     // Connects last, so their listeners find every event and system input they name.
     for (const plugin of folders.flatMap(folder => folder.plugins)) addConnect(plugin);

@@ -383,6 +383,27 @@ describe('architectureOf', () => {
         expect(factsOf(document, size)).toMatchObject({ parent: 'folder:model', exported: false });
     });
 
+    it('lists a TypeSpace that is no archetype by its type and its public functions, constants and types, but not what is shown as another kind', async () => {
+        const document = await architectureOf({
+            'model/index.ts': "export * from './component.size.js';\nexport * from './span/span.js';\n",
+            'model/component.size.ts': component('size', 'number'),
+            'model/span/span.ts': "/** A stretch of the line. */\nexport type Span = { readonly start: number; readonly end: number };\nexport * as Span from './index.js';\n",
+            'model/span/index.ts': "export * from './constant.empty.js';\nexport * from './function.length.js';\nexport * from './type.edge.js';\n",
+            'model/span/constant.empty.ts': "import type { Span } from './span.js';\n/** No extent. */\nexport const empty: Span = { start: 0, end: 0 };\n",
+            'model/span/function.length.ts': "import type { Span } from './span.js';\nexport function length(span: Span): number { return span.end - span.start; }\n",
+            'model/span/type.edge.ts': "export type Edge = 'start' | 'end';\n",
+        }, 'app');
+        const type = 'type:model/span/span.ts#Span';
+        expect(document.nodes[type]).toEqual({
+            kind: 'type', name: 'Span', parent: 'folder:model/span', typeSpace: 'folder:model/span', type: '{ readonly start: number; readonly end: number }',
+            members: ['member:model/span/constant.empty.ts#empty', 'member:model/span/function.length.ts#length', 'member:model/span/type.edge.ts#Edge'],
+            doc: 'A stretch of the line.', source: 'export type Span = { readonly start: number; readonly end: number };', file: 'model/span/span.ts', line: 2,
+        });
+        expect(document.nodes['member:model/span/constant.empty.ts#empty']).toMatchObject({ kind: 'member', parent: 'folder:model/span', declares: 'constant', type: 'Span', doc: 'No extent.' });
+        expect(document.nodes['member:model/span/function.length.ts#length']).toMatchObject({ declares: 'function', type: '(span: Span): number' });
+        expect(document.nodes['member:model/span/type.edge.ts#Edge']).toMatchObject({ declares: 'type', type: "'start' | 'end'" });
+    });
+
     it('takes a part named like a layer, a TypeSpace `model/model/`, for no layer', async () => {
         const document = await architectureOf({
             'model/index.ts': "export * from './model/model.js';\n",

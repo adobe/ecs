@@ -5,6 +5,7 @@ import { byName } from "./function.by-name.js";
 import { drawDeclaration } from "./function.draw-declaration.js";
 import { drawArchetype } from "./function.draw-archetype.js";
 import { drawArchetypeType } from "./function.draw-archetype-type.js";
+import { drawMember } from "./function.draw-member.js";
 import { drawIndex } from "./function.draw-index.js";
 import { drawElement } from "./function.draw-element.js";
 import { drawPlugin } from "./function.draw-plugin.js";
@@ -22,10 +23,19 @@ export const drawInterface = (drawing: Drawing, module: MapNode): HTMLElement | 
     const systems = of("system");
     const elements = parts.filter(each => each.kind === "element");
     const plugins = of("plugin");
+    const typeNode = parts.find(each => each.kind === "type" && each.typeSpace === module.id);
+    const members = of("member");
     const data = (["component", "archetype", "resource", "index"] as const).map(kind => ({ kind, shown: of(kind) }));
-    if (data.every(each => each.shown.length === 0) && systems.length + elements.length + plugins.length === 0) return null;
+    if (data.every(each => each.shown.length === 0) && systems.length + elements.length + plugins.length + members.length === 0 && typeNode === undefined) return null;
     const list = document.createElement("div");
     list.className = "interface";
+    // A TypeSpace's type heads its box, then its public members.
+    if (typeNode !== undefined || members.length > 0) {
+        const box = group(drawing, "members", false);
+        if (typeNode?.type !== undefined) box.append(drawArchetypeType(drawing, typeNode.type));
+        for (const each of members) box.append(drawMember(drawing, each));
+        list.append(box);
+    }
     for (const { kind, shown } of data) {
         if (shown.length === 0) continue;
         // A TypeSpace's archetype is its member `components`, which its folder's heading already says is the archetype's.
@@ -47,7 +57,7 @@ export const drawInterface = (drawing: Drawing, module: MapNode): HTMLElement | 
 const variants = { component: "components", archetype: "archetypes", resource: "resources", index: "indexes" } as const;
 
 /** A group's box, headed by what it holds. */
-const group = (drawing: Drawing, variant: (typeof variants)[keyof typeof variants], headed: boolean): MapBox => {
+const group = (drawing: Drawing, variant: (typeof variants)[keyof typeof variants] | "members", headed: boolean): MapBox => {
     const box = document.createElement("map-box");
     box.variant = variant;
     if (headed) box.append(row(drawing, "heading", [{ text: variant, style: "group" }]));

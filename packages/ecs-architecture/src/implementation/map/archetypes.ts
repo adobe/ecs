@@ -6,6 +6,7 @@ import type { Graph } from '../graph.js';
 import { dirname } from '../path.js';
 import { docOf, exportedVariables, lineOf, statementOf, textOf, walk, type Module, type Node } from '../syntax.js';
 import { keysInNode } from './keys.js';
+import { typeOf } from './typespaces.js';
 
 /** An expression without the `as const` or `satisfies` around it. */
 const unwrapped = (value: ESTree.Expression): ESTree.Expression =>
@@ -49,14 +50,4 @@ export const spawnsIn = (graph: Graph, file: string, module: Module, node: Node)
         if (argument?.type === 'ArrayExpression') for (const element of argument.elements) if (element?.type === 'SpreadElement') add(element.argument);
     }, node);
     return [...spawned];
-};
-
-/** The type a TypeSpace's `<name>.ts` declares, as written after the `=`: `Archetype.Row<typeof components>`; empty when it declares none. */
-const typeOf = (graph: Graph, typeSpace: { readonly file: string; readonly name: string }): string => {
-    const module = graph.moduleOf(typeSpace.file);
-    for (const statement of module.program.body) {
-        const declaration = statement.type === 'ExportNamedDeclaration' && statement.declaration !== null ? statement.declaration : statement;
-        if (declaration?.type === 'TSTypeAliasDeclaration' && declaration.id.name === typeSpace.name) return textOf(module, declaration.typeAnnotation);
-    }
-    return '';
 };

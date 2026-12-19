@@ -7,7 +7,7 @@ import type { CompiledSystem } from "@adobe/ecs-architecture";
  */
 export type MapNode = {
     readonly id: string;
-    readonly kind: "folder" | "component" | "resource" | "index" | "archetype" | "system" | "element" | "property" | "event" | "field" | "plugin" | "connect" | "definitions" | "listener";
+    readonly kind: "folder" | "component" | "resource" | "index" | "archetype" | "type" | "member" | "system" | "element" | "property" | "event" | "field" | "plugin" | "connect" | "definitions" | "listener";
     readonly name: string;
     readonly parent?: string;
     readonly file?: string;
@@ -18,7 +18,7 @@ export type MapNode = {
     readonly module?: boolean;
     readonly layer?: boolean;
     readonly order?: number;
-    /** A component's, resource's, property's, event's or field's type, as written. */
+    /** A component's, resource's, property's, event's, field's, member's or TypeSpace's type, as written. */
     readonly type?: string;
     /** The object type a property's, field's or system's input type names, an event's detail names, expanded. */
     readonly expanded?: string;
@@ -30,10 +30,12 @@ export type MapNode = {
     readonly key?: readonly string[];
     readonly sorted?: boolean;
     readonly unique?: boolean;
-    /** An archetype's components, in order, and the systems spawning it. */
+    /** A member's kind: a function, constant or type a TypeSpace makes public. */
+    readonly declares?: "function" | "constant" | "type";
+    /** An archetype's components, in order, and the systems spawning it; a TypeSpace's type's members. */
     readonly members?: readonly string[];
     readonly spawnedBy?: readonly string[];
-    /** An archetype's TypeSpace, the folder holding it, and its operations, the systems and indexes the TypeSpace declares. */
+    /** An archetype's or type's TypeSpace, the folder holding it, and its operations, the systems and indexes the TypeSpace declares. */
     readonly typeSpace?: string;
     readonly operations?: readonly string[];
     /**
