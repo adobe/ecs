@@ -3,7 +3,7 @@ import { Compiler } from '@adobe/ecs/compiler';
 import { existsSync, readFileSync, rmSync } from 'node:fs';
 import type { ServerResponse } from 'node:http';
 import { extname, join, relative, resolve, sep } from 'node:path';
-import type { Plugin, ResolvedConfig, ViteDevServer } from 'vite';
+import type { Plugin, ResolvedConfig, UserConfig, ViteDevServer } from 'vite';
 import type { ArchitectureDocument } from '../../map.js';
 import { appAt, documentOfApp, mapScript, packageFolderOf, viewerFolder, writeMap, type App } from '../map/app.js';
 
@@ -31,7 +31,20 @@ const settle = 150;
 
 const types: Readonly<Record<string, string>> = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json' };
 
-/** The map: served by the dev server at `path`, live, and written by the build into its output's `architecture/`. */
+/** The module a build of a package with no page starts from: nothing, which it doesn't write. */
+const noPage = '\0ecs-architecture-no-page';
+
+/**
+ * Whether a build has no page to build: no `index.html` in its root, and no input or library of its own, as a library
+ * following the standard has none.
+ */
+const pageless = (root: string, build: UserConfig['build']): boolean =>
+    !existsSync(join(root, 'index.html')) && build?.lib === undefined && build?.rollupOptions?.input === undefined && build?.rolldownOptions?.input === undefined;
+
+/**
+ * The map: served by the dev server at `path`, live, and written by the build into its output's `architecture/`; a
+ * build with no page writes the map alone.
+ */
 const mapPlugin = (path: string): Plugin => {
     const base = `/${path.replace(/^\/+|\/+$/g, '')}/`;
     let config: ResolvedConfig | undefined;
@@ -55,6 +68,16 @@ const mapPlugin = (path: string): Plugin => {
     };
     return {
         name: 'ecs-architecture-map',
+        config(user, { command }) {
+            if (command !== 'build' || !pageless(resolve(user.root ?? '.'), user.build)) return undefined;
+            return { build: { write: false, rolldownOptions: { input: noPage } } };
+        },
+        resolveId(id) {
+            return id === noPage ? id : undefined;
+        },
+        load(id) {
+            return id === noPage ? '' : undefined;
+        },
         configResolved(resolved) {
             config = resolved;
             app = appOf(resolved);

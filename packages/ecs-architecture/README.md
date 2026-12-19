@@ -31,6 +31,14 @@ A node's file links to its line: in VS Code in dev, and on GitHub in a build, at
 repository. Without a GitHub `repository`, the build's map shows files unlinked. Without Vite, `ecs-architecture map`
 writes the same map.
 
+### Libraries
+
+A library has no page, so its build has nothing to bundle: with no `index.html` in Vite's root and no input or
+`build.lib` of its own, the plugin's build writes the map alone, `dist/architecture/`, and nothing else. The dev
+server shows the live map at `/architecture/` as for an app. Without Vite, `ecs-architecture check --map` checks the
+source and writes the map in one command, so a library's script keeps both current: `"architecture": "ecs-architecture
+check --map"`.
+
 ### Private repositories
 
 A private repository needs no published site for its maps: the dev server shows the map at `/architecture/`, and a
@@ -41,8 +49,9 @@ repository on GitHub.
 
 Run in the app's package folder:
 
-- `ecs-architecture check [--format text|github|json]` reports each file breaking a rule, with its rule's id and how
-  to fix it, and exits 1 if any does. `--format github` writes them as annotations on a pull request's diff.
+- `ecs-architecture check [--format text|github|json] [--map [--out <folder>] [--web]]` reports each file breaking a
+  rule, with its rule's id and how to fix it, and exits 1 if any does. `--format github` writes them as annotations on
+  a pull request's diff. With `--map` it writes the map too, as `map` does, whether or not anything breaks a rule.
 - `ecs-architecture agents [--check]` writes the agent rules at the repository's root, or in the folder
   `"agents"` names relative to the package: a block in `AGENTS.md`, and
   for each kind of file, by its path, the rules of this package and of `@adobe/ecs` in `.claude/rules/ecs/` for Claude
