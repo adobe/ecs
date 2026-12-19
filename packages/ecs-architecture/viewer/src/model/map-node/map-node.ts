@@ -17,6 +17,8 @@ export type MapNode = {
     /** A folder's: whether it's a module, a feature's layer, and its place among its siblings. */
     readonly module?: boolean;
     readonly layer?: boolean;
+    /** A folder's: whether it's a group of features, with no code of its own. */
+    readonly featureGroup?: boolean;
     readonly order?: number;
     /** A component's, resource's, property's, event's, field's, member's or TypeSpace's type, as written. */
     readonly type?: string;

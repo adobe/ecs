@@ -32,6 +32,8 @@ export type FolderNode = Common & {
     readonly module: boolean;
     /** Whether it's one of a feature's layers: `model`, `ports`, `elements`, `view`. */
     readonly layer: boolean;
+    /** Whether it's a group: a folder of features and groups, with no code of its own; absent otherwise. */
+    readonly featureGroup?: true;
     /** Its place among its siblings: layers as data flows to the screen, then the rest by what they depend on, `test` last. */
     readonly order: number;
 };
@@ -383,7 +385,7 @@ const documentOf = (root: Folder, name: string, compiled: ReadonlyMap<string, Co
     };
     const addFolder = (folder: Folder, parent: NodeId | undefined, order: number): void => {
         const id = `folder:${folder.path}`;
-        nodes[id] = { kind: 'folder', name: folder.name, ...(parent === undefined ? {} : { parent }), module: folder.module, layer: folder.layer, order };
+        nodes[id] = { kind: 'folder', name: folder.name, ...(parent === undefined ? {} : { parent }), module: folder.module, layer: folder.layer, ...(folder.group ? { featureGroup: true } : {}), order };
         for (const declaration of folder.declarations) {
             nodes[`${declaration.kind}:${declaration.file}#${declaration.name}`] = {
                 kind: declaration.kind, name: declaration.name, parent: id, type: declaration.type, public: declaration.public, exported: declaration.exported,

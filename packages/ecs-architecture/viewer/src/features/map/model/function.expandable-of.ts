@@ -8,7 +8,10 @@ export const expandableOf = (nodes: readonly MapNode[], root: string): ReadonlyS
     const found = new Set<string>();
     for (const each of nodes) {
         if (!isFeature(byId, root, each.id) || each.id === root) continue;
-        const holder = byId.get(byId.get(each.id)?.parent ?? "")?.parent;
+        // The feature holding the `features` folder this one is in, through the groups between.
+        let at = byId.get(each.id)?.parent;
+        while (at !== undefined && byId.get(at)?.featureGroup === true) at = byId.get(at)?.parent;
+        const holder = at === undefined ? undefined : byId.get(at)?.parent;
         if (holder !== undefined && holder !== root) found.add(holder);
     }
     return found;

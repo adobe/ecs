@@ -104,6 +104,22 @@ describe("shownPlacesOf", () => {
         expect([...expandableOf(nodes, "folder:.")]).toEqual([todos]);
     });
 
+    it("takes a feature in a group as the group's sub-feature of the feature holding it", () => {
+        const group = `${todos}/features/core`, leaf = `${group}/leaf`;
+        const grouped: MapNode[] = [
+            ...nodes,
+            { id: `${todos}/features`, kind: "folder", name: "features", parent: todos, module: false, layer: false },
+            { id: group, kind: "folder", name: "core", parent: `${todos}/features`, module: false, layer: false, featureGroup: true },
+            { id: leaf, kind: "folder", name: "leaf", parent: group, module: false, layer: false },
+            { id: `${leaf}/model`, kind: "folder", name: "model", parent: leaf, module: true, layer: true },
+            { id: "system:leaf", kind: "system", name: "leaf", parent: `${leaf}/model` },
+        ];
+        const at = (expanding: readonly string[]) => shownPlacesOf(grouped, "folder:.", "folder:.", new Set(expanding)).get("system:leaf")?.place;
+        expect(at([])).toBe(`${todos}/model`);
+        expect(at([todos])).toBe("system:leaf");
+        expect([...expandableOf(grouped, "folder:.")].sort()).toEqual([todos]);
+    });
+
     it("shows an expanded feature's sub-features, each with its own collapsed", () => {
         const undo = `${sub}/completion/features/undo`;
         const nested: MapNode[] = [

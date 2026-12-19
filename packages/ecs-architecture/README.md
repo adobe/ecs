@@ -69,7 +69,7 @@ resolves to the violations the command reports. `architectureOf(files, name, con
 the app's `ArchitectureDocument`: flat, `{ format: 1, name, links?, root, nodes }`, its `links.source` a url template
 of links to the source, `{file}` and `{line}` standing for a node's, every node by an id such as
 `system:features/todos/model/system.add-todo.ts#addTodo`, each naming its `parent` and the nodes it refers to by id.
-Its kinds are `folder`, `component` and `resource` (with its `type`, its `public` trait, and whether its module's public
+Its kinds are `folder` (with `featureGroup` where it is a group of features, a folder of features and no code), `component` and `resource` (with its `type`, its `public` trait, and whether its module's public
 files export it, `exported`: one they don't is listed when a system, index or query uses it, in the module holding its
 file; a component's `reference` trait, and, where its type names entities by `Entity<C>`, its `targets`: the archetypes
 `C` is, `typeof Todo.components`, and every component it lists), `index` (with the components it's keyed by, in order, its `with` and `not`, whether it's

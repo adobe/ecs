@@ -72,7 +72,7 @@ export const checkImports = ({ graph, settings, violate }: Context): Imports => 
             if (testing) {
                 const target = spec.startsWith('.') ? graph.resolve(file, spec) : undefined;
                 const to = target === undefined ? undefined : graph.componentOf(target);
-                const owner = to === undefined ? undefined : testFeatureOwner(to);
+                const owner = to === undefined ? undefined : testFeatureOwner(to, graph.layers);
                 if (owner !== undefined && !isWithin(file, owner)) {
                     violate(file, 'test-feature-import', `imports \`${to}\`, a test feature of \`${owner}\`, from outside it.`,
                         `Import it only from tests, or from other test features, inside ${owner}/; move the test, or move the test feature up to a feature holding both.`);
@@ -90,8 +90,8 @@ export const checkImports = ({ graph, settings, violate }: Context): Imports => 
             if (target === undefined) continue;
             const to = graph.componentOf(target);
             if (to === undefined || to === from) continue;
-            const owner = testFeatureOwner(to);
-            if (owner !== undefined && !(isTestFeature(file) && isWithin(file, owner))) {
+            const owner = testFeatureOwner(to, graph.layers);
+            if (owner !== undefined && !(isTestFeature(file, graph.layers) && isWithin(file, owner))) {
                 violate(file, 'test-feature-import', `imports \`${to}\`, a test feature, which only tests and test features of ${owner === '.' ? 'the source root' : `\`${owner}\``} may import.`,
                     `Import it only from tests, or from other test features, inside ${owner === '.' ? 'the source folder' : `${owner}/`}. If code outside tests needs it, move it out of test/ into a feature.`);
             }
@@ -103,7 +103,7 @@ export const checkImports = ({ graph, settings, violate }: Context): Imports => 
                 continue;
             }
             // A test feature reaches past an interface as a test does: by the file's path.
-            const reachesLikeATest = isTestFeature(file);
+            const reachesLikeATest = isTestFeature(file, graph.layers);
             const typeSpace = graph.typeSpaceOf(to);
             if (typeSpace !== undefined) {
                 // A TypeSpace's public surface is its `<name>.ts`: never its index or a member's file.

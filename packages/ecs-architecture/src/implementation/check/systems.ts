@@ -192,7 +192,7 @@ export const checkSystems = ({ graph, violate }: Context): void => {
         // A test feature's systems are run by the tests using it.
         const isSystemFile = /^system\.[a-z0-9-]+\.ts$/.test(basename(file))
             || (graph.typeSpaceOf(dirname(file)) !== undefined && /^[a-z0-9-]+\.ts$/.test(basename(file)) && !isTest(file) && declaredKind(graph.moduleOf(file)) === 'system');
-        if (component === undefined || isTestFeature(component) || !isSystemFile) continue;
+        if (component === undefined || isTestFeature(component, graph.layers) || !isSystemFile) continue;
         const name = graph.exportsOf(file)[0];
         if (name === undefined || reached.has(`${file}#${name}`) || graph.textOf(file).includes(keepUnused)) continue;
         violate(file, 'unlisted-system', `system \`${name}\` isn't in a plugin's \`systems\`, a composite, or passed to run or add, so nothing runs it.`,
@@ -284,7 +284,7 @@ export const checkInternal = ({ graph, violate }: Context): void => {
         for (const { spec } of graph.importsOf(file)) {
             const target = spec.startsWith('.') ? graph.resolve(file, spec) : undefined;
             // A test feature reaches the app's files as a test does: its imports make none of them shared.
-            if (target === undefined || (isTestFeature(file) && !isTestFeature(target))) continue;
+            if (target === undefined || (isTestFeature(file, graph.layers) && !isTestFeature(target, graph.layers))) continue;
             let set = importers.get(target);
             if (set === undefined) importers.set(target, set = new Set());
             set.add(file);
@@ -339,7 +339,7 @@ export const checkParts = ({ graph, violate }: Context): void => {
         if (isTest(file)) continue;
         for (const { spec } of graph.importsOf(file)) {
             const target = spec.startsWith('.') ? graph.resolve(file, spec) : undefined;
-            if (target !== undefined && isTestFeature(file) && !isTestFeature(target)) continue;
+            if (target !== undefined && isTestFeature(file, graph.layers) && !isTestFeature(target, graph.layers)) continue;
             const owner = target === undefined ? undefined : ownerOf(target);
             if (owner === undefined || file === `${owner}.ts` || file.startsWith(`${owner}/`)) continue;
             violate(file, 'parts-reach', `imports ${spec}, a part of \`${basename(owner)}.ts\`, which only it and its parts use.`,
@@ -383,7 +383,7 @@ export const checkTestFiles = ({ graph, violate }: Context): void => {
 /** A plugin lists its own layer's systems, and spreads only the plugins of its sub-features' same layer. */
 export const checkPluginSystems = ({ graph, violate }: Context): void => {
     for (const component of graph.components) {
-        if (graph.componentOf(component) !== undefined || isTestFeature(component)) continue;
+        if (graph.componentOf(component) !== undefined || isTestFeature(component, graph.layers)) continue;
         const feature = graph.featureOf(component);
         for (const file of graph.rootFiles(component).filter(path => /^plugin\./.test(basename(path)))) {
             const module = graph.moduleOf(file);
