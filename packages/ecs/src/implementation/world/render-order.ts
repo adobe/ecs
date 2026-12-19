@@ -31,7 +31,11 @@ export type OrderedRender = {
  * `columns` are the accessors' component ids, in accessor order; `group` the bind group the shader declares; `key`
  * the prefix of the runner's GPU records.
  */
-export const createOrderedRender = (index: WorldIndex, ordered: Ordered, columns: readonly number[], group: number, key: string): OrderedRender => {
+export const createOrderedRender = (
+    index: WorldIndex, ordered: Ordered, columns: readonly number[], group: number, key: string,
+    /** The resources its shaders read arrays of, after the columns, and the word holding each one's address, uploaded first. */
+    resources: readonly symbol[] = [], resourceAddress: (resource: symbol) => number = () => 0,
+): OrderedRender => {
     const width = columns.length;
     const orderKey = `${key}order`;
     const tablesKey = `${key}tables`;
@@ -45,7 +49,7 @@ export const createOrderedRender = (index: WorldIndex, ordered: Ordered, columns
     let builtMatches = -1;
     let builtGpu: GpuEngine | null = null;
     let shift = 31;
-    const words = new Uint32Array(4);
+    const words = new Uint32Array(4 + resources.length);
     let recorded = false;
     const offsets = [0];
     let bound: GpuEngine | null = null;
@@ -126,7 +130,15 @@ export const createOrderedRender = (index: WorldIndex, ordered: Ordered, columns
         }
         const orderAddress = gpu.uploadIndexes(orderKey, entries, instances, rebuilt);
         const tablesAddress = gpu.uploadIndexes(tablesKey, tables, slots * width, addressed);
-        if (!recorded || words[0] !== instances || words[1] !== orderAddress || words[2] !== tablesAddress || words[3] !== shift) {
+        let resourcesMoved = false;
+        for (let k = 0; k < resources.length; k++) {
+            const address = resourceAddress(resources[k]);
+            if (words[4 + k] !== address) {
+                words[4 + k] = address;
+                resourcesMoved = true;
+            }
+        }
+        if (!recorded || resourcesMoved || words[0] !== instances || words[1] !== orderAddress || words[2] !== tablesAddress || words[3] !== shift) {
             words[0] = instances;
             words[1] = orderAddress;
             words[2] = tablesAddress;

@@ -5,7 +5,7 @@ import type { Shader } from '../system/render.js';
 import { labelOf } from '../registry/names.js';
 
 /** A WGSL function reading one component of a row from the GPU copy of a render system's table. */
-export type Accessor = { readonly name: string; readonly component: symbol; readonly code: string };
+export type Accessor = { readonly name: string; readonly component: symbol; readonly code: string; readonly resource?: true };
 
 const typeOf = (leaf: Leaf): string | null => {
     if (leaf.scalar === "boolean") return leaf.view === "u32" ? "bool" : null;
@@ -59,7 +59,8 @@ const elementLeafOf = (leaf: Leaf, stride: number, elements: string): string => 
  * struct, each a scalar or such a tuple. `array` is the WGSL of a row's array's word address: its length, then its
  * elements, as the CPU lays them out. A string is why it can't be read.
  */
-const arrayAccessor = (name: string, component: string, layout: Extract<Layout, { readonly kind: "array" }>, array: string): string => {
+const arrayAccessor = (name: string, component: string, layout: Extract<Layout, { readonly kind: "array" }>, array: string, row = true): string => {
+    const parameters = row ? "row: u32, index: u32" : "index: u32";
     const { leaves, stride } = layout.items;
     if (leaves.some(leaf => elementTypeOf(leaf) === null)) return `"${component}"'s elements are 8-byte numbers, which WGSL has no type for: declare them F32 or another 4-byte or narrower type`;
     const aligned = stride % 4 === 0;
@@ -74,9 +75,9 @@ const arrayAccessor = (name: string, component: string, layout: Extract<Layout, 
         const start = aligned ? `let ecs_at = ${array} + 1u + ${stride === 4 ? "index" : `index * ${stride / 4}u`}; ` : `let ecs_base = ${array} + 1u; `;
         const items = group.map(leaf => elementLeafOf(leaf, stride, elements));
         const type = scalar ? types[0] : `vec${group.length}<${types[0]}>`;
-        return `fn ${fn}(row: u32, index: u32) -> ${type} { ${start}return ${scalar ? items[0] : `${type}(${items.join(", ")})`}; }`;
+        return `fn ${fn}(${parameters}) -> ${type} { ${start}return ${scalar ? items[0] : `${type}(${items.join(", ")})`}; }`;
     };
-    const length = `fn ${name}_length(row: u32) -> u32 { return ecs_heap[${array}]; }`;
+    const length = `fn ${name}_length(${row ? "row: u32" : ""}) -> u32 { return ecs_heap[${array}]; }`;
     const whole = reader(name, leaves, 0);
     if (whole !== null) return `${length}\n${whole}`;
     const members = [...new Set(leaves.map(leaf => leaf.path[0]))];
@@ -102,8 +103,9 @@ const reserved = new Set(("alias break case const const_assert continue continui
 export const accessorsOf = (shader: Shader, ordered = false): readonly Accessor[] | string => {
     const accessors: Accessor[] = [];
     const entries = Object.entries(shader.accessors);
-    // A table record is a row count, then a word address per accessor.
-    if (entries.length > 63) return "it names more than 63 accessors";
+    const resources = Object.entries(shader.resources ?? {});
+    // A table record is a row count, then a word address per accessor, a resource's after the components'.
+    if (entries.length + resources.length > 63) return "it names more than 63 accessors";
     for (const [column, [name, key]] of entries.entries()) {
         const component = labelOf(key);
         if (!/^[A-Za-z][A-Za-z0-9_]*$/.test(name) || name.startsWith("ecs_") || reserved.has(name)) return `"${name}" isn't usable as a WGSL function name`;
@@ -139,6 +141,18 @@ export const accessorsOf = (shader: Shader, ordered = false): readonly Accessor[
         const items = leaves.map(leaf => readOf(leaf, word(leaf))).join(", ");
         accessors.push({ name, component: key, code: `fn ${name}(row: u32) -> vec${leaves.length}<${types[0]}> { ${base}return vec${leaves.length}<${types[0]}>(${items}); }` });
     }
+    for (const [name, key] of resources) {
+        const resource = labelOf(key);
+        if (!/^[A-Za-z][A-Za-z0-9_]*$/.test(name) || name.startsWith("ecs_") || reserved.has(name)) return `"${name}" isn't usable as a WGSL function name`;
+        const declaration = declarationOf(key);
+        if (declaration === undefined) return `"${resource}" has no registered schema`;
+        const layout = layoutOf(declaration.type);
+        if (layout.kind !== "array") return `"${resource}" isn't an array of structs or numbers`;
+        // The table record's word for it is the word holding its array's address.
+        const code = arrayAccessor(name, resource, layout, `ecs_heap[ecs_table.ecs_${name}]`, false);
+        if (code.startsWith("\"")) return code;
+        accessors.push({ name, component: key, code, resource: true });
+    }
     // An array's accessor names functions of its own, `name_length` among them, which no other may name too.
     const functions = accessors.flatMap(accessor => [...accessor.code.matchAll(/fn (\w+)\(/g)].map(match => match[1]));
     const twice = functions.find((fn, k) => functions.indexOf(fn) !== k);
@@ -150,11 +164,11 @@ export const accessorsOf = (shader: Shader, ordered = false): readonly Accessor[
 export const declarationsOf = (group: number, accessors: readonly Accessor[], ordered = false): string => [
     `@group(${group}) @binding(0) var<storage, read> ecs_heap: array<u32>;`,
     ordered
-        ? "struct EcsTable { ecs_rows: u32, ecs_order: u32, ecs_tables: u32, ecs_shift: u32 }"
+        ? `struct EcsTable { ecs_rows: u32, ecs_order: u32, ecs_tables: u32, ecs_shift: u32${accessors.filter(accessor => accessor.resource === true).map(accessor => `, ecs_${accessor.name}: u32`).join("")} }`
         : `struct EcsTable { ecs_rows: u32, ${accessors.map(accessor => `ecs_${accessor.name}: u32`).join(", ")} }`,
     `@group(${group}) @binding(1) var<uniform> ecs_table: EcsTable;`,
     `fn ecs_count() -> u32 { return ecs_table.ecs_rows; }`,
-    ...ordered ? [orderedAddress(accessors.length)] : [],
+    ...ordered ? [orderedAddress(accessors.filter(accessor => accessor.resource !== true).length)] : [],
     ...accessors.map(accessor => accessor.code),
     "",
 ].join("\n");
