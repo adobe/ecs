@@ -31,8 +31,8 @@ importers:
   packages/ecs:
     devDependencies:
       '@oxc-parser/binding-wasm32-wasip1':
-        specifier: 0.155.0
-        version: 0.155.0
+        specifier: 0.163.0
+        version: 0.163.0
       '@oxc-transform/binding-wasm32-wasip1':
         specifier: 0.155.0
         version: 0.155.0
@@ -85,8 +85,8 @@ importers:
         specifier: ^5.3.1
         version: 5.3.1
       '@oxc-parser/binding-wasm32-wasip1':
-        specifier: 0.155.0
-        version: 0.155.0
+        specifier: 0.163.0
+        version: 0.163.0
       '@types/node':
         specifier: 25.9.13
         version: 25.9.13
@@ -235,8 +235,8 @@ importers:
         specifier: ^1.2.5
         version: 1.2.5
       '@oxc-parser/binding-wasm32-wasip1':
-        specifier: 0.155.0
-        version: 0.155.0
+        specifier: 0.163.0
+        version: 0.163.0
       '@oxc-transform/binding-wasm32-wasip1':
         specifier: 0.155.0
         version: 0.155.0
@@ -624,8 +624,8 @@ packages:
       '@emnapi/core': ^1.7.1 || 2.0.0-beta.2 || 2.0.0-beta.3 || 2.0.0-beta.4 || 2.0.0-beta.5 || 2.0.0-beta.6
       '@emnapi/runtime': ^1.7.1 || 2.0.0-beta.2 || 2.0.0-beta.3 || 2.0.0-beta.4 || 2.0.0-beta.5 || 2.0.0-beta.6
 
-  '@oxc-parser/binding-wasm32-wasip1@0.155.0':
-    resolution: {integrity: sha512-DQ/0XVOqI8jSspq9g6ZCvjHrthoDFg6Z6WvGogV3zZG8rGQky5jYp3Q8rBggbndpl1frtg6AMkVZgTqZ+XjNyw==}
+  '@oxc-parser/binding-wasm32-wasip1@0.163.0':
+    resolution: {integrity: sha512-Cxux5rJ6YgcQ/uUvLj4uTxOPCokAXLBQtT0VQ5eNt+NcXyUNiey2Jq4XhCsCVxTXCgQzvUNVDjIvkxUUnxQqdA==}
     engines: {node: ^20.19.0 || ^22.13.0 || >=23.5.0}
 
   '@oxc-project/types@0.156.0':
@@ -1465,7 +1465,7 @@ snapshots:
       '@emnapi/runtime': 2.0.0-alpha.6
       '@tybys/wasm-util': 0.10.4
 
-  '@oxc-parser/binding-wasm32-wasip1@0.155.0':
+  '@oxc-parser/binding-wasm32-wasip1@0.163.0':
     dependencies:
       '@emnapi/core': 2.0.0-alpha.6
       '@emnapi/runtime': 2.0.0-alpha.6
