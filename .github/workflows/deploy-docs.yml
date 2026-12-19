@@ -36,7 +36,7 @@ jobs:
       # Each package's package.json `pages` field says what it publishes where.
       - run: node scripts/collect-pages.mjs site
 
-      - uses: actions/configure-pages@v5
+      - uses: actions/configure-pages@v6
         with:
           enablement: true
 
