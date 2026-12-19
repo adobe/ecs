@@ -1,8 +1,7 @@
 // © 2026 Adobe. MIT License. See /LICENSE for details.
-import type { Entity } from '../../interface/entity/entity.js';
 import { archetypeIndexKey, internArchetype, labelOf, type Interned } from '../../interface/registry/index.js';
 import { batchOf } from './batches.js';
-import { reserveFrom, type Block } from './entities.js';
+import { reserveFrom, type Block, type SpawnedEntity } from './entities.js';
 import { claim, encodedIn, generated, noValues, openRow, writerOf, type Column, type Positional, type SpawnBatch, type Writer } from './staging.js';
 import { cacheShared, exactTextOf, internShared, type SharedValues } from './shared.js';
 import { commandIdOf, type State } from './state.js';
@@ -11,7 +10,7 @@ import { commandIdOf, type State } from './state.js';
 export type Values = { readonly [key: symbol]: unknown };
 
 /** Spawns one entity of a list's components, writing its values into the list's batch. */
-export type Spawner = (values?: Values) => Entity;
+export type Spawner = (values?: Values) => SpawnedEntity;
 
 /** Where a shape's spawns go: its batch, and the components holding values, each with its key, column and writer. */
 export type Written = {

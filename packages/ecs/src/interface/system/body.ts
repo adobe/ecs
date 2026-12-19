@@ -1,7 +1,7 @@
 // © 2026 Adobe. MIT License. See /LICENSE for details.
 import type { Component } from '../component/component.js';
 import type { Writable } from '../component/value.js';
-import type { Entity } from '../entity/entity.js';
+import type { Entity, EntityTarget } from '../entity/entity.js';
 import type { Resource } from '../resource/resource.js';
 import type { Holding } from '../resource/condition.js';
 import type { Reduced } from '../resource/reduction.js';
@@ -33,9 +33,16 @@ type OptionalValues = { readonly [K in Component.Key]: Component<K> | undefined 
  * component reads as its archetype's value, which only `commands.add` changes, by moving the entity.
  */
 export type Row<D extends Declaration> =
-    { readonly entity: Entity }
+    { readonly entity: Entity<readonly (Members<D> & Component.Key)[]> }
     & Values<Members<D>, Reading<D> extends true ? never : Members<D> & Writable, Component.Key, ComponentValues>
     & Values<Optional<D>, Reading<D> extends true ? never : Optional<D> & Writable, Component.Key, OptionalValues>;
+
+/** The parent's values for `up`: the target's required components when `through` names them, or every component. */
+type UpValues<U> = U extends { readonly through: infer K extends Component.Key }
+    ? [EntityTarget<Component<K>>] extends [never]
+        ? ComponentValues
+        : { readonly [T in EntityTarget<Component<K>>]: Component<T> }
+    : ComponentValues;
 
 /** Resources systems write: every one but those reduced, which only their contributors' fold sets, and those only the world writes. */
 type Writes = Exclude<Resource.Key, Reduced | WorldWritten>;
@@ -66,7 +73,7 @@ export type Context<D extends Declaration> =
     & (Reading<D> extends true ? {} : { readonly reduce: Reductions })
     & (Property<D, "up"> extends object ? {
         /** The parent's values the body reads, or null for a row without a parent or whose parent lacks one of them. */
-        readonly up: ComponentValues | null;
+        readonly up: UpValues<Property<D, "up">> | null;
     } : {})
     & (D extends { readonly kernel: "gpu" } | { readonly shader: object } | { readonly readonly: true } ? {} : { readonly commands: Commands })
     & (D extends { readonly tables: object } ? { readonly tables: Tables } : {});

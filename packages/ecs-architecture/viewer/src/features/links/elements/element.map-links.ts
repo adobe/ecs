@@ -4,7 +4,8 @@ import { pathOf } from "./element.map-links/function.path-of.js";
 /**
  * `<map-links>`: lines drawn over a map, each through its `points`, styled by its `kind`: a read, a write, an add, a
  * remove, a delete, what an index is built from reaching it, a system looking up an index, or watching it, an event
- * reaching a listener, or a listener running a system; a `violation` red and dashed. Its `ports` are circles on boxes'
+ * reaching a listener, a listener running a system, or a component naming the entities it refers to: an `owner` or
+ * `weak` reference, which the world enforces, or a `target`, only typed; a `violation` red and dashed. Its `ports` are circles on boxes'
  * borders that links pass through, an input on the `left` side, an output on the `right`, colored as what they serve
  * and faint where `closed`. Its `width` and `height` are the area drawn on. The links whose `groups`
  * hold any of `hot` are drawn thick, in front; so, over them, is the one link nearest the pointer while it's on a link, and a
@@ -237,7 +238,7 @@ type Point = { readonly x: number; readonly y: number };
 /** A link: its path, how it's styled, the groups it's in, which `hot` names, and what it is, `source verb target`, each connection it draws. */
 type Link = {
     readonly points: readonly Point[];
-    readonly kind: "read" | "write" | "add" | "remove" | "delete" | "index" | "lookup" | "watch" | "event" | "runs";
+    readonly kind: "read" | "write" | "add" | "remove" | "delete" | "index" | "lookup" | "watch" | "event" | "runs" | "owner" | "weak" | "target";
     readonly violation: boolean;
     readonly groups: readonly string[];
     readonly labels: readonly string[];

@@ -53,7 +53,7 @@ type Prefix<V extends readonly unknown[]> = V extends readonly [infer First, ...
     : readonly [];
 
 /** A row an index lookup gives: its entity and the values of what every entity the index holds has, read-only. */
-type IndexRow<D> = { readonly entity: Entity } & { readonly [K in HeldBy<D> & Component.Key]: Component<K> };
+type IndexRow<D> = { readonly entity: Entity<readonly (HeldBy<D> & Component.Key)[]> } & { readonly [K in HeldBy<D> & Component.Key]: Component<K> };
 
 /**
  * The rows a lookup found, in the index's order: by entity for a hash index, by key and then entity for a sorted one.

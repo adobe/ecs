@@ -20,7 +20,7 @@ const teaches: { readonly [chapter: string]: readonly string[] } = {
     kernels: ["kernel: true", "kernel: false", "F32", "Uint8Array", "length: 8", "resources[trail]["],
     reductions: ["reduce: \"+\"", "\"max\"", "reduce[total]("],
     gpu: ["kernel: \"gpu\"", "System.render", "accessors", "tables", "table.bind(pass)", "table.count", "Gpu.wgsl(draw)"],
-    hierarchies: ["reference: \"owner\"", "up: { through: parent }", "up", "null"],
+    hierarchies: ["reference: \"owner\"", "Entity<typeof Placed>", "up: { through: parent }", "up", "null"],
     identity: ["explode"],
     threads: ["interface Threads", "thread: \"audio\"", "world.share(", "World.join(", "{ threads: [\"audio\"] }", "audio.run"],
     arrays: ["readonly F32[]", "readonly U8[] | null", "readonly Hit[]", "row[samples] = [...row[samples], 0]", "Vec3.scale(values[i].pan, 2)", "row[hits] = row[hits].map("],
@@ -60,7 +60,7 @@ const mutations: { readonly [chapter: string]: readonly (readonly [string, strin
     kernels: [["resources[trail][Math.trunc(row[position][0])] = 1;", ""]],
     reductions: [["reduce[count](1);", ""], ["reduce: \"max\"", "reduce: \"+\""]],
     gpu: [[", dotSize: size", ""]],
-    hierarchies: [[", up: { through: parent }", ""]],
+    hierarchies: [[", up: { through: parent }", ""], ["Entity<typeof Placed>", "Entity"]],
     threads: [["audio.add(listen);", ""], ["await audio.run(mix);", ""]],
     arrays: [
         ["for (let i = 0; i < values.length; i++) values[i] = values[i] / 2;", ""],

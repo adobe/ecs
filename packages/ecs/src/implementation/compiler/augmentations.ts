@@ -837,6 +837,37 @@ export const augmentationInsertions = async (module: Module, host: AugmentationH
         return { text: codeOf(value), value };
     };
 
+    /**
+     * The components a reference's `Entity<C>` requires of its target, as code: `C` is `typeof` an archetype's list, or
+     * a tuple of `typeof` component keys; null for a plain `Entity`.
+     */
+    const referenceTarget = async (type: TypeNode, name: string): Promise<{ readonly text: string; readonly locals: readonly string[] } | null> => {
+        const inner = type.type === "TSParenthesizedType" ? type.typeAnnotation : type;
+        if (inner.type !== "TSTypeReference") return null;
+        const [argument, ...rest] = inner.typeArguments?.params ?? [];
+        if (argument === undefined || rest.length > 0) return null;
+        const found = await converter.typeNamed(typeNameParts(inner.typeName), module);
+        if (found === null || converter.intrinsic(found) !== "entity") return null;
+        const what = `${name}'s target, Entity's argument,`;
+        const unwrappedArgument = argument.type === "TSTypeOperator" && argument.operator === "readonly" ? argument.typeAnnotation : argument;
+        if (unwrappedArgument.type === "TSTypeQuery") {
+            const value = await valueText(unwrappedArgument, what);
+            return { text: value.text, locals: value.local === undefined ? [] : [value.local] };
+        }
+        if (unwrappedArgument.type === "TSTupleType") {
+            const texts: string[] = [];
+            const locals: string[] = [];
+            for (const element of unwrappedArgument.elementTypes) {
+                if (element.type !== "TSTypeQuery") return fail(module, element, `${what} lists \`typeof\` component keys`);
+                const value = await valueText(element, what);
+                texts.push(value.text);
+                if (value.local !== undefined) locals.push(value.local);
+            }
+            return { text: `[${texts.join(", ")}]`, locals };
+        }
+        return fail(module, argument, `${what} is \`typeof\` an archetype's list, or a tuple of \`typeof\` component keys`);
+    };
+
     try {
         const shadowed = ["globalThis", "Symbol", "Map"].find(name => bindsAtTopLevel(module.program, name));
         const first = augmentations[0];
@@ -908,6 +939,13 @@ export const augmentationInsertions = async (module: Module, host: AugmentationH
                     if (error.notData.node && !thread) fail(module, member, `${key.name} is a DOM Node, which lives on "main": declare \`thread: "main"\``);
                 }
                 await checkBuiltIns(key.name, kind, typeNode, schema, builtIns);
+                if (builtIns.has("reference")) {
+                    const target = await referenceTarget(typeNode, key.name);
+                    if (target !== null) {
+                        for (const local of target.locals) at = Math.max(at, endOfLocal(local));
+                        traits.push(`requires: ${target.text}`);
+                    }
+                }
                 const length = builtIns.get("length");
                 if (schema !== undefined && isTypedArray(schema)) {
                     if (kind !== "resource") fail(module, member, `${key.name} is a component: only a resource is a typed array`);

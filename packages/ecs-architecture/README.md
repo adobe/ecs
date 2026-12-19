@@ -71,7 +71,8 @@ of links to the source, `{file}` and `{line}` standing for a node's, every node 
 `system:features/todos/model/system.add-todo.ts#addTodo`, each naming its `parent` and the nodes it refers to by id.
 Its kinds are `folder`, `component` and `resource` (with its `type`, its `public` trait, and whether its module's public
 files export it, `exported`: one they don't is listed when a system, index or query uses it, in the module holding its
-file), `index` (with the components it's keyed by, in order, its `with` and `not`, whether it's
+file; a component's `reference` trait, and, where its type names entities by `Entity<C>`, its `targets`: the archetypes
+`C` is, `typeof Todo.components`, and every component it lists), `index` (with the components it's keyed by, in order, its `with` and `not`, whether it's
 `sorted` and `unique`, and whether it's `exported`), `archetype` (a TypeSpace's `components` member,
 `[todo, label, done, order] as const`, named for the TypeSpace, `Todo`: its `members`, the components in order, a spread
 or named list standing for its own; its `typeSpace`, the TypeSpace's folder, its `type`, the TypeSpace's type as its file

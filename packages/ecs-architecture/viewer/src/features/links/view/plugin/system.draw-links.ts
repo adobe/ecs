@@ -29,7 +29,8 @@ import type { Outline } from "./system.draw-links/type.outline.js";
  * from the read port of what each system reads to its own, and from its write port to the write port of what it
  * writes, adds, removes and deletes; from the read port of what each index is keyed by and matches to its own, and from
  * its own to each system looking it up, or watching it, running as its entries change; and from each element's event of a listener's name to the listener, and from the listener
- * to each system it runs. Each leaves its source's right side and enters its target's left. A link crossing the border
+ * to each system it runs; and from each component whose type names entities by `Entity<C>` to the archetypes `C` is, or
+ * else its components, as an owner or weak reference or a type alone. Each leaves its source's right side and enters its target's left. A link crossing the border
  * of a layer holding an end passes through a port on it, `segmentsOf` placing them; walled in by the layers, it's
  * routed inside them and between them. An end folded away joins the heading of the folder hiding it, or its layer's
  * one port; an end hidden in a collapsed sub-feature joins the layer showing it, and a link within that layer isn't
@@ -203,6 +204,14 @@ export const drawLinks: System = System.create({
                     if (end !== null && target !== undefined) join(end, own, "index", false, [entity, target], `${nameOf(entity)} indexes ${nameOf(target)}`);
                 }
             }
+            if (facts.kind === "component" && facts.targets !== undefined) {
+                // An archetype shown stands for its components; where none is, each component the target holds.
+                const kind = facts.reference ?? "target";
+                const archetypes = facts.targets.archetypes.flatMap(id => { const target = entityOf(id), end = targetOf(target); return end === null || target === undefined ? [] : [{ target, end }]; });
+                const ends = archetypes.length > 0 ? archetypes
+                    : facts.targets.components.flatMap(id => { const target = entityOf(id), end = targetOf(target); return end === null || target === undefined ? [] : [{ target, end }]; });
+                for (const { target, end } of ends) join(own, end, kind, false, [entity, target], `${nameOf(entity)} ${referenceVerbs[kind]} ${nameOf(target)}`);
+            }
             if (facts.kind === "listener") {
                 for (const id of facts.events ?? []) {
                     const target = entityOf(id), end = targetOf(target);
@@ -338,6 +347,8 @@ const scrollPadding = 24;
 
 /** What a system does to what it uses, in a link's tip. */
 const verbs = { read: "reads", write: "writes", add: "adds", remove: "removes", delete: "deletes" } as const;
+
+const referenceVerbs = { owner: "is owned by an entity holding", weak: "refers weakly to an entity holding", target: "names entities holding" } as const;
 
 /**
  * Where the map's docked header rests, before the page scrolls: links go around it, so none runs under it.

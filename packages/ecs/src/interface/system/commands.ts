@@ -12,6 +12,9 @@ import type { ValuesOf } from './values-of.js';
 /** The value an `add` of one component takes: none for a tag. */
 type ValueArgument<K extends Component.Key> = Component<K> extends true ? [value?: true] : [value: Component<K>];
 
+/** The entity a spawn of `C` gives: one holding `C`, or any entity for a list that isn't a tuple. */
+type SpawnedEntity<C extends Archetype> = number extends C["length"] ? Entity : Entity<C>;
+
 /** Values of components of `C` a spawner's first call may give, constant for every entity it spawns. */
 type Preset<C extends readonly Component.Key[]> = { readonly [K in C[number]]?: Component<K> };
 
@@ -64,7 +67,7 @@ export type Commands = {
     spawn<const C extends Archetype, const P extends Preset<C> = {}>(
         components: Spawned<C, P>,
         ...constant: RequiresPreset<C> extends true ? [constant?: P & SharedPreset<C> & Named<C, P>] : [constant?: P & Named<C, P>]
-    ): (...values: SpawnValues<C, P>) => Entity;
+    ): (...values: SpawnValues<C, P>) => SpawnedEntity<NoInfer<C>>;
     despawn(entity: Entity): void;
     /**
      * Despawns, as a `despawn` of each would, every entity alive before its sync point with every component in `with`

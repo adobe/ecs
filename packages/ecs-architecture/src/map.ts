@@ -48,6 +48,13 @@ export type DeclarationNode = Common & {
     readonly public: boolean | 'read' | 'write';
     /** Whether its module's public files export it. */
     readonly exported: boolean;
+    /** Its `reference` trait: its target despawning, or lacking what its type requires, despawns its holder (`owner`) or removes it (`weak`). */
+    readonly reference?: 'owner' | 'weak';
+    /**
+     * What the entities its type names hold, by `Entity<C>`: the archetypes `C` is, and every component it lists. A
+     * reference's the world enforces; any other's only types check.
+     */
+    readonly targets?: { readonly archetypes: readonly NodeId[]; readonly components: readonly NodeId[] };
 };
 
 /**
@@ -250,6 +257,7 @@ const documentOf = (root: Folder, name: string, compiled: ReadonlyMap<string, Co
     const visit = (folder: Folder): void => { folders.push(folder); folder.folders.forEach(visit); };
     visit(root);
     const elements = folders.flatMap(folder => folder.elements);
+    const archetypeKeys = new Set(folders.flatMap(folder => folder.archetypes.map(archetype => `${archetype.file}#${archetype.constant}`)));
     const declarationKinds = new Map(folders.flatMap(folder => folder.declarations.map((declaration): [string, DeclarationNode['kind']] => [`${declaration.file}#${declaration.name}`, declaration.kind])));
     const properties = new Set(elements.flatMap(element => element.properties.map(property => `${element.file}#${element.name}.${property.name}`)));
     /** The node a key or element property the analysis names by `file#name` is. */
@@ -377,6 +385,13 @@ const documentOf = (root: Folder, name: string, compiled: ReadonlyMap<string, Co
             nodes[`${declaration.kind}:${declaration.file}#${declaration.name}`] = {
                 kind: declaration.kind, name: declaration.name, parent: id, type: declaration.type, public: declaration.public, exported: declaration.exported,
                 doc: declaration.doc, source: declaration.record, file: declaration.file, line: declaration.line,
+                ...(declaration.reference === undefined ? {} : { reference: declaration.reference }),
+                ...(declaration.targetKeys === undefined ? {} : {
+                    targets: {
+                        archetypes: (declaration.targetLists ?? []).filter(list => archetypeKeys.has(list)).map(list => `archetype:${list}`),
+                        components: declaration.targetKeys.flatMap(referenceOf),
+                    },
+                }),
             };
         }
         for (const index of folder.indexes) addIndex(index, id);

@@ -11,9 +11,10 @@ import { addTrait, isTrait } from './traits.js';
 /**
  * A registered declaration, as any consumer iterating components or resources sees it: its `type` and other traits.
  * Without `type`, the value isn't data. `default` is what it starts at, never its schema's, which holds none; `fresh`
- * starts it as an empty `Map` or `Set` of each world's own.
+ * starts it as an empty `Map` or `Set` of each world's own. `requires`, on a reference, lists the components its
+ * target holds, as its type's `Entity<C>` says.
  */
-export type AnyDeclaration = { readonly type?: Schema; readonly default?: unknown; readonly fresh?: unknown } & { readonly [T in TraitKey]?: unknown };
+export type AnyDeclaration = { readonly type?: Schema; readonly default?: unknown; readonly fresh?: unknown; readonly requires?: unknown } & { readonly [T in TraitKey]?: unknown };
 
 /** The value schema of any registered component or resource, or undefined for a value that isn't data. */
 export const schemaOf = (key: unknown): Schema | undefined => declarationOf(key)?.type;
@@ -59,7 +60,7 @@ const holdsDefault = (schema: Schema): boolean => {
 const check = (kind: "component" | "resource", key: symbol, declaration: AnyDeclaration): void => {
     const fail = (message: string): never => failRegistration(kind, key, message);
     for (const trait of Reflect.ownKeys(declaration)) {
-        if (trait !== "default" && trait !== "fresh" && !isTrait(trait)) fail(`${labelOf(trait)} isn't a registered trait.`);
+        if (trait !== "default" && trait !== "fresh" && trait !== "requires" && !isTrait(trait)) fail(`${labelOf(trait)} isn't a registered trait.`);
     }
     const { type, fresh } = declaration;
     if (type !== undefined && holdsDefault(type)) fail("its schema holds a default, which a schema never does: its start is its declaration's default.");
@@ -77,6 +78,11 @@ const check = (kind: "component" | "resource", key: symbol, declaration: AnyDecl
         fail(error instanceof Error ? error.message : String(error));
     }
     if (declaration.reference !== undefined && !(type !== undefined && isEntity(type))) fail("a reference's type is Entity.schema.");
+    const { requires } = declaration;
+    if (requires !== undefined) {
+        if (declaration.reference === undefined) fail("only a reference requires components of its target.");
+        if (!Array.isArray(requires) || !requires.every(component => typeof component === "symbol")) fail("requires lists component keys.");
+    }
     // A cycle of `within` hosts closes when its last component registers, so it's found then.
     const cycle: symbol[] = [key];
     for (let host = declaration.within; typeof host === "symbol"; host = declarationOf(host)?.within) {

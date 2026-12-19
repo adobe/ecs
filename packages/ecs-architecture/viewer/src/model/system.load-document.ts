@@ -17,7 +17,7 @@ export const loadDocument: System<{ readonly document: MapDocument }> = System.c
     const { name, links, root, nodes } = input.document;
     commands.despawnWhere(held);
     resources[loaded] = links === undefined ? { name, root } : { name, links, root };
-    const entities = new Map<string, Entity>();
+    const entities = new Map<string, Entity<[typeof nodeId, typeof node]>>();
     nodes.forEach((each, index) => entities.set(each.id, commands.spawn([nodeId, node, sequence])({ [nodeId]: each.id, [node]: each, [sequence]: index })));
     const related = neighboursOf(nodes);
     for (const each of nodes) {
