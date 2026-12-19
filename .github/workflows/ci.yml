@@ -49,6 +49,15 @@ jobs:
       - name: Build (every package, topological)
         run: pnpm -r run build
 
+      # The viewer's own map as one page, which GitHub opens from the run's artifact.
+      - name: Architecture map
+        working-directory: packages/ecs-architecture
+        run: node bin/ecs-architecture.js map --single-file
+      - uses: actions/upload-artifact@v7
+        with:
+          path: packages/ecs-architecture/dist/architecture/architecture.html
+          archive: false
+
       - name: API docs (every package that defines them; warnings fail)
         run: pnpm -r --if-present run docs
 

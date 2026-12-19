@@ -4,7 +4,7 @@ import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { check } from '../../check.js';
 import { loadBuildAccess } from '../map/build-access.js';
-import { appAt, documentOfApp, filesOf, viewerFolder, writeMap, type App } from '../map/app.js';
+import { appAt, documentOfApp, filesOf, singleFileMap, viewerFolder, writeMap, type App } from '../map/app.js';
 import type { Config } from '../../config.js';
 import type { Violation } from '../../violation.js';
 import { agentFiles, claudeRules, copilotInstructions, parseRule, type RuleSource } from '../agents.js';
@@ -18,6 +18,8 @@ const usage = `Usage: ecs-architecture <command> [options], in the app's package
         [--map [--out <folder>] [--web]] and write the map too, as map does
   map [--out <folder>] [--web]        write the app's architecture map, to open from disk, as dist/architecture/index.html,
                                       its links open the source in VS Code, or, with --web or CI set, on GitHub
+  map --single-file [--out <folder>] [--web]
+                                      write it as one page, dist/architecture/architecture.html
   map --json [<file>] [--web]         write its architecture document, dist/architecture.json
   agents [--check]                    write the agent rules at the repository's root, or say which are out of date
 `;
@@ -96,6 +98,12 @@ const runMap = async (options: readonly string[], app: App, web: boolean): Promi
     const named = at < 0 ? join('dist', 'architecture') : options[at + 1];
     if (named === undefined || named.startsWith('--')) return { output: '--out needs the folder to write the map in.\n', code: 2 };
     const out = resolve(folder, named);
+    if (options.includes('--single-file')) {
+        const page = join(out, 'architecture.html');
+        mkdirSync(out, { recursive: true });
+        writeFileSync(page, singleFileMap(viewer, document));
+        return { output: `wrote ${relative(folder, page)}\n`, code: 0 };
+    }
     writeMap(out, viewer, document);
     return { output: `wrote ${relative(folder, join(out, 'index.html'))}\n`, code: 0 };
 };

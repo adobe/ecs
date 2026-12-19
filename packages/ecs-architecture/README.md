@@ -45,6 +45,16 @@ A private repository needs no published site for its maps: the dev server shows 
 build's `dist/architecture/index.html` opens from disk. Its links to the source open for whoever can read the
 repository on GitHub.
 
+A CI run can share it as one file, which GitHub opens in the browser from the run's artifacts:
+
+```yaml
+- run: pnpm exec ecs-architecture map --single-file --web
+- uses: actions/upload-artifact@v7
+  with:
+    path: dist/architecture/architecture.html
+    archive: false
+```
+
 ## Commands
 
 Run in the app's package folder:
@@ -65,7 +75,9 @@ Run in the app's package folder:
   the components, resources and indexes they declare, their systems, custom elements and plugins, and the links between them,
   with this package's viewer; the folder holds the viewer's built files and `map.js`, setting `globalThis.architectureMap` to the app's architecture document.
   An app adds `"architecture": "ecs-architecture map"` to its scripts. Its links open the source in VS Code, or, with
-  `--web` or where `CI` is set, on GitHub, as a build's do.
+  `--web` or where `CI` is set, on GitHub, as a build's do. With `--single-file` it writes one self-contained page
+  instead, `architecture.html`, the viewer's styles and script and the document in it, which opens from disk or as a
+  single uploaded file.
 - `ecs-architecture map --json [<file>] [--web]` writes the architecture document alone, below, to
   `dist/architecture.json` when no file follows it, and needs no viewer.
 

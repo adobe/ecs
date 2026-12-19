@@ -87,6 +87,25 @@ export const viewerFolder = (): string | undefined => {
 /** The script setting `globalThis.architectureMap` to a document, the `map.js` the viewer's page loads. */
 export const mapScript = (document: ArchitectureDocument): string => `globalThis.architectureMap = ${JSON.stringify(document)};\n`;
 
+/** Script text as an inline `<script>` holds it: no `</script` or `<!--` that would end or confuse the element. */
+const inlineScript = (script: string): string => script.replace(/<\/(script)/gi, '<\\/$1').replace(/<!--/g, '<\\!--');
+
+/**
+ * The map as one self-contained page: the viewer's page with its styles, `map.js` and the viewer's script written in
+ * place, so it opens from disk or from a single uploaded file. The document is JSON with `<` escaped, so no text in it
+ * ends its script.
+ */
+export const singleFileMap = (viewer: string, document: ArchitectureDocument): string => {
+    const page = readFileSync(join(viewer, 'index.html'), 'utf8');
+    const css = readFileSync(join(viewer, 'viewer.css'), 'utf8');
+    const script = readFileSync(join(viewer, 'viewer.js'), 'utf8');
+    const map = `globalThis.architectureMap = ${JSON.stringify(document).replace(/</g, '\\u003c')};\n`;
+    return page
+        .replace(/<link rel="stylesheet" href="\.\/viewer\.css">/, () => `<style>\n${css.replace(/<\/(style)/gi, '<\\/$1')}</style>`)
+        .replace(/<script src="\.\/map\.js"><\/script>/, () => `<script>${map}</script>`)
+        .replace(/<script src="\.\/viewer\.js"><\/script>/, () => `<script>${inlineScript(script)}</script>`);
+};
+
 /** Writes a map into `out`: the viewer's files from `viewer` and `map.js`, the document. */
 export const writeMap = (out: string, viewer: string, document: ArchitectureDocument): void => {
     mkdirSync(out, { recursive: true });
