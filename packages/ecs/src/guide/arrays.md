@@ -9,7 +9,7 @@ laid out as a struct component's value is, its members at fixed offsets. Either 
 else, of strings, objects or structs holding an `Entity` among them, is an object.
 
 Arrays live in shared memory, as strings do, so every thread reads them, and they take no `thread`: a declaration
-giving one is rejected. A joined thread [reads them](arrays.ts#L69-L72) where the world wrote them.
+giving one is rejected. A joined thread [reads them](arrays.ts#L85-L88) where the world wrote them.
 
 A system is given an array as a *view* of its elements in place, without a copy: an array of numbers as a typed array.
 
@@ -47,8 +47,16 @@ element; a body giving an array any other whole new value, such as [`extend`](ar
 which the build rewrites too: each struct's member it reads or writes at an index, to that member's load or store. The
 lens above each system says what it compiles to, and its Compiled tab shows the code.
 
+A render system's shader reads arrays too: naming one in `accessors`, as [`plot`](arrays.ts#L59-L69) names
+`accessors: { hit: hits }`, `Gpu.wgsl` gives `hit_length(row)`, the length of a row's array, and the element at an
+index, `hit(row, index)`, or for an array of structs a function per member, `hit_pan(row, index)`. Each row's array
+is in the GPU's copy of the world as an array of 8-byte numbers can't be, so their elements are declared `F32` or
+narrower. Drawing an instance a row and a vertex an element, as many vertices as the longest array has, a vertex
+shader leaves out those at an index from `hit_length(row)`. What the CPU wrote is uploaded before the draw, and what
+a GPU kernel wrote is already there.
+
 A view is valid only while its system runs. The build follows each one through the body, its `const`s and the
 functions of its module it's passed to; where one may be kept past the run, by a closure, a return, an outer array or
-a function the build can't see, a system that only reads it [keeps a copy](arrays.ts#L64-L66), an array, and in a
+a function the build can't see, a system that only reads it [keeps a copy](arrays.ts#L80-L82), an array, and in a
 system that writes it, the build fails, since what it holds is the storage itself: copy it with `Array.from` to keep
 it. Outside systems, as in tables, a value is always an array, of plain objects for structs.

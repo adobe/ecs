@@ -1,5 +1,5 @@
 // © 2026 Adobe. MIT License. See /LICENSE for details.
-import { layoutOf, type Leaf } from '../registry/layout.js';
+import { layoutOf, type Layout, type Leaf } from '../registry/layout.js';
 import { declarationOf } from '../registry/index.js';
 import type { Shader } from '../system/render.js';
 import { labelOf } from '../registry/names.js';
@@ -20,6 +20,74 @@ const readOf = (leaf: Leaf, word: string): string => {
         case "i32": return `bitcast<i32>(${element})`;
         default: return element;
     }
+};
+
+/** The WGSL type of an array element's leaf, which its layout holds in any of its views but f64; null for an f64. */
+const elementTypeOf = (leaf: Leaf): string | null =>
+    leaf.scalar === "boolean" ? "bool" : leaf.view === "f32" ? "f32" : leaf.view === "f64" ? null : leaf.view === "u32" || leaf.view === "u8" || leaf.view === "u16" ? "u32" : "i32";
+
+/**
+ * A leaf of element `index` of the array whose elements start at word `elements`, as WGSL: a 4-byte one its word, a
+ * narrower one its bits of its word, sign-extended for a signed integer.
+ */
+const elementLeafOf = (leaf: Leaf, stride: number, elements: string): string => {
+    const bytes = leaf.view === "u8" || leaf.view === "i8" ? 1 : leaf.view === "u16" || leaf.view === "i16" ? 2 : 4;
+    let word: string;
+    let shift: string;
+    if (stride % 4 === 0) {
+        const words = leaf.offset >> 2;
+        word = `ecs_heap[${elements}${words === 0 ? "" : ` + ${words}u`}]`;
+        shift = (leaf.offset & 3) === 0 ? "" : `${(leaf.offset & 3) * 8}u`;
+    }
+    else {
+        const byte = `${stride === 1 ? "index" : `index * ${stride}u`}${leaf.offset === 0 ? "" : ` + ${leaf.offset}u`}`;
+        word = `ecs_heap[${elements} + (${byte === "index" ? byte : `(${byte})`} >> 2u)]`;
+        shift = `((${byte === "index" ? byte : `(${byte})`} & 3u) * 8u)`;
+    }
+    if (bytes === 4) return readOf(leaf, word.slice("ecs_heap[".length, -1));
+    const shifted = shift === "" ? word : `(${word} >> ${shift})`;
+    const mask = bytes === 1 ? "0xFFu" : "0xFFFFu";
+    if (leaf.scalar === "boolean") return `((${shifted} & ${mask}) != 0u)`;
+    if (leaf.view === "u8" || leaf.view === "u16") return `${shifted} & ${mask}`;
+    const bits = bytes === 1 ? 24 : 16;
+    return `(bitcast<i32>(${shift === "" ? word : shifted} << ${bits}u) >> ${bits}u)`;
+};
+
+/**
+ * The WGSL functions of an array accessor: `name_length(row)`, the length of a row's array, and the element at an
+ * index, `name(row, index)` for a scalar or a tuple of two to four, or `name_member(row, index)` per member of a
+ * struct, each a scalar or such a tuple. `array` is the WGSL of a row's array's word address: its length, then its
+ * elements, as the CPU lays them out. A string is why it can't be read.
+ */
+const arrayAccessor = (name: string, component: string, layout: Extract<Layout, { readonly kind: "array" }>, array: string): string => {
+    const { leaves, stride } = layout.items;
+    if (leaves.some(leaf => elementTypeOf(leaf) === null)) return `"${component}"'s elements are 8-byte numbers, which WGSL has no type for: declare them F32 or another 4-byte or narrower type`;
+    const aligned = stride % 4 === 0;
+    /** A function reading `group`, leaves at their paths below `prefix`: a scalar, or a tuple of two to four of one type. */
+    const reader = (fn: string, group: readonly Leaf[], depth: number): string | null => {
+        const types = group.map(elementTypeOf);
+        const [first] = group;
+        const scalar = group.length === 1 && first !== undefined && first.path.length === depth;
+        const tuple = group.length >= 2 && group.length <= 4 && group.every((leaf, i) => leaf.path.length === depth + 1 && leaf.path[depth] === i && types[i] === types[0]);
+        if (!scalar && !tuple) return null;
+        const elements = aligned ? "ecs_at" : "ecs_base";
+        const start = aligned ? `let ecs_at = ${array} + 1u + ${stride === 4 ? "index" : `index * ${stride / 4}u`}; ` : `let ecs_base = ${array} + 1u; `;
+        const items = group.map(leaf => elementLeafOf(leaf, stride, elements));
+        const type = scalar ? types[0] : `vec${group.length}<${types[0]}>`;
+        return `fn ${fn}(row: u32, index: u32) -> ${type} { ${start}return ${scalar ? items[0] : `${type}(${items.join(", ")})`}; }`;
+    };
+    const length = `fn ${name}_length(row: u32) -> u32 { return ecs_heap[${array}]; }`;
+    const whole = reader(name, leaves, 0);
+    if (whole !== null) return `${length}\n${whole}`;
+    const members = [...new Set(leaves.map(leaf => leaf.path[0]))];
+    const functions: string[] = [];
+    for (const member of members) {
+        if (typeof member !== "string" || !/^[A-Za-z0-9_]+$/.test(member)) return `"${component}"'s elements' member "${String(member)}" isn't usable in a WGSL function name`;
+        const read = reader(`${name}_${member}`, leaves.filter(leaf => leaf.path[0] === member), 1);
+        if (read === null) return `"${component}"'s elements' member "${member}" isn't a scalar or a tuple of two to four scalars of one type`;
+        functions.push(read);
+    }
+    return [length, ...functions].join("\n");
 };
 
 /** WGSL keywords and reserved words an accessor can't be named. */
@@ -43,6 +111,13 @@ export const accessorsOf = (shader: Shader, ordered = false): readonly Accessor[
         if (declaration === undefined) return `"${component}" has no registered schema`;
         if (declaration.shared === true) return `"${component}" is shared, so it has no column: its value is its archetype's`;
         const layout = layoutOf(declaration.type);
+        if (layout.kind === "array") {
+            const array = ordered ? `ecs_heap[ecs_address(row, ${column}u, 1u)]` : `ecs_heap[ecs_table.ecs_${name} + row]`;
+            const code = arrayAccessor(name, component, layout, array);
+            if (code.startsWith("\"")) return code;
+            accessors.push({ name, component: key, code });
+            continue;
+        }
         if (layout.kind !== "linear") return `"${component}" isn't stored in linear memory`;
         const { leaves, stride } = layout;
         const types = leaves.map(typeOf);
@@ -64,6 +139,10 @@ export const accessorsOf = (shader: Shader, ordered = false): readonly Accessor[
         const items = leaves.map(leaf => readOf(leaf, word(leaf))).join(", ");
         accessors.push({ name, component: key, code: `fn ${name}(row: u32) -> vec${leaves.length}<${types[0]}> { ${base}return vec${leaves.length}<${types[0]}>(${items}); }` });
     }
+    // An array's accessor names functions of its own, `name_length` among them, which no other may name too.
+    const functions = accessors.flatMap(accessor => [...accessor.code.matchAll(/fn (\w+)\(/g)].map(match => match[1]));
+    const twice = functions.find((fn, k) => functions.indexOf(fn) !== k);
+    if (twice !== undefined) return `two accessors name the function "${twice}"`;
     return accessors;
 };
 

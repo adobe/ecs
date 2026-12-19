@@ -104,11 +104,12 @@ correctness, then optimization. Remove an item once it's decided or done.
 - **Arrays in kernels with optional components, lookups or `up`:** kernels read the elements of their own rows'
   arrays and resources', in JS, WASM and WGSL. Lookups' and `up`'s directories would need to carry handles, and on the
   GPU the pool addresses of the parent's or found row's arrays.
-- **Arrays in render systems and `ecs-gpu` views:** a render accessor of a column of arrays would give each row's
-  word address in the GPU heap's pool (`gpu.ts`, `ArrayPool`), its count then its elements, which a shader could read
-  as a polyline or mesh per entity; accessors give only struct leaves, and the pool isn't in `Gpu.layout`'s bindings'
-  terms, so nothing names it yet. A vertex layout over it would need each row's elements contiguous with their count
-  apart, or an indirect draw per row.
+- **Arrays in render systems: draws sized per row, and resources:** a shader reads a row's array through its accessor
+  (`name_length`, `name(row, index)`), but a body draws as many vertices as it chooses for every row of a table, so a
+  table of rows of very different lengths draws as many as its longest and leaves the rest out. Indirect draws from a
+  table's lengths, computed on the GPU, would draw each row's own. Render accessors name components only, so a
+  resource's array isn't in a shader; accessors of resources would be new surface. Vertex buffers over arrays, rather
+  than storage reads, would need each row's elements apart from its count.
 - **Arrays on the GPU: what isn't held yet:** `number` (f64) elements, which WGSL has no type for; packing the whole
   pool again whenever any row gets another array, which a sync point appending rows, or one CPU whole write, causes;
   allocating per row in the pool would write only that row. Uploading a CPU write rewrites each changed chunk's rows'

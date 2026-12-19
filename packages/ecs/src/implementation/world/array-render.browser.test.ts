@@ -78,10 +78,11 @@ struct Out { @builtin(position) position: vec4f, @location(0) red: f32 }
     await world.run(spawn);
     for (const system of systems) await world.run(system);
     await world.run(draw);
-    const staging = own.createBuffer({ size: size * size * 4, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
+    // Rows of the copy are 256 bytes apart, as WebGPU aligns them.
+    const staging = own.createBuffer({ size: size * 256, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
     // Each run's work is submitted as it ends, so the copy follows the draw.
     const encoder = own.createCommandEncoder();
-    encoder.copyTextureToBuffer({ texture }, { buffer: staging, bytesPerRow: 256 > size * 4 ? 256 : size * 4 }, [size, size]);
+    encoder.copyTextureToBuffer({ texture }, { buffer: staging, bytesPerRow: 256 }, [size, size]);
     own.queue.submit([encoder.finish()]);
     await staging.mapAsync(GPUMapMode.READ);
     const bytes = new Uint8Array(staging.getMappedRange());
