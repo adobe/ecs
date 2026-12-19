@@ -34,7 +34,7 @@
     "@spectrum-web-components/tabs": "^1.12.6",
     "@spectrum-web-components/theme": "^1.12.6",
     "marked": "^18.1.1",
-    "typescript": "^5.8.3"
+    "typescript": "^7.0.0"
   },
   "devDependencies": {
     "@types/node": "^25.6.0",
