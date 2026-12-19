@@ -3,7 +3,7 @@ import { Plugin, World, workers } from "@adobe/ecs";
 import type { ArchitectureDocument } from "@adobe/ecs-architecture";
 import { loadDocument, mapDocumentOf } from "../../../model/index.js";
 import { root } from "../../../view/index.js";
-import type { MapWith } from "./function.map-with/type.map-with.js";
+import type { MapWith } from "./function.map-with/map-with/map-with.js";
 
 /**
  * A world showing `document` on an `<architecture-map>` in the page's body, with `plugins` started and the map drawn,

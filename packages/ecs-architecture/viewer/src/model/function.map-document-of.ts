@@ -1,7 +1,7 @@
 // © 2026 Adobe. MIT License. See /LICENSE for details.
 import type { ArchitectureDocument, ArchitectureNode } from "@adobe/ecs-architecture";
-import type { MapDocument } from "./type.map-document.js";
-import type { MapNode } from "./type.map-node.js";
+import type { MapDocument } from "./map-document/map-document.js";
+import type { MapNode } from "./map-node/map-node.js";
 
 /** A document, as `@adobe/ecs-architecture` writes it, as the world takes it: its nodes listed, each with its id. */
 export const mapDocumentOf = (document: ArchitectureDocument): MapDocument => ({

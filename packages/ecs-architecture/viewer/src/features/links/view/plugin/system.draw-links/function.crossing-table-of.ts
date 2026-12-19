@@ -1,8 +1,8 @@
 // © 2026 Adobe. MIT License. See /LICENSE for details.
 import { crossingsBetween } from "./function.crossings-between.js";
-import type { Box } from "./type.box.js";
-import type { Shape } from "./type.shape.js";
-import type { Stretch } from "./type.stretch.js";
+import type { Box } from "./box/box.js";
+import type { Shape } from "./shape/shape.js";
+import type { Stretch } from "./stretch/stretch.js";
 
 /**
  * The crossings of links of different `nets` by their `shapes`, `shapeOf`, kept as shapes change: `among` gives how

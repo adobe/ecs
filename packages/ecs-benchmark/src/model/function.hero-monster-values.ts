@@ -3,8 +3,8 @@ import { playerType } from "./constant.player-type.js";
 import { sprites } from "./constant.sprites.js";
 import { statusEffect } from "./constant.status-effect.js";
 import { randomRange } from "./function.random-range.js";
-import type { HeroMonsterValues } from "./internal/type.hero-monster-values.js";
-import type { Random } from "./internal/type.random.js";
+import type { HeroMonsterValues } from "./internal/hero-monster-values/hero-monster-values.js";
+import type { Random } from "./internal/random/random.js";
 
 /**
  * `HeroMonsterEntityFactory::setComponents` for a player whose generator starts at `rng`: of `type`, or a random one

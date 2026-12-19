@@ -6,11 +6,11 @@ import { netOf } from "./function.net-of.js";
 import { runsOf } from "./function.runs-of.js";
 import { trackRuns } from "./function.track-runs.js";
 import { uncross } from "./function.uncross.js";
-import type { Corridor } from "./type.corridor.js";
-import type { Outline } from "./type.outline.js";
-import type { Point } from "./type.point.js";
-import type { Run } from "./type.run.js";
-import type { TrackedCorridor } from "./type.tracked-corridor.js";
+import type { Corridor } from "./corridor/corridor.js";
+import type { Outline } from "./outline/outline.js";
+import type { Point } from "./point/point.js";
+import type { Run } from "./run/run.js";
+import type { TrackedCorridor } from "./tracked-corridor/tracked-corridor.js";
 
 /**
  * Puts the runs of `links` sharing a corridor on parallel tracks, `trackRuns`, `trackPitch` apart, between the faces

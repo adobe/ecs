@@ -1,6 +1,6 @@
 // © 2026 Adobe. MIT License. See /LICENSE for details.
-import type { Shape } from "./type.shape.js";
-import type { Stretch } from "./type.stretch.js";
+import type { Shape } from "./shape/shape.js";
+import type { Stretch } from "./stretch/stretch.js";
 
 /** How many times two links, by their shapes, `shapeOf`, cross: a run down of one crossing a run across of the other strictly inside both. */
 export const crossingsBetween = (first: Shape, second: Shape): number => {

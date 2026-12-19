@@ -1,9 +1,9 @@
 // © 2026 Adobe. MIT License. See /LICENSE for details.
 import { describe, expect, it } from "vitest";
 import { segmentsOf } from "./function.segments-of.js";
-import type { LayoutBox } from "./type.layout-box.js";
-import type { LayoutEnd } from "./type.layout-end.js";
-import type { Point } from "./type.point.js";
+import type { LayoutBox } from "./layout-box/layout-box.js";
+import type { LayoutEnd } from "./layout-end/layout-end.js";
+import type { Point } from "./point/point.js";
 
 /** Two boxes side by side: `a`, its heading at 10, and `b`, its heading at 210. */
 const boxes = new Map<string, LayoutBox>([

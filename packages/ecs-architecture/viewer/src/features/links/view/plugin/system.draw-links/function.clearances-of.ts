@@ -2,9 +2,9 @@
 import { borderClearance } from "./constant.border-clearance.js";
 import { margin } from "./constant.margin.js";
 import { wallClearance } from "./constant.wall-clearance.js";
-import type { Box } from "./type.box.js";
-import type { Clearances } from "./type.clearances.js";
-import type { Wall } from "./type.wall.js";
+import type { Box } from "./box/box.js";
+import type { Clearances } from "./clearances/clearances.js";
+import type { Wall } from "./wall/wall.js";
 
 /**
  * How far links running alongside each border keep off it: `margin` off `boxes`, which links go around;

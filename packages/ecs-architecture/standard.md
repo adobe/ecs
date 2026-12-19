@@ -178,6 +178,11 @@ export * as Todo from "./index.js";
 - **Members are reached through the namespace,** and stay tree-shakeable: the index only re-exports. A member nothing
   outside the TypeSpace reaches as `Todo.<member>` is an unused export. (check)
 
+**A type with operations is a TypeSpace,** whether its module exports it or keeps it internal: an object type or
+interface, or a type a function of its component takes as its first parameter. A type without operations, an alias of
+a primitive, a literal union or a branded number no function takes first, may stay a bare `type.<name>.ts`. A TypeSpace
+with no members yet has an empty `index.ts`, and gains them as functions over its type are written. (check)
+
 **An archetype is a TypeSpace** whose `components` member is the list of components its entities spawn with, `as const
 satisfies Archetype`, and whose type is its row, `Archetype.Row<typeof components>`; entities spawn with
 `commands.spawn(Todo.components)(...)`. An archetype extending another, `[...Todo.components, priority]`, is a

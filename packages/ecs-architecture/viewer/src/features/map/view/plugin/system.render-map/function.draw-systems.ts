@@ -4,7 +4,7 @@ import type { MapBox } from "../../../elements/index.js";
 import { drawSystem } from "./function.draw-system.js";
 import { byName } from "./function.by-name.js";
 import { row } from "./function.row.js";
-import type { Drawing } from "./type.drawing.js";
+import type { Drawing } from "./drawing/drawing.js";
 
 /** A box headed `systems` of a row each of `systems`, by name. */
 export const drawSystems = (drawing: Drawing, systems: readonly MapNode[]): MapBox => {

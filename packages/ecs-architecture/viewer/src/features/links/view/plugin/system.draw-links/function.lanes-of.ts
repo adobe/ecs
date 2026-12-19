@@ -2,9 +2,9 @@
 import { margin } from "./constant.margin.js";
 import { portSpacing } from "./constant.port-spacing.js";
 import { exitOf } from "./function.exit-of.js";
-import type { Box } from "./type.box.js";
-import type { Clearances } from "./type.clearances.js";
-import type { Point } from "./type.point.js";
+import type { Box } from "./box/box.js";
+import type { Clearances } from "./clearances/clearances.js";
+import type { Point } from "./point/point.js";
 
 /**
  * The heights at which a link from `point`, on a `side` of what it joins inside `border`, reaches that side of the

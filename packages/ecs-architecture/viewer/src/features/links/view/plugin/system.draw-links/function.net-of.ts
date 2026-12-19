@@ -1,5 +1,5 @@
 // © 2026 Adobe. MIT License. See /LICENSE for details.
-import type { Point } from "./type.point.js";
+import type { Point } from "./point/point.js";
 
 /**
  * The net a link is in: links of one kind from one source port share it, and so share a track along their common

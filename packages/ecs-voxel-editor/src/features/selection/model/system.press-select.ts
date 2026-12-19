@@ -9,7 +9,7 @@ import { faceSide } from "./component.face-side.js";
 import { keyOf } from "./internal/function.key-of.js";
 import { pick } from "./internal/function.pick.js";
 import { drag } from "./internal/resource.drag.js";
-import type { Pointer } from "./internal/type.pointer.js";
+import type { Pointer } from "./internal/pointer/pointer.js";
 
 /**
  * Starts a selecting drag at the face under the pointer, toggling it: the drag then selects, or deselects, as it

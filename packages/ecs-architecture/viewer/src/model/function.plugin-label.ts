@@ -1,5 +1,5 @@
 // © 2026 Adobe. MIT License. See /LICENSE for details.
-import type { MapNode } from "./type.map-node.js";
+import type { MapNode } from "./map-node/map-node.js";
 
 /**
  * What the map calls a plugin, every one of which is `plugin`: its feature and layer, by the folder of its file,

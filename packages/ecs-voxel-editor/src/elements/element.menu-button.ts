@@ -1,5 +1,5 @@
 // © 2026 Adobe. MIT License. See /LICENSE for details.
-import type { MenuItem } from "./element.menu-button/type.menu-item.js";
+import type { MenuItem } from "./element.menu-button/menu-item/menu-item.js";
 
 /**
  * `<menu-button>`: a button, labelled by `label`, opening a dropdown of `items`; choosing one dispatches `menu-choose`

@@ -11,7 +11,7 @@ import { toggleFeature } from "./features/map/model/index.js";
 import * as MapModel from "./features/map/model/index.js";
 import * as MapView from "./features/map/view/index.js";
 import * as LinksView from "./features/links/view/index.js";
-import type { Point } from "./features/links/view/plugin/system.draw-links/type.point.js";
+import type { Point } from "./features/links/view/plugin/system.draw-links/point/point.js";
 import { crossingsOf } from "./features/links/view/plugin/system.draw-links/function.crossings-of.js";
 import { netOf } from "./features/links/view/plugin/system.draw-links/function.net-of.js";
 

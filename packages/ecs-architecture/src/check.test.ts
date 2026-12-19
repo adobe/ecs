@@ -814,8 +814,8 @@ describe('what the third review found', () => {
         const files: Files = {
             ...valid(),
             'features/thing/model/index.ts': valid()['features/thing/model/index.ts'] + "export * from './type.shape.js';\n",
-            'features/thing/model/type.shape.ts': '/** A shape. */\nexport type Shape = { readonly size: number };\n',
-            ...use("export const size = (shape: import('./features/thing/model/index.js').Shape): number => shape.size;\n"),
+            'features/thing/model/type.shape.ts': "/** A shape. */\nexport type Shape = 'round' | 'square';\n",
+            ...use("export const named = (shape: import('./features/thing/model/index.js').Shape): string => shape;\n"),
         };
         expect(await rules(files)).toEqual([]);
     });
@@ -999,6 +999,50 @@ describe('TypeSpaces', () => {
         const deep = { 'features/thing/model/function.items.ts': "import { Item } from './item/index.js';\n\n/** Items. */\nexport const items = (): unknown => Item;\n" };
         const index = "export * from './component.thing.js';\nexport * from './component.size.js';\nexport * from './component.weight.js';\nexport * from './item/item.js';\nexport * from './function.items.js';\n";
         expect(await rules({ ...app({}, { ...deep, 'features/thing/model/index.ts': index }), ...use("import { items } from './features/thing/model/index.js';\nvoid items;\nimport { Item } from './features/thing/model/index.js';\nimport { World } from '@adobe/ecs';\nvoid World.create().run(Item.grow);\nvoid Item.components;\n") })).toContain('typespace-import');
+    });
+
+    describe('a type with operations', () => {
+        const index = "export * from './component.thing.js';\nexport * from './component.size.js';\nexport * from './component.weight.js';\nexport * from './item/item.js';\n";
+        /** `app` with a type exported by `file` of thing/model, re-exported by the model's index, and the view reading it. */
+        const typed = (file: string, source: string, more: Files = {}): Files => ({
+            ...app({}, { 'features/thing/model/index.ts': `${index}export * from './${file}.js';\n`, [`features/thing/model/${file}.ts`]: source, ...more }),
+            'features/thing/view/function.show-thing.ts':
+                "import { thing } from '../model/index.js';\nimport type { Spot } from '../model/index.js';\nimport { thingCard } from '../elements/index.js';\n\n/** Shows a thing. */\nexport const showThing = (spot?: Spot): unknown => [thing, thingCard(), spot];\n",
+        });
+
+        it('reports an object type a bare file exports, saying where its TypeSpace goes', async () => {
+            const violations = await check(typed('type.spot', '/** A spot. */\nexport type Spot = { readonly x: number };\n'));
+            expect(violations.map(violation => [violation.file, violation.rule])).toEqual([['features/thing/model/type.spot.ts', 'type-outside-typespace']]);
+            expect(violations[0]?.fix).toContain('`spot/spot.ts` holding `export type Spot = ...` and `export * as Spot from "./index.js"`');
+        });
+
+        it('reports an interface, and an internal type as well as a public one', async () => {
+            expect(await rules(typed('type.spot', '/** A spot. */\nexport interface Spot { readonly x: number }\n'))).toEqual(['type-outside-typespace']);
+            const internal = typed('type.spot', "import type { Corner } from './internal/type.corner.js';\n\n/** A spot. */\nexport type Spot = 'a' | 'b';\nexport type { Corner };\n", {
+                'features/thing/model/internal/type.corner.ts': '/** A corner. */\nexport type Corner = { readonly x: number };\n',
+            });
+            expect((await check(internal)).filter(violation => violation.rule === 'type-outside-typespace').map(violation => violation.file)).toEqual(['features/thing/model/internal/type.corner.ts']);
+        });
+
+        it('lets a type without operations stay a bare file: an alias of a primitive or a literal union no function takes first', async () => {
+            expect(await rules(typed('type.spot', "/** A spot. */\nexport type Spot = 'near' | 'far';\n"))).toEqual([]);
+        });
+
+        it('reports a type a function of its component takes first', async () => {
+            const operated = typed('type.spot', "/** A spot. */\nexport type Spot = 'near' | 'far';\n", {
+                'features/thing/model/index.ts': `${index}export * from './type.spot.js';\nexport * from './function.flip.js';\n`,
+                'features/thing/model/function.flip.ts': "import type { Spot } from './type.spot.js';\n\n/** The other spot. */\nexport const flip = (spot: Spot): Spot => spot === 'near' ? 'far' : 'near';\n",
+            });
+            const run = use("import { flip } from './features/thing/model/index.js';\nimport { Item, size, weight } from './features/thing/model/index.js';\nimport { World } from '@adobe/ecs';\nvoid World.create().run(Item.grow);\nvoid [size, weight, Item.components, flip];\n");
+            expect(await rules({ ...operated, ...run })).toEqual(['type-outside-typespace']);
+        });
+
+        it('accepts it as a TypeSpace with no members, its index empty', async () => {
+            const spaced = typed('spot/spot', '/** A spot. */\nexport type Spot = { readonly x: number };\nexport * as Spot from "./index.js";\n', {
+                'features/thing/model/spot/index.ts': '// A TypeSpace without members.\n',
+            });
+            expect(await rules(spaced)).toEqual([]);
+        });
     });
 
     it('holds only its type and namespace in <name>.ts', async () => {

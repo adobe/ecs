@@ -1,5 +1,5 @@
 // © 2026 Adobe. MIT License. See /LICENSE for details.
-import type { Library } from "./type.library.js";
+import type { Library } from "./library/library.js";
 
 /** The library, replaced as it changes. */
 export const library = Symbol();

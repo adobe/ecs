@@ -1,7 +1,7 @@
 // © 2026 Adobe. MIT License. See /LICENSE for details.
 import { crossingsAmong } from "./function.crossings-among.js";
 import { shapeOf } from "./function.shape-of.js";
-import type { Point } from "./type.point.js";
+import type { Point } from "./point/point.js";
 
 /**
  * How many times the links `among`, or all of `links` where not given, cross links of other nets: a run down crossing

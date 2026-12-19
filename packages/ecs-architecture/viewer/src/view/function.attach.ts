@@ -1,7 +1,7 @@
 // © 2026 Adobe. MIT License. See /LICENSE for details.
 import type { Entity } from "@adobe/ecs";
 import { shown } from "./internal/constant.shown.js";
-import type { Attached } from "./internal/type.attached.js";
+import type { Attached } from "./internal/attached/attached.js";
 
 /**
  * Records on `element` the entity it shows, for events from it, and returns it: where it's made for that entity, or

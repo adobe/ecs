@@ -5,8 +5,8 @@ import type { MapRow } from "../../../elements/index.js";
 import { part } from "./function.part.js";
 import { plain } from "./function.plain.js";
 import { row } from "./function.row.js";
-import type { Drawing } from "./type.drawing.js";
-import type { RowPart } from "./type.row-part.js";
+import type { Drawing } from "./drawing/drawing.js";
+import type { RowPart } from "./row-part/row-part.js";
 
 /**
  * A system's row, `name(input)`: its input, a named type by its name, else its fields, a group's members, one the document doesn't hold by the name it's declared by, and a badge for each form it compiles to. What it

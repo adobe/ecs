@@ -4,7 +4,7 @@ import { camera } from "../../camera/model/index.js";
 import { editing, Instance, mainModel, model, scale, size, Voxel } from "../../voxels/model/index.js";
 import { lookups } from "./internal/function.lookups.js";
 import { pointed } from "./internal/function.pointed.js";
-import type { Pointer } from "./internal/type.pointer.js";
+import type { Pointer } from "./internal/pointer/pointer.js";
 
 /** Removes the instance under the pointer, placed in the model being edited; its model stays in the document. */
 export const deleteInstanceAt: System<Pointer> = System.create({

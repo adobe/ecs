@@ -5,9 +5,9 @@ import { shapeOf } from "./function.shape-of.js";
 import { moveRun } from "./function.move-run.js";
 import { runsOf } from "./function.runs-of.js";
 import { tracksOf } from "./function.tracks-of.js";
-import type { Point } from "./type.point.js";
-import type { Run } from "./type.run.js";
-import type { TrackedCorridor } from "./type.tracked-corridor.js";
+import type { Point } from "./point/point.js";
+import type { Run } from "./run/run.js";
+import type { TrackedCorridor } from "./tracked-corridor/tracked-corridor.js";
 
 /**
  * Lessens the crossings of the whole drawing, the links' `points` in their `nets`, rearranging the tracks of each

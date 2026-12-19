@@ -2,7 +2,7 @@
 import type { Entity, System } from "@adobe/ecs";
 import { baseColor, isPaint, Material, metallic, name, roughness } from "../../../materials/model/index.js";
 import { Instance, instance, instanceOf, material, Model, model, modelName, paint, paintedFaces, parent, position, rotation, scale, size, sizeUnlocked, source, Voxel, voxel } from "../../../voxels/model/index.js";
-import type { Plan } from "./type.plan.js";
+import type { Plan } from "./plan/plan.js";
 
 /** What `applyPlan` spawns through, from a system's `commands`, merging into the document's `materials`. */
 export const planWorld = (commands: System.Commands, materials: readonly { readonly name: string; readonly entity: Entity }[]) => {

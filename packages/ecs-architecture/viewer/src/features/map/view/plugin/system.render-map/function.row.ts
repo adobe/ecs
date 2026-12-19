@@ -1,7 +1,7 @@
 // © 2026 Adobe. MIT License. See /LICENSE for details.
 import type { MapRow } from "../../../elements/index.js";
-import type { Drawing } from "./type.drawing.js";
-import type { RowPart } from "./type.row-part.js";
+import type { Drawing } from "./drawing/drawing.js";
+import type { RowPart } from "./row-part/row-part.js";
 
 /** A row of `parts`, a place of `id` where given, each part with an id a place of its node. */
 export const row = (drawing: Drawing, variant: MapRow["variant"], parts: readonly RowPart[], ports: { readonly left?: MapRow["left"]; readonly right?: MapRow["right"] } = {}, id?: string): MapRow => {

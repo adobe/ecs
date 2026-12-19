@@ -1,6 +1,6 @@
 // © 2026 Adobe. MIT License. See /LICENSE for details.
 import { margin } from "./constant.margin.js";
-import type { Face } from "./type.face.js";
+import type { Face } from "./face/face.js";
 
 /**
  * The free span across a run down (`vertical`) or across at `at`, from `low` to `high` along it, between `faces` either

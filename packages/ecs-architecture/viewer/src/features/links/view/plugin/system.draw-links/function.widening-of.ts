@@ -1,6 +1,6 @@
 // © 2026 Adobe. MIT License. See /LICENSE for details.
 import { margin } from "./constant.margin.js";
-import type { Corridor } from "./type.corridor.js";
+import type { Corridor } from "./corridor/corridor.js";
 
 /**
  * How much wider the gap between a corridor's bounding faces must be for `count` tracks `pitch` apart: the gap that

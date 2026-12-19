@@ -11,10 +11,10 @@ import { drawElement } from "./function.draw-element.js";
 import { drawPlugin } from "./function.draw-plugin.js";
 import { drawSystems } from "./function.draw-systems.js";
 import { row } from "./function.row.js";
-import type { Drawing } from "./type.drawing.js";
+import type { Drawing } from "./drawing/drawing.js";
 
 /**
- * A module's interface, top to bottom: a box each of its components, archetypes, resources and indexes, its elements, a box of
+ * A module's interface, top to bottom: a TypeSpace's type and members, a box of its other types, a box each of its components, archetypes, resources and indexes, its elements, a box of
  * its systems, and its plugins; each group by name, empty groups not shown; null for a module showing nothing of its own.
  */
 export const drawInterface = (drawing: Drawing, module: MapNode): HTMLElement | null => {
@@ -24,16 +24,23 @@ export const drawInterface = (drawing: Drawing, module: MapNode): HTMLElement | 
     const elements = parts.filter(each => each.kind === "element");
     const plugins = of("plugin");
     const typeNode = parts.find(each => each.kind === "type" && each.typeSpace === module.id);
+    const types = of("type").filter(each => each.typeSpace === undefined);
     const members = of("member");
     const data = (["component", "archetype", "resource", "index"] as const).map(kind => ({ kind, shown: of(kind) }));
-    if (data.every(each => each.shown.length === 0) && systems.length + elements.length + plugins.length + members.length === 0 && typeNode === undefined) return null;
+    if (data.every(each => each.shown.length === 0) && systems.length + elements.length + plugins.length + members.length + types.length === 0 && typeNode === undefined) return null;
     const list = document.createElement("div");
     list.className = "interface";
     // A TypeSpace's type heads its box, then its public members.
     if (typeNode !== undefined || members.length > 0) {
         const box = group(drawing, "members", false);
-        if (typeNode?.type !== undefined) box.append(drawArchetypeType(drawing, typeNode.type));
+        if (typeNode?.type !== undefined) box.append(drawArchetypeType(drawing, typeNode.type, typeNode.id));
         for (const each of members) box.append(drawMember(drawing, each));
+        list.append(box);
+    }
+    // A module's types that are no TypeSpace, each as a TypeSpace's type is shown, without members.
+    if (types.length > 0) {
+        const box = group(drawing, "types", true);
+        for (const each of types) box.append(drawMember(drawing, { ...each, declares: "type" }));
         list.append(box);
     }
     for (const { kind, shown } of data) {
@@ -57,7 +64,7 @@ export const drawInterface = (drawing: Drawing, module: MapNode): HTMLElement | 
 const variants = { component: "components", archetype: "archetypes", resource: "resources", index: "indexes" } as const;
 
 /** A group's box, headed by what it holds. */
-const group = (drawing: Drawing, variant: (typeof variants)[keyof typeof variants] | "members", headed: boolean): MapBox => {
+const group = (drawing: Drawing, variant: (typeof variants)[keyof typeof variants] | "members" | "types", headed: boolean): MapBox => {
     const box = document.createElement("map-box");
     box.variant = variant;
     if (headed) box.append(row(drawing, "heading", [{ text: variant, style: "group" }]));

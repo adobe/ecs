@@ -12,5 +12,5 @@ export * from "./system.pan-camera.js";
 export * from "./system.reset-view.js";
 export * from "./system.view-camera.js";
 export * from "./system.zoom-camera.js";
-export * from "./type.camera.js";
-export * from "./type.ray.js";
+export * from "./camera/camera.js";
+export * from "./ray/ray.js";

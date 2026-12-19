@@ -1,5 +1,5 @@
 // © 2026 Adobe. MIT License. See /LICENSE for details.
-import type { EditStep } from "./type.edit-step.js";
+import type { EditStep } from "./edit-step/edit-step.js";
 
 /**
  * `<edit-path>`: the path to the model being edited, `steps`, the last being edited. Clicking an earlier step dispatches

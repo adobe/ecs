@@ -1,7 +1,7 @@
 // © 2026 Adobe. MIT License. See /LICENSE for details.
 import { type Entity, Mat4x4 } from "@adobe/ecs";
 import { instanceMatrix } from "./function.instance-matrix.js";
-import type { Lookups } from "./type.lookups.js";
+import type { Lookups } from "./lookups/lookups.js";
 
 /**
  * Where every model is drawn, from `top` down through the instances placed in each: each model with the matrix taking

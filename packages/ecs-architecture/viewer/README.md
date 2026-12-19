@@ -14,7 +14,7 @@ An app's `Architecture.plugin()` in its Vite config shows the map at `/architect
 
 ```json
 "scripts": { "architecture": "ecs-architecture map" },
-"devDependencies": { "@adobe/ecs-architecture": "^0.9.0" }
+"devDependencies": { "@adobe/ecs-architecture": "^0.10.0" }
 ```
 
 That writes `dist/architecture/`: the viewer's built files, `index.html`, `viewer.js`, `viewer.css` and
@@ -75,7 +75,9 @@ browser tests lay maps out in fonts they bring, Inter and JetBrains Mono, in pla
 - **Folders** flow left to right in their order, a feature's layers stacked top to bottom. Groups are dashed and open;
   modules are boxes, open where they show anything of their own, and the modules inside one sit beneath its interface by
   name, each folded. An archetype's TypeSpace carries an `archetype` tag and shows its type, `type = Archetype.Row<typeof components>`,
-  above its `components`. Only a folder with something shown inside has a caret and opens.
+  above its `components`; any other TypeSpace a `type` tag, its type and its members. A module's types that are no
+  TypeSpace, `Mode = 'solid' | 'wire'`, are listed in a `types` box of its own, as a TypeSpace's type is shown, without
+  members. Only a folder with something shown inside has a caret and opens.
 - **Layer toggles**, beside the title, one per layer the document has, model, ports, elements and view first: each
   folds or opens every folder of its layer at once, forgetting the folds of that layer opened or folded one by one.
   Folding elements and view leaves the models to read.

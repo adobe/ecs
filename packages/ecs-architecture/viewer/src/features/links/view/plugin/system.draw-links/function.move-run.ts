@@ -1,5 +1,5 @@
 // © 2026 Adobe. MIT License. See /LICENSE for details.
-import type { Point } from "./type.point.js";
+import type { Point } from "./point/point.js";
 
 /**
  * Moves a run of a link, through `points` from `start` to `end`, down (`vertical`) or across, sideways to `to`, in

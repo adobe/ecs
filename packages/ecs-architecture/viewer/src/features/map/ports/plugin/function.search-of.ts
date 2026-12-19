@@ -1,5 +1,5 @@
 // © 2026 Adobe. MIT License. See /LICENSE for details.
-import type { View } from "./type.view.js";
+import type { View } from "./view/view.js";
 
 /**
  * A page's query, `?…`, or "" for none, showing `view` as `viewOf` reads it: `search`'s other parameters, such as `map`,

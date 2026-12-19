@@ -6,7 +6,7 @@ import { position } from "./component.position.js";
 import { rotation } from "./component.rotation.js";
 import { scale } from "./component.scale.js";
 import { size } from "./component.size.js";
-import type { Lookups } from "./type.lookups.js";
+import type { Lookups } from "./lookups/lookups.js";
 
 /** The transform functions' lookups from a system's, by entity: one of models' `size` and `scale`, one of instances. */
 export const lookupsOf = (

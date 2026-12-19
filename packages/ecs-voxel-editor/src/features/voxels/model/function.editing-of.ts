@@ -1,6 +1,6 @@
 // © 2026 Adobe. MIT License. See /LICENSE for details.
 import { Entity } from "@adobe/ecs";
-import type { Editing } from "./type.editing.js";
+import type { Editing } from "./editing/editing.js";
 
 /** Editing `model`, from `root` through the instances of `chain`, at most eight of them, as deeply as instances are drawn. */
 export const editingOf = (root: Entity, chain: readonly Entity[], model: Entity): Editing => {

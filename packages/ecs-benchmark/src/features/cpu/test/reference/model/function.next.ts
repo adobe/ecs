@@ -1,5 +1,5 @@
 // © 2026 Adobe. MIT License. See /LICENSE for details.
-import type { Generator } from "./internal/type.generator.js";
+import type { Generator } from "./internal/generator/generator.js";
 
 /** `random_xoshiro128`'s next value, its state stepped in place. */
 export const next = (rng: Generator): number => {

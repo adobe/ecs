@@ -8,7 +8,7 @@ import { todosOf } from "../../../test/todos/model/index.js";
 import { part } from "../../../test/dom/elements/index.js";
 import { nextTick, watchTicks } from "../../../test/ticks/model/index.js";
 import { createApp } from "./function.create-app.js";
-import type { App } from "./function.create-app/type.app.js";
+import type { App } from "./function.create-app/app/app.js";
 
 /** The page's markup, as index.html has it. */
 const markup = `

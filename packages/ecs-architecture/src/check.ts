@@ -7,6 +7,7 @@ import { checkImports } from './implementation/check/imports.js';
 import { checkPublic } from './implementation/check/public.js';
 import { checkConnect } from './implementation/check/connect.js';
 import { checkArchetypeOwnership } from './implementation/check/archetypes.js';
+import { checkTypeSpaceTypes } from './implementation/check/types.js';
 import type { AccessOf } from './implementation/map/access.js';
 import { checkComponents, checkFiles, checkFolders, checkPrivateFolders, checkRoot, checkTests, checkTypeSpaces } from './implementation/check/layout.js';
 import { checkInternal, checkLength, checkLoadOrder, checkParts, checkPluginImports, checkPlugins, checkPluginSystems, checkQueriesInPlace, checkSideEffects, checkSystems, checkTestFiles } from './implementation/check/systems.js';
@@ -26,6 +27,7 @@ export const check = async (files: Readonly<Record<string, string>>, config?: Co
     checkComponents(context);
     checkFiles(context);
     checkTypeSpaces(context);
+    checkTypeSpaceTypes(context);
     checkPrivateFolders(context);
     checkTests(context);
     const imports = checkImports(context);

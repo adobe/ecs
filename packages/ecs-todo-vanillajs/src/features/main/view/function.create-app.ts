@@ -2,7 +2,7 @@
 import { Plugin, World, workers } from "@adobe/ecs";
 import { root } from "../../../view/index.js";
 import * as TodosView from "../../todos/view/index.js";
-import type { App } from "./function.create-app/type.app.js";
+import type { App } from "./function.create-app/app/app.js";
 
 /**
  * Starts the app on the page within `element`: a world holding it as the app's root, where each feature's view finds its

@@ -5,7 +5,7 @@ import { Frame } from "@adobe/ecs-gpu";
 import { editFrame, editing, Instance, lookupsOf, mainModel, model, placements, scale, size } from "../../../voxels/model/index.js";
 import { drawnVoxels as drawn } from "./index.drawn-voxels.js";
 import { drawList } from "./resource.draw-list.js";
-import type { DrawList } from "./type.draw-list.js";
+import type { DrawList } from "./draw-list/draw-list.js";
 import { addSlots } from "./system.add-slots.js";
 import { updateSlots } from "./system.update-slots.js";
 import { SelectedFace } from "../../../selection/model/index.js";

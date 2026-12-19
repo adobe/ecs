@@ -7,4 +7,4 @@ export * from "./system.pick-item.js";
 export * from "./system.set-favorites.js";
 export * from "./system.set-palette-filter.js";
 export * from "./system.toggle-favorite.js";
-export * from "./type.palette-filter.js";
+export * from "./palette-filter/palette-filter.js";

@@ -3,7 +3,7 @@ import { next } from "./function.next.js";
 import { playerType } from "./internal/constant.player-type.js";
 import { statusEffect } from "./internal/constant.status-effect.js";
 import { range } from "./internal/function.range.js";
-import type { Reference } from "./type.reference.js";
+import type { Reference } from "./reference/reference.js";
 
 /** One frame of `Application::update`, its two basic systems or all seven, drawing each character at its cell. */
 export const update = (entities: readonly Reference[], complex: boolean, draw: (cell: number, character: number) => void): void => {

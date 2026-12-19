@@ -1,6 +1,6 @@
 // © 2026 Adobe. MIT License. See /LICENSE for details.
-import type { VoxelFile } from "../type.voxel-file.js";
-import type { Plan } from "./type.plan.js";
+import type { VoxelFile } from "../voxel-file/voxel-file.js";
+import type { Plan } from "./plan/plan.js";
 
 /**
  * What loading `root`, a file's path and the model in it, `null` for its main one, spawns, with every model it reaches

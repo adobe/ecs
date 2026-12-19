@@ -1,11 +1,11 @@
 // © 2026 Adobe. MIT License. See /LICENSE for details.
 import { margin } from "./constant.margin.js";
 import { createQueue } from "./function.create-router/function.create-queue.js";
-import type { Box } from "./type.box.js";
-import type { Clearances } from "./type.clearances.js";
-import type { Point } from "./type.point.js";
-import type { Router } from "./type.router.js";
-import type { Wall } from "./type.wall.js";
+import type { Box } from "./box/box.js";
+import type { Clearances } from "./clearances/clearances.js";
+import type { Point } from "./point/point.js";
+import type { Router } from "./router/router.js";
+import type { Wall } from "./wall/wall.js";
 
 /**
  * A router over `boxes`, which links go around, and `walls`, boxes whose borders links don't cross, running wholly

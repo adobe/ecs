@@ -2,10 +2,10 @@
 import { spanOf } from "./function.span-of.js";
 import { tracksOf } from "./function.tracks-of.js";
 import { wideningOf } from "./function.widening-of.js";
-import type { Corridor } from "./type.corridor.js";
-import type { Face } from "./type.face.js";
-import type { Run } from "./type.run.js";
-import type { TrackedCorridor } from "./type.tracked-corridor.js";
+import type { Corridor } from "./corridor/corridor.js";
+import type { Face } from "./face/face.js";
+import type { Run } from "./run/run.js";
+import type { TrackedCorridor } from "./tracked-corridor/tracked-corridor.js";
 
 /**
  * Where each of `runs` goes across, each on a track of its corridor, between `faces`: runs on one line, or nearer than

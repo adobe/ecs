@@ -1,5 +1,5 @@
 // © 2026 Adobe. MIT License. See /LICENSE for details.
-import type { MapNode } from "./type.map-node.js";
+import type { MapNode } from "./map-node/map-node.js";
 
 /** What the document says of a node: its id, kind, name, place in the source and the facts of its kind. */
 export const node = Symbol();

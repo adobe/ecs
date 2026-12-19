@@ -1,5 +1,5 @@
 // © 2026 Adobe. MIT License. See /LICENSE for details.
-import type { View } from "./type.view.js";
+import type { View } from "./view/view.js";
 
 /**
  * The view a page's query names, `search` as `location.search` gives it: `focus`, the path of the folder shown alone;

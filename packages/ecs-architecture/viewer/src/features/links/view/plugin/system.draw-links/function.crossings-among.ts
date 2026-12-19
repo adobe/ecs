@@ -1,6 +1,6 @@
 // © 2026 Adobe. MIT License. See /LICENSE for details.
 import { crossingsBetween } from "./function.crossings-between.js";
-import type { Shape } from "./type.shape.js";
+import type { Shape } from "./shape/shape.js";
 
 /**
  * How many times the links `among` cross links of other nets, by their `shapes`, `shapeOf`, in their `nets`; a pair

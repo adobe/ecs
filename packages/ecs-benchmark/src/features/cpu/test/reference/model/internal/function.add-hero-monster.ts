@@ -1,6 +1,6 @@
 // © 2026 Adobe. MIT License. See /LICENSE for details.
 import { generator } from "../function.generator.js";
-import type { Reference } from "../type.reference.js";
+import type { Reference } from "../reference/reference.js";
 import { playerType } from "./constant.player-type.js";
 import { statusEffect } from "./constant.status-effect.js";
 import { range } from "./function.range.js";

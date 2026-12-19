@@ -1,12 +1,12 @@
 // © 2026 Adobe. MIT License. See /LICENSE for details.
 import { portSpacing as spacing } from "./constant.port-spacing.js";
-import type { BoundaryPort } from "./type.boundary-port.js";
-import type { Box } from "./type.box.js";
-import type { LayoutBox } from "./type.layout-box.js";
-import type { LayoutEnd } from "./type.layout-end.js";
-import type { LayoutLink } from "./type.layout-link.js";
-import type { Point } from "./type.point.js";
-import type { Segment } from "./type.segment.js";
+import type { BoundaryPort } from "./boundary-port/boundary-port.js";
+import type { Box } from "./box/box.js";
+import type { LayoutBox } from "./layout-box/layout-box.js";
+import type { LayoutEnd } from "./layout-end/layout-end.js";
+import type { LayoutLink } from "./layout-link/layout-link.js";
+import type { Point } from "./point/point.js";
+import type { Segment } from "./segment/segment.js";
 
 
 /**

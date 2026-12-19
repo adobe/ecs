@@ -1,6 +1,6 @@
 // © 2026 Adobe. MIT License. See /LICENSE for details.
 import { Quat, Vec3 } from "@adobe/ecs";
-import type { Camera } from "./type.camera.js";
+import type { Camera } from "./camera/camera.js";
 
 /** A camera's eye and axes: its own `x`, `y` and `-z`, turned by its rotation. */
 export const basisOf = (camera: Camera): Basis => {

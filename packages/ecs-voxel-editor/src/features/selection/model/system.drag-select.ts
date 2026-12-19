@@ -10,8 +10,8 @@ import { normalOf } from "./function.normal-of.js";
 import { keyOf } from "./internal/function.key-of.js";
 import { pick } from "./internal/function.pick.js";
 import { drag } from "./internal/resource.drag.js";
-import type { Pointer } from "./internal/type.pointer.js";
-import type { Face } from "./internal/type.face.js";
+import type { Pointer } from "./internal/pointer/pointer.js";
+import type { Face } from "./internal/face/face.js";
 
 /**
  * Extends the selecting drag to where the pointer is, by the keys held now, so the drag changes shape as they're pressed

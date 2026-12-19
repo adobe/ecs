@@ -2,7 +2,7 @@
 import { Quat, type System, type Vec3 } from "@adobe/ecs";
 import { faceCell } from "../../selection/model/index.js";
 import { position, size } from "../../voxels/model/index.js";
-import type { Reframing } from "./internal/type.reframing.js";
+import type { Reframing } from "./internal/reframing/reframing.js";
 
 /**
  * Moves a model's contents by `shift` voxels and gives it `extent`: its voxels, instances and selected faces move, and

@@ -1,5 +1,5 @@
 // © 2026 Adobe. MIT License. See /LICENSE for details.
-import type { MapNode } from "../type.map-node.js";
+import type { MapNode } from "../map-node/map-node.js";
 
 /**
  * Each node's neighbours, by id: the nodes it refers to, those referring to it, and, where a listener gives a system's

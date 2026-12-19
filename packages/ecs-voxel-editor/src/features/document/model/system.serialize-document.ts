@@ -4,7 +4,7 @@ import { baseColor, isPaint, Material, metallic, name, roughness } from "../../m
 import { namedSelections } from "../../selection/model/index.js";
 import { Instance, instanceOf, mainModel, material, Model, modelName, paint, paintedFaces, position, rotation, scale, size, sizeUnlocked, source, Voxel } from "../../voxels/model/index.js";
 import { encodeRuns } from "./system.serialize-document/function.encode-runs.js";
-import type { VoxelFile } from "./type.voxel-file.js";
+import type { VoxelFile } from "./voxel-file/voxel-file.js";
 
 /**
  * The document's files, as texts by path, to save: its own file, at `path`, holding its own models, all its

@@ -1,6 +1,6 @@
 // © 2026 Adobe. MIT License. See /LICENSE for details.
-import type { History } from "./type.history.js";
-import type { Snapshot } from "./type.snapshot.js";
+import type { History } from "./history/history.js";
+import type { Snapshot } from "./snapshot/snapshot.js";
 
 /**
  * The history after a step through it, back for undo or forward for redo: the latest step the way it goes taken, the

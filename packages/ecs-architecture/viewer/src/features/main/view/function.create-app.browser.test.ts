@@ -3,7 +3,7 @@ import "./viewer.css";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { todosDocument } from "../../../test/documents/model/index.js";
 import { createApp } from "./function.create-app.js";
-import type { App } from "./function.create-app/type.app.js";
+import type { App } from "./function.create-app/app/app.js";
 
 const settle = (): Promise<void> => new Promise(resolve => setTimeout(resolve, 30));
 

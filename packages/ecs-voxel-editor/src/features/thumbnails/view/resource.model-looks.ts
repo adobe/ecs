@@ -1,6 +1,6 @@
 // © 2026 Adobe. MIT License. See /LICENSE for details.
 import type { Entity } from "@adobe/ecs";
-import type { ModelLook } from "./internal/type.model-look.js";
+import type { ModelLook } from "./internal/model-look/model-look.js";
 
 /** How each model of the document looks, for its thumbnail; replaced as voxels, instances or materials change. */
 export const modelLooks = Symbol();

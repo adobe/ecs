@@ -2,7 +2,7 @@
 import type { Entity, Quat, Vec3 } from "@adobe/ecs";
 import { faceCell } from "../../selection/model/index.js";
 import { parent, position, rotation, scale } from "../../voxels/model/index.js";
-import type { Reframing } from "./internal/type.reframing.js";
+import type { Reframing } from "./internal/reframing/reframing.js";
 
 /** A list as an index lookup gives one. */
 type List<R> = { readonly length: number; readonly at: (index: number) => R & { readonly entity: Entity } };

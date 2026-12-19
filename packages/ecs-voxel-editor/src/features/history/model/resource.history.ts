@@ -1,5 +1,5 @@
 // © 2026 Adobe. MIT License. See /LICENSE for details.
-import type { History } from "./internal/type.history.js";
+import type { History } from "./internal/history/history.js";
 
 /** The edit history, which undo and redo go through: null until the first state is recorded. Replaced as it changes. */
 export const history = Symbol();

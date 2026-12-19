@@ -1,7 +1,7 @@
 // © 2026 Adobe. MIT License. See /LICENSE for details.
 import type { Entity } from "@adobe/ecs";
 import { decodeRuns } from "./function.decode-runs.js";
-import type { Plan } from "./type.plan.js";
+import type { Plan } from "./plan/plan.js";
 
 /**
  * Spawns what a plan loads, through `world`: its materials, merged by name into those the document has, keeping the

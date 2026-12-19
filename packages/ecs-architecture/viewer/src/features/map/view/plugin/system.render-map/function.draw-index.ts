@@ -3,7 +3,7 @@ import type { MapNode } from "../../../../../model/index.js";
 import type { MapRow } from "../../../elements/index.js";
 import { part } from "./function.part.js";
 import { row } from "./function.row.js";
-import type { Drawing } from "./type.drawing.js";
+import type { Drawing } from "./drawing/drawing.js";
 
 /**
  * An index's row, `byDoneInOrder : [done, order] sorted of todo`: its key, whether it's sorted or unique, and what its

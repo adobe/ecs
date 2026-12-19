@@ -249,7 +249,7 @@ type Port = {
     readonly x: number;
     readonly y: number;
     readonly side: "left" | "right";
-    readonly variant: "components" | "members" | "archetypes" | "resources" | "indexes" | "systems" | "element" | "plugin" | "connect" | "outside" | "module";
+    readonly variant: "components" | "members" | "types" | "archetypes" | "resources" | "indexes" | "systems" | "element" | "plugin" | "connect" | "outside" | "module";
     readonly closed: boolean;
     readonly links: readonly number[];
 };

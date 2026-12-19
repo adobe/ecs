@@ -92,12 +92,15 @@ export type ArchetypeNode = Common & {
     readonly exported: boolean;
 };
 
-/** A TypeSpace that is not an archetype: a type and a namespace of one name, headed by the type as written. */
+/**
+ * A type a module exports: a TypeSpace that is not an archetype, a type and a namespace of one name, or a type a file of
+ * a module that is no TypeSpace exports, which has no members.
+ */
 export type TypeNode = Common & {
     readonly kind: 'type';
-    /** The TypeSpace's folder. */
-    readonly typeSpace: NodeId;
-    /** Its type as written, after the `=`. */
+    /** The TypeSpace's folder; absent for a type that is no TypeSpace. */
+    readonly typeSpace?: NodeId;
+    /** Its type as written, after the `=`, or an interface's body. */
     readonly type: string;
     /** The members it makes public. */
     readonly members: readonly NodeId[];
@@ -417,6 +420,12 @@ const documentOf = (root: Folder, name: string, compiled: ReadonlyMap<string, Co
         }
     }
     for (const folder of folders) {
+        for (const type of folder.types) {
+            nodes[`type:${type.file}#${type.name}`] = {
+                kind: 'type', name: type.name, parent: `folder:${folder.path}`, type: type.type, members: [],
+                doc: type.doc, source: type.source, file: type.file, line: type.line,
+            };
+        }
         const { typeSpace } = folder;
         if (typeSpace === undefined) continue;
         const parent = `folder:${folder.path}`;

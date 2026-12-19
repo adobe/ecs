@@ -2,8 +2,8 @@
 import { borderClearance } from "./constant.border-clearance.js";
 import { margin } from "./constant.margin.js";
 import { wallClearance } from "./constant.wall-clearance.js";
-import type { Box } from "./type.box.js";
-import type { Face } from "./type.face.js";
+import type { Box } from "./box/box.js";
+import type { Face } from "./face/face.js";
 
 /**
  * The faces of what links run alongside, each owned by the index of its outline: a `box`'s outer sides, `margin` off;
