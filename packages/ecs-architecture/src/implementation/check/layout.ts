@@ -30,21 +30,38 @@ export const checkRoot = ({ graph, violate }: Context): void => {
 };
 
 /**
- * The source root is the root feature. A feature holds its layers, `features/`, which holds only features, and
- * `test/`, which holds only test features, each holding only its layers; beside them, only documents. A feature but
- * the root has a layer of its own. A component outside another is a layer.
+ * The source root is the root feature. A feature holds its layers, `features/`, which holds only features and groups,
+ * and `test/`, which holds only test features, each holding only its layers; beside them, only documents. A feature but
+ * the root has a layer of its own. A group is a folder in `features/`, in the source root, or in another group, that holds only features
+ * and groups, and no code. A component outside another is a layer.
  */
 export const checkFolders = ({ graph, violate }: Context): void => {
     const { layers } = graph;
     const list = layers.join(', ');
     const childrenOf = (dir: string): string[] => [...graph.dirs].filter(child => dirname(child) === dir).sort();
     const filesIn = (dir: string): string[] => graph.paths.filter(path => dirname(path) === dir);
+    /** Whether a folder, but for its code, reads as a group: it holds folders that aren't components, `features/`, `test/` or a layer missing its index. */
+    const readsAsGroup = (dir: string): boolean => {
+        const children = childrenOf(dir);
+        const brokenLayer = (child: string): boolean => layers.includes(basename(child)) && graph.tsPaths.some(path => dirname(path) === child);
+        return children.length > 0 && children.every(child => !graph.componentSet.has(child) && !brokenLayer(child) && basename(child) !== 'features' && basename(child) !== 'test');
+    };
     const holdsOnlyFeatures = (dir: string, what: string): void => {
         for (const path of filesIn(dir)) {
             if (path.endsWith('.md')) continue;
             violate(path, 'folder-holds-only-folders', `\`${dir}/\` holds only ${what}, but it holds ${basename(path)}.`,
                 `Move ${basename(path)} into a layer (${list}) of a feature.`);
         }
+    };
+    /** A folder in a `features/` folder or the source root: a group, whose folders are features or groups, or a feature. */
+    const placed = (dir: string): void => {
+        if (!readsAsGroup(dir)) return feature(dir, false);
+        for (const path of filesIn(dir)) {
+            if (path.endsWith('.md')) continue;
+            violate(path, 'group-holds-code', `\`${dir}/\` holds features and no layer of its own, so it's a group, which holds no code, but it holds ${basename(path)}.`,
+                `Move ${basename(path)} into a layer (${list}) of a feature, or give \`${dir}/\` a layer if it is a feature.`);
+        }
+        for (const sub of childrenOf(dir)) placed(sub);
     };
     const feature = (dir: string, test: boolean): void => {
         const root = dir === '.';
@@ -60,7 +77,12 @@ export const checkFolders = ({ graph, violate }: Context): void => {
                 }
             } else if (!test && (name === 'features' || name === 'test')) {
                 holdsOnlyFeatures(child, name === 'features' ? 'features' : 'test features');
-                for (const sub of childrenOf(child)) feature(sub, name === 'test');
+                for (const sub of childrenOf(child)) {
+                    if (name === 'test') feature(sub, true);
+                    else placed(sub);
+                }
+            } else if (root && !test && readsAsGroup(child)) {
+                placed(child);
             } else if (!graph.componentSet.has(child)) {
                 violate(`${child}/`, 'feature-contents', `\`${root ? 'src' : dir}/\` is a feature, which holds only its layers${test ? '' : ', features/ and test/'}, but it holds \`${name}/\`.`,
                     test ? `A test feature holds only its layers (${list}): move \`${name}/\` into one of them.`
@@ -71,7 +93,7 @@ export const checkFolders = ({ graph, violate }: Context): void => {
         holdsOnlyFeatures(dir, 'folders and documents');
         if (ownLayers === 0) {
             violate(`${dir}/`, 'feature-without-layers', `feature \`${dir}\` has no layer of its own.`,
-                `A feature has at least one layer (${list}): there are no groups of features. Give it the layer that composes its sub-features (its plugin, its index), or move its sub-features up into the features/ folder holding it.`);
+                `A feature has at least one layer (${list}). Give it the layer that composes its sub-features (its plugin, its index), or, to only group features, hold them directly in a folder with no code, which is a group.`);
         }
     };
     feature('.', false);

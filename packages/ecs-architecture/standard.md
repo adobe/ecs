@@ -10,8 +10,10 @@ src/                the root feature: the foundation every feature builds on, if
   index.ts          the package's public API, re-exported; importing it has no side effects; an app with none
                     has `export {};` or no index.ts
   <layer>/          the root's own layers, if the app has a foundation
+  <group>/          a folder of features and groups, and no code (optional)
   features/
     main/           the feature that puts the others together: its entries start the app
+    <group>/        a folder of features and groups, and no code (optional)
     <feature>/      a vertical slice
       elements/     custom elements that know nothing of the ECS: the DOM only
       model/        data and systems that make sense headless: what's persisted and inspected
@@ -26,6 +28,12 @@ A *feature* is a vertical slice; each *layer* is a *component*: a folder with an
 exports are its public API and nothing else. The rule is recursive: a layer made of parts holds each part as a component
 of its own. A feature holds only its layers, `features/` and `test/`, so every folder name says what it is. Every layer is
 optional, but every feature has at least one; the source root alone may have none. (check)
+
+**A group organizes features and holds no code.** A folder in `features/`, in the source root, or in another group, that holds only folders
+of features and groups, and documents, is a group: `features/core/camera/model/`, or `core/camera/model/` in the source root. It has no
+layer, no `index.ts` and no `.ts` file of any kind, so it can't carry a dependency, a shared helper or a public API; it
+only names a set of features. Groups mean nothing to imports: a feature uses any feature that isn't its ancestor, and
+nests by dependency, never by group. A folder that holds a layer, `features/` or `test/` is a feature, not a group. (check)
 
 **Subjects are features; the root holds the foundation.** Every subject the app is about is a feature, something a
 user or product owner would name, even when it's the only one; the root's layers hold only the foundation features

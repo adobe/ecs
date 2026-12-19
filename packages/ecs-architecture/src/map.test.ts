@@ -441,6 +441,16 @@ describe('architectureOf', () => {
         expect(factsOf(document, 'type:model/span/span.ts#Span')).toMatchObject({ kind: 'type', parent: 'folder:model/span', typeSpace: 'folder:model/span', members: [] });
     });
 
+    it('marks a folder of features and no code a group, and nothing else', async () => {
+        const document = await architectureOf({
+            'features/core/leaf/model/index.ts': "export * from './component.size.js';\n",
+            'features/core/leaf/model/component.size.ts': component('size', 'number'),
+            'features/main/view/index.ts': 'export {};\n',
+        }, 'app');
+        expect(factsOf(document, 'folder:features/core')).toMatchObject({ kind: 'folder', featureGroup: true, module: false });
+        for (const id of ['folder:features', 'folder:features/core/leaf', 'folder:features/core/leaf/model', 'folder:features/main']) expect(factsOf(document, id)).not.toHaveProperty('featureGroup');
+    });
+
     it('takes a part named like a layer, a TypeSpace `model/model/`, for no layer', async () => {
         const document = await architectureOf({
             'model/index.ts': "export * from './model/model.js';\n",

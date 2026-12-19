@@ -212,6 +212,8 @@ export type Folder = {
     readonly module: boolean;
     /** Whether it's one of a feature's layers: `model`, `elements`, `view`, `ports`. */
     readonly layer: boolean;
+    /** Whether it's a group: a folder of features and groups, with no code, in a `features/` folder, the source root or another group. */
+    readonly group: boolean;
     /**
      * The components and resources a module's public files export, then those its other files declare that a system,
      * index or query uses; empty for a group.
@@ -261,6 +263,18 @@ export const foldersOf = async (files: Readonly<Record<string, string>>, name: s
     }
     const layerOrder = ['model', 'ports', 'elements', 'view', ...graph.layers];
     /** A layer: a component outside any other, named one of the layers; a part named like one, `model/model/`, isn't. */
+    const groups = new Map<string, boolean>();
+    const isGroup = (path: string): boolean => {
+        const known = groups.get(path);
+        if (known !== undefined) return known;
+        const parent = dirname(path);
+        const children = childrenOf.get(path) ?? [];
+        const found = path !== '.' && !graph.componentSet.has(path) && children.length > 0 && !graph.tsPaths.some(file => dirname(file) === path)
+            && !['features', 'test'].includes(basename(path)) && (parent === '.' || basename(parent) === 'features' || isGroup(parent))
+            && children.every(child => !graph.componentSet.has(child) && !(graph.layers.includes(basename(child)) && graph.tsPaths.some(file => dirname(file) === child)) && !['features', 'test'].includes(basename(child)));
+        groups.set(path, found);
+        return found;
+    };
     const isLayer = (path: string): boolean => graph.componentSet.has(path) && graph.componentOf(path) === undefined && graph.layers.includes(basename(path));
     /** The folders each folder's files import from, by folder: what it depends on. */
     const importsFrom = new Map<string, Set<string>>();
@@ -387,6 +401,7 @@ export const foldersOf = async (files: Readonly<Record<string, string>>, name: s
             path,
             module,
             layer: isLayer(path),
+            group: isGroup(path),
             declarations, indexes, archetypes,
             ...(typeSpace === undefined ? {} : { typeSpace }),
             types, systems, elements, plugins,

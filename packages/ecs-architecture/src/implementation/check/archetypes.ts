@@ -36,7 +36,7 @@ export const checkArchetypeOwnership = ({ graph, violate }: Context): void => {
     const resources = resourceKeys(graph);
     for (const file of graph.tsPaths) {
         const component = graph.componentOf(file);
-        if (component === undefined || isTest(file) || isTestFeature(component) || file.endsWith('.d.ts')) continue;
+        if (component === undefined || isTest(file) || isTestFeature(component, graph.layers) || file.endsWith('.d.ts')) continue;
         const module = graph.moduleOf(file);
         for (const variable of exportedVariables(module)) {
             for (const declarator of variable.declarations) {

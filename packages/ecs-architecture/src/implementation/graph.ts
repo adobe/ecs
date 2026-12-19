@@ -16,19 +16,24 @@ export const isEntry = (path: string): boolean => /^entry\.[a-z0-9]+(?:-[a-z0-9]
 
 /**
  * The feature owning the test feature a path is in, `.` for the source root, or undefined when it's in none: a test
- * feature is a feature in the `test/` folder of a feature, the source root or one in a `features/` folder.
+ * feature is a feature in the `test/` folder of a feature, the source root or one in a `features/` folder or a group of the source root, which may be
+ * in groups there. A folder between `features/` and `test/` that is a layer isn't a feature.
  */
-export const testFeatureOwner = (path: string): string | undefined => {
+export const testFeatureOwner = (path: string, layers: readonly string[]): string | undefined => {
     const segments = path.split('/');
     for (let at = 0; at < segments.length - 1; at++) {
-        if (segments[at] !== 'test' || !(at === 0 || segments[at - 2] === 'features')) continue;
-        return at === 0 ? '.' : segments.slice(0, at).join('/');
+        if (segments[at] !== 'test') continue;
+        if (at === 0) return '.';
+        let from = at - 1;
+        while (from >= 0 && segments[from] !== 'features' && segments[from] !== 'test' && !layers.includes(segments[from] ?? '')) from--;
+        if (from === at - 1 || (from >= 0 && segments[from] !== 'features')) continue;
+        return segments.slice(0, at).join('/');
     }
     return undefined;
 };
 
 /** Whether a path is in a test feature: what only tests, and test features, of its owner's subtree may import. */
-export const isTestFeature = (path: string): boolean => testFeatureOwner(path) !== undefined;
+export const isTestFeature = (path: string, layers: readonly string[]): boolean => testFeatureOwner(path, layers) !== undefined;
 
 /** Whether `feature` is `ancestor` or a feature inside it, `.` being the source root. */
 export const isWithin = (feature: string, ancestor: string): boolean => ancestor === '.' || feature === ancestor || feature.startsWith(`${ancestor}/`);

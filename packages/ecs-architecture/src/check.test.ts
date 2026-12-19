@@ -85,6 +85,42 @@ describe('the standard, followed', () => {
     });
 });
 
+describe('groups', () => {
+    const leaf = (path: string): Files => ({
+        [`${path}/model/README.md`]: readme('model'),
+        [`${path}/model/index.ts`]: "export * from './constant.leaf.js';\n",
+        [`${path}/model/constant.leaf.ts`]: '/** A leaf. */\nexport const leaf = 1;\n',
+    });
+    const reaching = (path: string): Files => ({
+        'features/main/view/entry.page.ts': `import { leaf } from '${path}/model/index.js';\n` + valid()['features/main/view/entry.page.ts'] + 'void leaf;\n',
+    });
+
+    it('lets a folder of features and no code, and one of such folders, group features', async () => {
+        expect(await rules({ ...valid(), ...leaf('features/core/leaf'), ...reaching('../../core/leaf') })).toEqual([]);
+        expect(await rules({ ...valid(), ...leaf('features/core/inner/leaf'), ...reaching('../../core/inner/leaf') })).toEqual([]);
+        expect(await rules({ ...valid(), ...leaf('core/leaf'), ...reaching('../../../core/leaf') })).toEqual([]);
+        // A group may be named like a layer: only a feature's own children are layers.
+        expect(await rules({ ...valid(), ...leaf('core/model/leaf'), ...reaching('../../../core/model/leaf') })).toEqual([]);
+    });
+
+    it('keeps the test features of a feature in a group', async () => {
+        const files: Files = {
+            ...valid(), ...leaf('features/core/leaf'), ...reaching('../../core/leaf'),
+            'features/core/leaf/test/shared/model/README.md': readme('model'),
+            'features/core/leaf/test/shared/model/index.ts': "export * from './constant.shared.js';\n",
+            'features/core/leaf/test/shared/model/constant.shared.ts': '/** Shared. */\nexport const shared = 1;\n',
+            'features/core/leaf/model/index.test.ts': "import { shared } from '../test/shared/model/index.js';\n\nvoid shared;\n",
+        };
+        expect(await rules(files)).toEqual([]);
+    });
+
+    it('rejects code in a group, and a feature with no layer that is no group', async () => {
+        const files: Files = { ...valid(), ...leaf('features/core/leaf'), ...reaching('../../core/leaf'), 'features/core/helpers.ts': '/** Helps. */\nexport const helps = 1;\n' };
+        expect(await rules(files)).toContain('group-holds-code');
+        expect(await rules({ ...valid(), ...leaf('features/core/features/leaf') })).toContain('feature-without-layers');
+    });
+});
+
 describe('nested features', () => {
     const layer = (path: string, file: string, source: string, index = `export * from './${file.replace(/\.ts$/, '.js')}';\n`): Files => ({
         [`${path}/README.md`]: readme(path.split('/').pop() ?? ''),
