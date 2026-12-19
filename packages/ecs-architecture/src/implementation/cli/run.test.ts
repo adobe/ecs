@@ -1,5 +1,5 @@
 // © 2026 Adobe. MIT License. See /LICENSE for details.
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -113,6 +113,20 @@ describe('ecs-architecture map', () => {
         expect(script).toContain(`"links":{"source":${JSON.stringify(`vscode://file${join(app, 'src')}/{file}:{line}`)}}`);
         expect((await run(['map', '--out', 'site'], app, {})).code).toBe(0);
         expect(existsSync(join(app, 'site', 'map.js'))).toBe(true);
+    });
+
+    it('writes the map as one page with --single-file: the viewer\'s styles and script and the document in place, nothing ending a script early', async () => {
+        const root = repository({ ...valid, 'features/thing/model/component.thing.ts': "/** A thing, not a </script> or <!-- comment. */\nexport const thing = Symbol();\n\ndeclare module '@adobe/ecs' {\n    interface Components {\n        [thing]: { type: true };\n    }\n}\n" });
+        const app = join(root, 'app');
+        expect(await run(['map', '--single-file'], app, {})).toEqual({ output: `wrote ${join('dist', 'architecture', 'architecture.html')}\n`, code: 0 });
+        expect(readdirSync(join(app, 'dist', 'architecture'))).toEqual(['architecture.html']);
+        const page = readFileSync(join(app, 'dist', 'architecture', 'architecture.html'), 'utf8');
+        expect(page).not.toMatch(/<link rel="stylesheet"|<script src=/);
+        expect(page).toContain('<style>');
+        expect(page).toContain('globalThis.architectureMap = {"format":1,"name":"app"');
+        expect(page).toContain('A thing, not a \\u003c/script> or \\u003c!-- comment.');
+        // Its scripts end only where the page ends each.
+        expect(page.match(/<\/script>/g)).toHaveLength(2);
     });
 
     it('writes the document alone with --json, to an absolute path as given', async () => {
