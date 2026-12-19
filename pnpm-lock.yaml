@@ -26,7 +26,7 @@ importers:
         version: 25.9.13
       marked:
         specifier: ^18.1.1
-        version: 18.2.0
+        version: 18.4.2
 
   packages/ecs:
     devDependencies:
@@ -266,7 +266,7 @@ importers:
         version: 1.12.6
       marked:
         specifier: ^18.1.1
-        version: 18.2.0
+        version: 18.4.2
       typescript:
         specifier: 5.9.3
         version: 5.9.3
@@ -1064,8 +1064,8 @@ packages:
     resolution: {integrity: sha512-L//tDAkjTjJCU6pBUSBTgs3Kg4InVaZuUZog/b6V12UKhcDQ7S78877ibbCanRExwPuYP1CZD7Gd2dxSy1GXRg==}
     hasBin: true
 
-  marked@18.2.0:
-    resolution: {integrity: sha512-KaeL+tAbtvI930q7HE2PN5lYXYdT8EiSmxHlN6F3rsfb57wd5mp5W5TLazpdj4inTQBJdgjYwbs40W/0VUGU+Q==}
+  marked@18.4.2:
+    resolution: {integrity: sha512-EHujIgGWudiac7qfNcbxZNaxyQej0dGsZhcxGzbnO4HeqaAntrvOnVE5RGrDRMMLjnmooblSINei/xD05Ma0wQ==}
     engines: {node: '>= 20'}
     hasBin: true
 
@@ -1910,7 +1910,7 @@ snapshots:
       punycode.js: 2.3.1
       uc.micro: 2.1.0
 
-  marked@18.2.0: {}
+  marked@18.4.2: {}
 
   mdurl@2.1.0: {}
 
