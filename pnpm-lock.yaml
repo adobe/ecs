@@ -11,7 +11,7 @@ overrides:
   vitest@^5: 5.1.0
   '@vitest/browser-playwright@^5': 5.1.0
   vite@^8: 8.3.8
-  playwright: 1.65.1
+  playwright: 1.66.1
   '@oxc-parser/binding-wasm32-wasip1>@napi-rs/wasm-runtime': 1.3.0
   '@oxc-transform/binding-wasm32-wasip1>@napi-rs/wasm-runtime': 1.2.5
   minimatch@>=7 <11.0.1: 11.0.19
@@ -44,7 +44,7 @@ importers:
         version: 25.9.13
       '@vitest/browser-playwright':
         specifier: 5.1.0
-        version: 5.1.0(playwright@1.65.1)(vite@8.3.8(@types/node@25.9.13)(yaml@2.9.1))(vitest@5.1.0)
+        version: 5.1.0(playwright@1.66.1)(vite@8.3.8(@types/node@25.9.13)(yaml@2.9.1))(vitest@5.1.0)
       '@vitest/coverage-v8':
         specifier: ^5.0.5
         version: 5.1.0(@vitest/browser@5.1.0)(vitest@5.1.0)
@@ -55,8 +55,8 @@ importers:
         specifier: workspace:*
         version: link:../ecs-guide-checks
       playwright:
-        specifier: 1.65.1
-        version: 1.65.1
+        specifier: 1.66.1
+        version: 1.66.1
       typedoc:
         specifier: ^0.28.9
         version: 0.28.20(typescript@5.9.3)
@@ -92,7 +92,7 @@ importers:
         version: 25.9.13
       '@vitest/browser-playwright':
         specifier: 5.1.0
-        version: 5.1.0(playwright@1.65.1)(vite@8.3.8(@types/node@25.9.13)(yaml@2.9.1))(vitest@5.1.0)
+        version: 5.1.0(playwright@1.66.1)(vite@8.3.8(@types/node@25.9.13)(yaml@2.9.1))(vitest@5.1.0)
       '@webgpu/types':
         specifier: 0.1.74
         version: 0.1.74
@@ -100,8 +100,8 @@ importers:
         specifier: workspace:*
         version: link:../ecs-guide-checks
       playwright:
-        specifier: 1.65.1
-        version: 1.65.1
+        specifier: 1.66.1
+        version: 1.66.1
       typescript:
         specifier: 5.9.3
         version: 5.9.3
@@ -128,8 +128,8 @@ importers:
         specifier: 0.1.74
         version: 0.1.74
       playwright:
-        specifier: 1.65.1
-        version: 1.65.1
+        specifier: 1.66.1
+        version: 1.66.1
       typescript:
         specifier: 5.9.3
         version: 5.9.3
@@ -151,7 +151,7 @@ importers:
         version: 25.9.13
       '@vitest/browser-playwright':
         specifier: 5.1.0
-        version: 5.1.0(playwright@1.65.1)(vite@8.3.8(@types/node@25.9.13)(yaml@2.9.1))(vitest@5.1.0)
+        version: 5.1.0(playwright@1.66.1)(vite@8.3.8(@types/node@25.9.13)(yaml@2.9.1))(vitest@5.1.0)
       '@webgpu/types':
         specifier: 0.1.74
         version: 0.1.74
@@ -159,8 +159,8 @@ importers:
         specifier: workspace:*
         version: link:../ecs-guide-checks
       playwright:
-        specifier: 1.65.1
-        version: 1.65.1
+        specifier: 1.66.1
+        version: 1.66.1
       typescript:
         specifier: 5.9.3
         version: 5.9.3
@@ -278,8 +278,8 @@ importers:
         specifier: 0.1.74
         version: 0.1.74
       playwright:
-        specifier: 1.65.1
-        version: 1.65.1
+        specifier: 1.66.1
+        version: 1.66.1
       vite:
         specifier: 8.3.8
         version: 8.3.8(@types/node@25.9.13)(yaml@2.9.1)
@@ -384,8 +384,8 @@ importers:
         specifier: workspace:*
         version: link:../ecs-voxel-editor
       playwright:
-        specifier: 1.65.1
-        version: 1.65.1
+        specifier: 1.66.1
+        version: 1.66.1
       typescript:
         specifier: 5.9.3
         version: 5.9.3
@@ -410,13 +410,13 @@ importers:
         version: 25.9.13
       '@vitest/browser-playwright':
         specifier: 5.1.0
-        version: 5.1.0(playwright@1.65.1)(vite@8.3.8(@types/node@25.9.13)(yaml@2.9.1))(vitest@5.1.0)
+        version: 5.1.0(playwright@1.66.1)(vite@8.3.8(@types/node@25.9.13)(yaml@2.9.1))(vitest@5.1.0)
       '@webgpu/types':
         specifier: 0.1.74
         version: 0.1.74
       playwright:
-        specifier: 1.65.1
-        version: 1.65.1
+        specifier: 1.66.1
+        version: 1.66.1
       typescript:
         specifier: 5.9.3
         version: 5.9.3
@@ -478,13 +478,13 @@ importers:
         version: 25.9.13
       '@vitest/browser-playwright':
         specifier: 5.1.0
-        version: 5.1.0(playwright@1.65.1)(vite@8.3.8(@types/node@25.9.13)(yaml@2.9.1))(vitest@5.1.0)
+        version: 5.1.0(playwright@1.66.1)(vite@8.3.8(@types/node@25.9.13)(yaml@2.9.1))(vitest@5.1.0)
       '@webgpu/types':
         specifier: 0.1.74
         version: 0.1.74
       playwright:
-        specifier: 1.65.1
-        version: 1.65.1
+        specifier: 1.66.1
+        version: 1.66.1
       typescript:
         specifier: 5.9.3
         version: 5.9.3
@@ -844,7 +844,7 @@ packages:
   '@vitest/browser-playwright@5.1.0':
     resolution: {integrity: sha512-3PbVvX/KNeUEzUeTTXw5bQDyfJS+WqU/UJ8RNWIojHb0mE6d/IBjuLmt+i7OpJ00tjNWv0O6XBm5ler/tEf3eg==}
     peerDependencies:
-      playwright: 1.65.1
+      playwright: 1.66.1
       vitest: 5.1.0
 
   '@vitest/browser@5.1.0':
@@ -1106,13 +1106,13 @@ packages:
     resolution: {integrity: sha512-qcJu88Q2IWqJsDD529JKMdwGm/dvInW4HvQnRwiH9JtihJvzGOscDtHE3x1pBKeUOTysQ8kVmLnJ2kJu7yhcGA==}
     engines: {node: '>=12'}
 
-  playwright-core@1.65.1:
-    resolution: {integrity: sha512-hqPpz7blSMPxWVdoeE1yiBSzXsKiVOd2k+kjCvmUywD2GPO2Dd9HfcWnq9NN0GHbNZDFgZ9JfBFr+X5/BLo0qw==}
+  playwright-core@1.66.1:
+    resolution: {integrity: sha512-lP5efAl+gYWinAxY57w9Nmrx84KG5xTxwNkMp+wygEFVXHLLjSIoVqRqW0DgJlLcTdr4qOKjyiyMb3tLHxJBAg==}
     engines: {node: '>=20'}
     hasBin: true
 
-  playwright@1.65.1:
-    resolution: {integrity: sha512-vJ1FuoOrNwOKHUIVEvSt3jT1L+wjjDpwhwIstKtfvTh8XIG4FG4bIFuvNdMxi81LGfAhUgUZleVFaOLY4RIUUw==}
+  playwright@1.66.1:
+    resolution: {integrity: sha512-dc9JMi1mUPTn0lNKkxLZQBFbFV3pU2xJjjCKx6mNi20ipII36WjWGsf+Yh/J7HrL5dxl4QtR3G892K/FLabMPw==}
     engines: {node: '>=20'}
     hasBin: true
 
@@ -1698,11 +1698,11 @@ snapshots:
 
   '@types/unist@3.0.3': {}
 
-  '@vitest/browser-playwright@5.1.0(playwright@1.65.1)(vite@8.3.8(@types/node@25.9.13)(yaml@2.9.1))(vitest@5.1.0)':
+  '@vitest/browser-playwright@5.1.0(playwright@1.66.1)(vite@8.3.8(@types/node@25.9.13)(yaml@2.9.1))(vitest@5.1.0)':
     dependencies:
       '@vitest/browser': 5.1.0(vite@8.3.8(@types/node@25.9.13)(yaml@2.9.1))(vitest@5.1.0)
       '@vitest/mocker': 5.1.0(vite@8.3.8(@types/node@25.9.13)(yaml@2.9.1))
-      playwright: 1.65.1
+      playwright: 1.66.1
       tinyrainbow: 3.2.0
       vitest: 5.1.0(@types/node@25.9.13)(@vitest/browser-playwright@5.1.0)(@vitest/coverage-v8@5.1.0)(@vitest/ui@5.1.0)(vite@8.3.8(@types/node@25.9.13)(yaml@2.9.1))
     transitivePeerDependencies:
@@ -1943,11 +1943,11 @@ snapshots:
 
   picomatch@4.0.7: {}
 
-  playwright-core@1.65.1: {}
+  playwright-core@1.66.1: {}
 
-  playwright@1.65.1:
+  playwright@1.66.1:
     dependencies:
-      playwright-core: 1.65.1
+      playwright-core: 1.66.1
 
   pngjs@7.0.0: {}
 
@@ -2053,7 +2053,7 @@ snapshots:
       why-is-node-running: 3.2.1
     optionalDependencies:
       '@types/node': 25.9.13
-      '@vitest/browser-playwright': 5.1.0(playwright@1.65.1)(vite@8.3.8(@types/node@25.9.13)(yaml@2.9.1))(vitest@5.1.0)
+      '@vitest/browser-playwright': 5.1.0(playwright@1.66.1)(vite@8.3.8(@types/node@25.9.13)(yaml@2.9.1))(vitest@5.1.0)
       '@vitest/coverage-v8': 5.1.0(@vitest/browser@5.1.0)(vitest@5.1.0)
       '@vitest/ui': 5.1.0(vitest@5.1.0)
     transitivePeerDependencies:
