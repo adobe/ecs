@@ -23,7 +23,7 @@ export class MapBox extends HTMLElement {
 }
 
 /** What a box holds. */
-type MapBoxVariant = "components" | "archetypes" | "resources" | "indexes" | "systems" | "element" | "plugin" | "connect" | "outside";
+type MapBoxVariant = "components" | "members" | "archetypes" | "resources" | "indexes" | "systems" | "element" | "plugin" | "connect" | "outside";
 
 declare global {
     interface HTMLElementTagNameMap {

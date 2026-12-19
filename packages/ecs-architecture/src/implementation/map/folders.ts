@@ -10,6 +10,7 @@ import { elementsOf } from './elements.js';
 import { connectOf } from './connect.js';
 import { indexesOf } from './indexes.js';
 import { archetypesOf } from './archetypes.js';
+import { typeSpaceOf } from './typespaces.js';
 import type { ESTree } from 'vite';
 import { bindingOrigin } from '../check/systems.js';
 import { docOf, exportedVariables, lineOf, statementOf, textOf } from '../syntax.js';
@@ -118,10 +119,36 @@ export type ArchetypeSummary = {
     readonly typeSpace: string;
     /** Its components, in order, each by `file#name`. */
     readonly members: readonly string[];
+    /** The TypeSpace's type as written, `Archetype.Row<typeof components>`; empty when its `<name>.ts` has none. */
+    readonly type: string;
     /** Its doc comment, and its declaration's code as written. */
     readonly doc: string;
     readonly source: string;
     /** The file declaring it, by its path in the source folder, and the line it starts on there. */
+    readonly file: string;
+    readonly line: number;
+};
+
+/** A public function, constant or type of a TypeSpace. */
+export type MemberSummary = {
+    readonly name: string;
+    readonly declares: 'function' | 'constant' | 'type';
+    /** A function's signature, a constant's type, a type's definition, as written; empty when it writes none. */
+    readonly type: string;
+    readonly doc: string;
+    readonly source: string;
+    readonly file: string;
+    readonly line: number;
+};
+
+/** A folder that is a TypeSpace: a type and a namespace of one name, with the members it makes public. */
+export type TypeSpaceSummary = {
+    readonly name: string;
+    /** Its type as written, after the `=`; empty when its `<name>.ts` has none. */
+    readonly type: string;
+    readonly members: readonly MemberSummary[];
+    readonly doc: string;
+    readonly source: string;
     readonly file: string;
     readonly line: number;
 };
@@ -184,6 +211,8 @@ export type Folder = {
     readonly indexes: readonly IndexSummary[];
     /** The archetypes a module's public files export; empty for a group. */
     readonly archetypes: readonly ArchetypeSummary[];
+    /** What the folder is, if a TypeSpace. */
+    readonly typeSpace?: TypeSpaceSummary;
     /** The systems a module exports, but those its plugins add; empty for a group. */
     readonly systems: readonly SystemSummary[];
     /** The custom elements a module exports; empty for a group. */
@@ -321,18 +350,24 @@ export const foldersOf = async (files: Readonly<Record<string, string>>, name: s
         const setsOf = setsIn(path);
         const plugins = module ? graph.rootFiles(path).flatMap(file => pluginsIn(file, setsOf)) : [];
         const inPlugins = new Set(plugins.flatMap(plugin => plugin.systems.map(system => `${system.file}#${system.name}`)));
+        const files = module ? graph.rootFiles(path) : [];
+        const declarations = files.flatMap(file => declarationsOf(graph.moduleOf(file), file));
+        const indexes = files.flatMap(file => indexesOf(graph, file));
+        const archetypes = files.flatMap(file => archetypesOf(graph, file));
+        const systems = files.flatMap(file => systemsOf(graph, file, accessOf, keysOf(file), setsOf))
+            .filter(system => !inPlugins.has(`${system.file}#${system.name}`)).map(withMembers);
+        const elements = files.flatMap(file => elementsOf(graph, file));
+        const claimed = new Set([...declarations, ...indexes, ...systems, ...elements, ...plugins].map(each => `${each.file}#${each.name}`)
+            .concat(archetypes.map(each => `${each.file}#${each.constant}`)));
+        const typeSpace = module ? typeSpaceOf(graph, path, claimed) : undefined;
         return {
             name: path === '.' ? name : basename(path),
             path,
             module,
             layer: isLayer(path),
-            declarations: module ? graph.rootFiles(path).flatMap(file => declarationsOf(graph.moduleOf(file), file)) : [],
-            indexes: module ? graph.rootFiles(path).flatMap(file => indexesOf(graph, file)) : [],
-            archetypes: module ? graph.rootFiles(path).flatMap(file => archetypesOf(graph, file)) : [],
-            systems: module ? graph.rootFiles(path).flatMap(file => systemsOf(graph, file, accessOf, keysOf(file), setsOf))
-                .filter(system => !inPlugins.has(`${system.file}#${system.name}`)).map(withMembers) : [],
-            elements: module ? graph.rootFiles(path).flatMap(file => elementsOf(graph, file)) : [],
-            plugins,
+            declarations, indexes, archetypes,
+            ...(typeSpace === undefined ? {} : { typeSpace }),
+            systems, elements, plugins,
             folders: ordered(childrenOf.get(path) ?? []).map(folderOf),
         };
     };

@@ -222,7 +222,7 @@ describe("linksView", () => {
             const links = document.querySelector("map-links")?.links ?? [];
             expect(links.filter(link => link.groups.includes(String(at(clear))))).toEqual([]);
             const read = links.find(link => link.kind === "read" && link.groups.includes(String(at(countShown))) && link.groups.includes(String(at(weight))));
-            const fold = [...document.querySelectorAll("map-folder")].find(folder => folder.variant === "modules");
+            const fold = [...document.querySelectorAll("map-folder")].find(folder => folder.heading === "Todo");
             const border = fold?.firstElementChild?.getBoundingClientRect(), heading = fold?.summary.getBoundingClientRect();
             const start = read?.points[0];
             expect(start?.x).toBeCloseTo((border?.right ?? 0) - origin().left, 3);
@@ -233,7 +233,7 @@ describe("linksView", () => {
         it("sits as far in as its module's interface, leaving the gutter its links run in clear", async () => {
             await using _map = await mapWith(nested(), [MapModel.plugin, MapView.plugin, plugin]);
             const model = [...document.querySelectorAll("map-folder")].find(folder => folder.heading === "model");
-            const fold = [...document.querySelectorAll("map-folder")].find(folder => folder.variant === "modules");
+            const fold = [...document.querySelectorAll("map-folder")].find(folder => folder.heading === "Todo");
             const interfaceBox = model?.body.querySelector(":scope > .interface")?.getBoundingClientRect();
             const foldBox = fold?.firstElementChild?.getBoundingClientRect(), host = fold?.getBoundingClientRect();
             expect([foldBox?.left, foldBox?.right]).toEqual([interfaceBox?.left, interfaceBox?.right]);
@@ -243,7 +243,7 @@ describe("linksView", () => {
         it("joins a link to the row inside it once its fold opens", async () => {
             await using map = await mapWith(nested(), [MapModel.plugin, MapView.plugin, plugin]);
             const at = await map.world.run(entityOf);
-            await map.world.run(toggleFold, { entity: at(`folder:${app}/model`), inside: true });
+            await map.world.run(toggleFold, { entity: at(`folder:${app}/model/todo`) });
             await frame();
             const links = document.querySelector("map-links")?.links ?? [];
             const read = links.find(link => link.kind === "read" && link.groups.includes(String(at(clear))));

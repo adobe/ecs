@@ -48,7 +48,7 @@ export const todosDocument: ArchitectureDocument = {
         "folder:features/todos/model/todo": { kind: "folder", name: "todo", parent: "folder:features/todos/model", module: true, layer: false, order: 0 },
         "archetype:features/todos/model/todo/components.ts#components": {
             kind: "archetype", name: "Todo", parent: "folder:features/todos/model/todo", exported: true,
-            typeSpace: "folder:features/todos/model/todo", operations: ["system:features/todos/model/todo/clear.ts#clear"],
+            typeSpace: "folder:features/todos/model/todo", type: "Archetype.Row<typeof components>", operations: ["system:features/todos/model/todo/clear.ts#clear"],
             members: ["component:features/todos/model/component.label.ts#label", "component:features/todos/model/component.done.ts#done"],
             spawnedBy: ["system:features/todos/model/system.add-todo.ts#addTodo"],
             doc: "What a todo spawns with.", source: "export const components = [label, done] as const satisfies Archetype;", file: "features/todos/model/todo/components.ts", line: 6,

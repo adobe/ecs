@@ -6,6 +6,7 @@ import type { Graph } from '../graph.js';
 import { dirname } from '../path.js';
 import { docOf, exportedVariables, lineOf, statementOf, textOf, walk, type Module, type Node } from '../syntax.js';
 import { keysInNode } from './keys.js';
+import { typeOf } from './typespaces.js';
 
 /** An expression without the `as const` or `satisfies` around it. */
 const unwrapped = (value: ESTree.Expression): ESTree.Expression =>
@@ -26,7 +27,7 @@ export const archetypesOf = (graph: Graph, file: string): ArchetypeSummary[] => 
         if (declarator.id.type !== 'Identifier' || declarator.id.name !== 'components' || init?.type !== 'ArrayExpression') return [];
         const statement = statementOf(module, declarator);
         return [{
-            name: typeSpace.name, constant: declarator.id.name, typeSpace: typeSpace.component, members: keysOf(file, init),
+            name: typeSpace.name, constant: declarator.id.name, typeSpace: typeSpace.component, members: keysOf(file, init), type: typeOf(graph, typeSpace),
             doc: docOf(module, statement), source: textOf(module, statement), file, line: lineOf(module, statement),
         }];
     }));

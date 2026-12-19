@@ -37,7 +37,7 @@ path from the source folder, each list comma-separated:
 | `focus` | the folder shown alone | `focus=features/todos` |
 | `open` | the features whose sub-features are expanded | `open=features/todos,features/todos/features/completion` |
 | `closed` | the layers folded by their toggle | `closed=elements,view` |
-| `fold` | the folders opened or folded against their default; `<module>/*`, the modules inside a module | `fold=features/main/view,features/todos/model/*` |
+| `fold` | the folders opened or folded against their default | `fold=features/main/view,features/todos/model` |
 
 What names nothing in the document is ignored, and `map` and any other parameter stay as they are. Showing a folder
 alone adds an entry to the history, so Back leaves it; every other change replaces the current entry.
@@ -72,8 +72,9 @@ browser tests lay maps out in fonts they bring, Inter and JetBrains Mono, in pla
   name; resting on the name of what it types shows what it names, `Range = { start: number; end: number }`, in the tip. A listener running a
   system the document doesn't hold shows it by name.
 - **Folders** flow left to right in their order, a feature's layers stacked top to bottom. Groups are dashed and open;
-  modules are boxes, open where they show anything of their own, the modules inside them folded away. Only a folder
-  with something shown inside has a caret and opens.
+  modules are boxes, open where they show anything of their own, and the modules inside one sit beneath its interface by
+  name, each folded. An archetype's TypeSpace carries an `archetype` tag and shows its type, `type = Archetype.Row<typeof components>`,
+  above its `components`. Only a folder with something shown inside has a caret and opens.
 - **Layer toggles**, beside the title, one per layer the document has, model, ports, elements and view first: each
   folds or opens every folder of its layer at once, forgetting the folds of that layer opened or folded one by one.
   Folding elements and view leaves the models to read.

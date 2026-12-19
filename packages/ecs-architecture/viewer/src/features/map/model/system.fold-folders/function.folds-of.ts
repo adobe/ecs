@@ -2,10 +2,9 @@
 import type { MapNode } from "../../../../model/index.js";
 
 /**
- * How each folder's fold shows, by its key: its id, and for a module holding folders, its id and `/*` for the modules
- * inside it. A fold is `foldable` only with something shown inside: a module's components, resources, systems,
+ * How each folder's fold shows, by its key: its id. A fold is `foldable` only with something shown inside: a module's components, resources, systems,
  * elements or plugins, or folders not `hidden`. By default a group is open, a module open where it shows anything of
- * its own, the modules inside one folded, and every fold in a `closed` layer folded; a `toggled` fold is the opposite.
+ * its own unless it is inside another module, and every fold in a `closed` layer folded; a `toggled` fold is the opposite.
  */
 export const foldsOf = (
     nodes: readonly MapNode[], hidden: ReadonlySet<string>, closed: ReadonlySet<string>, toggled: ReadonlySet<string>,
@@ -40,10 +39,9 @@ export const foldsOf = (
             continue;
         }
         const own = children.some(child => ownKinds.has(child.kind));
-        set(each.id, own || folders, own, layer);
-        if (folders) set(`${each.id}/*`, true, false, layer);
+        set(each.id, own || folders, own && byId.get(each.parent)?.module !== true, layer);
     }
     return found;
 };
 
-const ownKinds = new Set<MapNode["kind"]>(["component", "resource", "index", "archetype", "system", "element", "plugin"]);
+const ownKinds = new Set<MapNode["kind"]>(["component", "resource", "index", "archetype", "type", "member", "system", "element", "plugin"]);

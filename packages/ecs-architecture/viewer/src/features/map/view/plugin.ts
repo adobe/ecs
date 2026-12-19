@@ -1,6 +1,6 @@
 // © 2026 Adobe. MIT License. See /LICENSE for details.
 import type { Plugin } from "@adobe/ecs";
-import { MapFolder, mapElements } from "../elements/index.js";
+import { mapElements } from "../elements/index.js";
 import { focusFolder, toggleFeature, toggleFold, toggleLayer } from "../model/index.js";
 import { all, define, entityOf, on, root } from "../../../view/index.js";
 import { findSurface } from "./system.find-surface.js";
@@ -26,7 +26,7 @@ export const plugin: Plugin<typeof root> = {
             on(page, "map-crumb", event => void world.run(focusFolder, { entity: entityOf(event) })),
             on(page, "folder-toggle", event => {
                 // The folder has opened or folded already, so its links are drawn again as it now shows.
-                void world.run(toggleFold, { entity: entityOf(event), inside: event.target instanceof MapFolder && event.target.variant === "modules" });
+                void world.run(toggleFold, { entity: entityOf(event) });
                 void world.run(relayout);
             }),
             // The map's laid-out geometry has changed, as the page zooms, or a font loads, so its links are drawn again.

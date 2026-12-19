@@ -162,7 +162,7 @@ describe("toggleFeature and placeNodes", () => {
 });
 
 describe("foldsOf and layersOf", () => {
-    it("fold only what has something inside, groups and modules showing their own open, the modules inside one folded", () => {
+    it("fold only what has something inside, groups and modules showing their own open, a module inside a module folded", () => {
         const shown = foldsOf(nodes, new Set(), new Set(), new Set());
         expect(shown.get(`folder:${app}`)).toEqual({ foldable: true, open: true, layer: null });
         expect(shown.get(`folder:${app}/model`)).toEqual({ foldable: true, open: true, layer: "model" });
@@ -176,13 +176,14 @@ describe("foldsOf and layersOf", () => {
         ];
         const bare = foldsOf(empty, new Set(), new Set(), new Set());
         expect(bare.get("folder:a")).toEqual({ foldable: true, open: false, layer: null });
-        expect(bare.get("folder:a/*")).toEqual({ foldable: true, open: false, layer: null });
         expect(bare.get("folder:a/b")).toEqual({ foldable: false, open: false, layer: null });
         expect(bare.get("folder:g")).toEqual({ foldable: false, open: false, layer: null });
         // With its inner module hidden, a module with nothing of its own has nothing to open.
         const hidden = foldsOf(empty, new Set(["folder:a/b"]), new Set(), new Set());
         expect(hidden.get("folder:a")?.foldable).toBe(false);
-        expect(hidden.has("folder:a/*")).toBe(false);
+        // A module inside a module is folded even with something of its own.
+        const owned: MapNode[] = [...empty, { id: "component:a/b/c.ts#c", kind: "component", name: "c", parent: "folder:a/b" }];
+        expect(foldsOf(owned, new Set(), new Set(), new Set()).get("folder:a/b")).toEqual({ foldable: true, open: false, layer: null });
     });
 
     it("fold a closed layer's folders, a toggled fold showing the opposite", () => {
@@ -222,15 +223,15 @@ describe("toggleLayer, toggleFold and showView", () => {
         await world.run(toggleLayer, { layer: "view" });
         await settle();
         expect((await read()).folds.get(`folder:${app}/view`)?.open).toBe(false);
-        await world.run(toggleFold, { entity: at(`folder:${app}/view`), inside: false });
-        await world.run(toggleFold, { entity: at(`folder:${app}/model`), inside: false });
+        await world.run(toggleFold, { entity: at(`folder:${app}/view`) });
+        await world.run(toggleFold, { entity: at(`folder:${app}/model`) });
         await settle();
         let shown = await read();
         expect(shown.toggled.sort()).toEqual([`folder:${app}/model`, `folder:${app}/view`]);
         expect(shown.folds.get(`folder:${app}/view`)?.open).toBe(true);
         expect(shown.folds.get(`folder:${app}/model`)?.open).toBe(false);
         // A fold with nothing inside doesn't toggle.
-        await world.run(toggleFold, { entity: at("folder:test/todos/model"), inside: false });
+        await world.run(toggleFold, { entity: at("folder:test/todos/model") });
         await world.run(toggleLayer, { layer: "view" });
         await settle();
         shown = await read();
@@ -244,14 +245,14 @@ describe("toggleLayer, toggleFold and showView", () => {
         await using _world = world;
         await world.run(showView, {
             focus: `folder:${app}`, expanded: [`folder:${app}`, "folder:nowhere", `folder:${app}/model`],
-            closed: ["view", "nothing"], toggled: [`folder:${app}/model`, `folder:${app}/model/*`, "folder:gone"],
+            closed: ["view", "nothing"], toggled: [`folder:${app}/model`, `folder:${app}/view`, "folder:gone"],
         });
         await settle();
         const shown = await read();
         expect(shown.focus).toBe(at(`folder:${app}`));
         expect(shown.expanded).toEqual([`folder:${app}`]);
         expect(shown.closed).toEqual(["view"]);
-        expect(shown.toggled).toEqual([`folder:${app}/model`, `folder:${app}/model/*`]);
+        expect(shown.toggled).toEqual([`folder:${app}/model`, `folder:${app}/view`]);
         await world.run(showView, { focus: "folder:.", expanded: [], closed: [], toggled: [] });
         expect((await read()).focus).toBe(null);
     });

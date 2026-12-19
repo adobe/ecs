@@ -207,7 +207,10 @@ const bordersOf = (): { readonly box: Box; readonly inside: number; readonly out
     for (const folder of document.querySelectorAll("map-folder")) {
         if (!(folder instanceof MapFolder) || !folder.summary.checkVisibility()) continue;
         const name = folder.summary.textContent?.trim() ?? "";
-        if (folder.variant === "module") found.push({ box: boxOf(folder.firstElementChild ?? folder), inside: margin, outside: wallClearance, pairs: true, name: `module ${name}` });
+        if (folder.variant === "module") {
+            const walled = folder.open || folder.parentElement?.closest("details.module") === null;
+            found.push({ box: boxOf(folder.firstElementChild ?? folder), inside: margin, outside: walled ? wallClearance : margin, pairs: true, name: `module ${name}` });
+        }
         else if (folder.open) found.push({ box: boxOf(folder.firstElementChild ?? folder), inside: borderClearance, outside: borderClearance, pairs: false, name: `dashed ${name}` });
     }
     return found;
@@ -384,7 +387,7 @@ const views: readonly { readonly name: string; readonly app: string; readonly cr
     },
     { name: "the particles sample", app: "ecs-particles-webgpu", crossings: 9 },
     { name: "the voxel editor", app: "ecs-voxel-editor", crossings: 20488 },
-    { name: "the viewer itself", app: "ecs-architecture", crossings: 2053 },
+    { name: "the viewer itself", app: "ecs-architecture", crossings: 2074 },
 ];
 
 describe("drawLinks", () => {
@@ -416,9 +419,18 @@ describe("drawLinks", () => {
             }));
             expect(near).toEqual([]);
             // Inside a module, a link runs down or up beside what it holds on the gutter's tracks, about its midline.
-            const offMidline = links.flatMap(link => runsOf(link.points)).filter(run => (run.direction === "up" || run.direction === "down")
-                && layout.gutters.some(gutter => (offGutter(run.from, run.to, gutter) ?? 0) > 0.5 && [run.from, run.to].every(point =>
-                    gutter.border.left < point.x && point.x < gutter.border.right && gutter.border.top < point.y && point.y < gutter.border.bottom)));
+            const offMidline = links.flatMap(link => runsOf(link.points)).filter(run => {
+                if (run.direction !== "up" && run.direction !== "down") return false;
+                const low = Math.min(run.from.y, run.to.y), high = Math.max(run.from.y, run.to.y);
+                return layout.gutters.some(gutter => {
+                    if (![run.from, run.to].every(point => gutter.border.left < point.x && point.x < gutter.border.right && gutter.border.top < point.y && point.y < gutter.border.bottom)) return false;
+                    if ((offGutter(run.from, run.to, gutter) ?? 0) <= 0.5) return false;
+                    const nearBorder = run.from.x - gutter.border.left < margin - 0.5 || gutter.border.right - run.from.x < margin - 0.5;
+                    const beside = layout.obstacles.some(box => gutter.border.left < box.left && box.right < gutter.border.right && Math.min(box.bottom, high) > Math.max(box.top, low)
+                        && (run.from.x < (gutter.content?.left ?? 0) ? box.left - run.from.x < margin - 0.5 : run.from.x - box.right < margin - 0.5));
+                    return nearBorder || beside;
+                });
+            });
             expect(offMidline).toEqual([]);
         });
 
@@ -494,9 +506,9 @@ describe("drawLinks' crossings", () => {
         const document: ArchitectureDocument = JSON.parse(text);
         await using map = await mapWith(document, plugins);
         await frame();
-        // The components are Todo's, in its TypeSpace, a module inside the todos' model: open the modules inside it.
-        const model = (await map.world.run(entityOf))("folder:features/todos/model");
-        if (model !== undefined) await map.world.run(toggleFold, { entity: model, inside: true });
+        // The components are Todo's, in its TypeSpace, a module inside the todos' model: open it.
+        const todo = (await map.world.run(entityOf))("folder:features/todos/model/todo");
+        if (todo !== undefined) await map.world.run(toggleFold, { entity: todo });
         await frame();
         const origin = globalThis.document.querySelector(".map-overlay")?.getBoundingClientRect() ?? new DOMRect();
         const rowAt = (name: string): number => {

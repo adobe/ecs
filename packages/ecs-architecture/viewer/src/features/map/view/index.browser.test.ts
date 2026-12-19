@@ -40,6 +40,7 @@ describe("mapView", () => {
         expect(folderNamed("model", 1).open).toBe(false);
         expect(folderNamed("model").variant).toBe("module");
         expect(folderNamed("features").variant).toBe("group");
+        expect([folderNamed("Todo").tag, folderNamed("model").tag]).toEqual(["archetype", ""]);
     });
 
     it("stacks a module's groups, each headed and by name: components, archetypes, resources, indexes, then its systems", async () => {
@@ -52,8 +53,8 @@ describe("mapView", () => {
             ["resources", "resources", "shown : number"],
             ["indexes", "indexes", "byDone : [done] sorted of label"],
             ["systems", "systems", "addTodo({ label: string })", "countShown", "moveTodo(Move)"],
-            // The TypeSpace inside it, headed by its archetype's name: the archetype and its operations.
-            ["archetypes", "archetypes", "Todo : label, done"],
+            // The TypeSpace inside it, headed by its archetype's name and tagged `archetype`: its type, its `components` and its operations.
+            ["archetypes", "type = Archetype.Row<typeof components>", "components : label, done"],
             ["systems", "systems", "clear"],
         ]);
         const heading = model.querySelector<HTMLElementTagNameMap["map-row"]>("map-box.systems > map-row.heading");
@@ -68,9 +69,10 @@ describe("mapView", () => {
         expect(model.querySelector("map-box.components")).not.toBe(null);
         expect(model.querySelector("map-box.resources")?.textContent).toBe("resourcesshown : number");
         // An archetype's row has no ports: no link reaches it.
-        const todo = model.querySelector<HTMLElementTagNameMap["map-row"]>("map-box.archetypes > map-row:not(.heading)");
+        const todo = [...model.querySelectorAll<HTMLElementTagNameMap["map-row"]>("map-box.archetypes > map-row")].find(row => row.textContent?.startsWith("components"));
         expect([todo?.left, todo?.right]).toEqual(["none", "none"]);
-        expect(model.querySelector("map-box.archetypes > map-row.heading .group")?.textContent).toBe("archetypes");
+        // A TypeSpace's archetype is its member `components`, so its box has no heading of its own.
+        expect(model.querySelector("map-box.archetypes > map-row.heading")).toBe(null);
         const done = [...model.querySelectorAll("map-row")].find(row => row.textContent === "done : boolean");
         // done may only be read from outside its module.
         expect([done?.left, done?.right]).toEqual(["closed", "open"]);
@@ -136,7 +138,7 @@ describe("mapView", () => {
     it("shows a feature's layers, its sub-features only once its button expands them", async () => {
         await using map = await mapWith(todosDocument, [MapModel.plugin, plugin]);
         const headings = (): string[] => [...document.querySelectorAll("map-folder")].map(folder => folder.heading);
-        expect(headings()).toEqual(["features", "todos", "model", "1 inside", "Todo", "elements", "view", "test", "todos", "model"]);
+        expect(headings()).toEqual(["features", "todos", "model", "Todo", "elements", "view", "test", "todos", "model"]);
         const todos = folderNamed("todos");
         expect([todos.expandable, todos.expanded, folderNamed("model").expandable]).toEqual([true, false, false]);
         // The model's columns leave out toggleAll, hidden in it.
@@ -145,7 +147,7 @@ describe("mapView", () => {
         await frame();
         expect(folderNamed("todos").expanded).toBe(true);
         expect(headings()).toEqual([
-            "features", "todos", "model", "1 inside", "Todo", "elements", "view", "features", "completion", "model", "elements", "view", "filter", "model", "generate", "ports",
+            "features", "todos", "model", "Todo", "elements", "view", "features", "completion", "model", "elements", "view", "filter", "model", "generate", "ports",
             "test", "todos", "model",
         ]);
         expect(texts("map-row").filter(text => text.startsWith("toggleAll"))).toEqual(["toggleAll"]);
@@ -156,7 +158,7 @@ describe("mapView", () => {
         const at = await map.world.run(entityOf);
         await map.world.run(focusFolder, { entity: at(`folder:${app}`) });
         await frame();
-        expect(headings()).toEqual(["todos", "model", "1 inside", "Todo", "elements", "view"]);
+        expect(headings()).toEqual(["todos", "model", "Todo", "elements", "view"]);
         await map.world.run(toggleFeature, { entity: at(`folder:${app}`) });
         await frame();
         expect(headings()).toContain("generate");

@@ -74,9 +74,12 @@ files export it, `exported`: one they don't is listed when a system, index or qu
 file), `index` (with the components it's keyed by, in order, its `with` and `not`, whether it's
 `sorted` and `unique`, and whether it's `exported`), `archetype` (a TypeSpace's `components` member,
 `[todo, label, done, order] as const`, named for the TypeSpace, `Todo`: its `members`, the components in order, a spread
-or named list standing for its own; its `typeSpace`, the TypeSpace's folder, and its `operations`, the systems and
+or named list standing for its own; its `typeSpace`, the TypeSpace's folder, its `type`, the TypeSpace's type as its file
+writes it, `Archetype.Row<typeof components>`, and its `operations`, the systems and
 indexes the TypeSpace declares; the systems spawning entities with it, `spawn(Todo.components)` or
-`spawn([...Todo.components, extra])`, its `spawnedBy`; and `exported`), `system` (with the
+`spawn([...Todo.components, extra])`, its `spawnedBy`; and `exported`), `type` (a TypeSpace that is no archetype: its `typeSpace` folder, its `type` as its
+file writes it, and its `members`), `member` (a function, constant or type a TypeSpace makes public, with what it
+`declares` and its `type`: a function's signature, a constant's type, a type's definition), `system` (with the
 indexes its `lookups` look up, each `changed` where it watches them, and, where the build compiles it, `compiled`:
 `{ runsOn, js?, wasm?, wgsl? }`, what runs it by default in the build's words, and its JS kernel, its WASM kernel as WAT
 and its WGSL compute shader, each `{ state: "compiled", code }`, `{ state: "eligible", code, reason }` for code it would
