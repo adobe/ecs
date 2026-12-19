@@ -121,6 +121,21 @@ it("runs the particles sample, frame after frame", async () => {
             });
             throw new Error(`the particles sample drew no frames: ${JSON.stringify(shown)}`, { cause: error });
         });
+        // Its comets' trails, arrays a GPU kernel advances each frame, read back: each point follows where the head was.
+        const trail = async (): Promise<readonly (readonly number[])[]> => frame.evaluate(async () => {
+            const read: unknown = Reflect.get(globalThis, "sampleTrail");
+            return typeof read === "function" ? Object(await read()) : [];
+        });
+        const before = await trail();
+        const frames = (count: number): Promise<number> => frame.evaluate(async (left: number) => {
+            for (let k = 0; k < left; k++) await new Promise(resolve => requestAnimationFrame(resolve));
+            return left;
+        }, count);
+        await frames(5);
+        const after = await trail();
+        expect(before).toHaveLength(48);
+        expect(after).toHaveLength(48);
+        expect(after[0]).not.toEqual(before[0]);
     } finally {
         await page.close();
     }

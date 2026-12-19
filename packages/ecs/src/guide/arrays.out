@@ -4,5 +4,11 @@ softened: kick 0.25 0.5 0.125 peaks none hits 0:0.5:0 2:0.25:1; snare 0.375 0.75
 widened: kick 0.25 0.5 0.125 peaks none hits 0:0.5:0 2:0.25:2; snare 0.375 0.75 peaks 44 hits 1:0.375:-2
 delayed: kick 0.25 0.5 0.125 peaks none hits 1:0.5:0 3:0.25:-2; snare 0.375 0.75 peaks 44 hits 2:0.375:2
 extended: kick 0.25 0.5 0.125 0 peaks none hits 1:0.5:0 3:0.25:-2; snare 0.375 0.75 0 peaks 44 hits 2:0.375:2
+fn hit_length(row: u32) -> u32
+fn hit_time(row: u32, index: u32) -> f32
+fn hit_gain(row: u32, index: u32) -> f32
+fn hit_pan(row: u32, index: u32) -> vec3<f32>
+fn level_length() -> u32
+fn level(index: u32) -> f32
 kept: array 0.5 1 0.25; array 0.75 1.5
 a joined thread hears 3.125

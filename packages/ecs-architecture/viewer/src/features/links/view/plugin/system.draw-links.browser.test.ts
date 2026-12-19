@@ -385,7 +385,7 @@ const views: readonly { readonly name: string; readonly app: string; readonly cr
             if (entity !== undefined) await world.run(toggleFeature, { entity });
         },
     },
-    { name: "the particles sample", app: "ecs-particles-webgpu", crossings: 9 },
+    { name: "the particles sample", app: "ecs-particles-webgpu", crossings: 15 },
     { name: "the voxel editor", app: "ecs-voxel-editor", crossings: 20488 },
     { name: "the viewer itself", app: "ecs-architecture", crossings: 2157 },
 ];

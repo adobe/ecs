@@ -108,6 +108,14 @@ Render systems drawing into targets go after `Frame.update` and before `Frame.pr
 `Cache.perDevice(create, keyOf?)` makes a value once per device and key: a pipeline for a target's format and sample
 count, a layout, a sampler. A device that was replaced or lost takes its values with it.
 
+## Arrays
+
+A render system's accessor may name an array of numbers or structs, such as `readonly Vec3[]`: `Gpu.wgsl` gives
+`name_length(row)` and `name(row, index)`, or `name_member(row, index)` per member of a struct, so a view draws each
+entity's polyline or points as an instance a row and a vertex an element, leaving out vertices from its length. Its
+shader's `resources` name resources that are arrays, such as a palette, read with no row: `name_length()` and
+`name(index)`. The particles sample's comets draw both.
+
 ## Building
 
 This is a library of systems. It builds with Vite and `Compiler.plugin({ library: true })`, so its `dist` carries its

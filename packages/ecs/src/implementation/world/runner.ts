@@ -287,7 +287,8 @@ export const createRunner = (state: State, leaf: Leaf, since = 0): Runner => {
     if (typeof accessors === "string") return failPlacement(`can't render: ${accessors}`);
     /** A render system's one table in its `order` index's order. */
     const orderedRender = leaf.kind !== "render" || indexLookups.ordered === null || ordered === null ? null
-        : createOrderedRender(indexLookups.ordered, ordered, accessors.map(accessor => idOf(state, accessor.component)), declaration.shader?.group ?? 0, `${leafNumber}:`);
+        : createOrderedRender(indexLookups.ordered, ordered, accessors.flatMap(accessor => accessor.resource === true ? [] : [idOf(state, accessor.component)]), declaration.shader?.group ?? 0, `${leafNumber}:`,
+            accessors.flatMap(accessor => accessor.resource === true ? [accessor.component] : []), key => arrayAddress(key));
     const touches = [...new Set([...query?.read ?? [], ...query?.write ?? []])].map(key => idOf(state, key));
     /** What its lookups write, in any archetype. */
     const lookupWrites = Object.values(declaration.lookup ?? {}).flatMap(lookupWritesOf).map(key => idOf(state, key));
@@ -1129,6 +1130,8 @@ export const createRunner = (state: State, leaf: Leaf, since = 0): Runner => {
         const tables = runList.slice(0, runCount).filter(archetype => archetype.count > 0).map(archetype => {
             words[0] = archetype.count;
             accessors.forEach((accessor, k) => {
+                // A resource's array is read by the word holding its address, in the resources' row.
+                if (accessor.resource === true) return void (words[1 + k] = arrayAddress(accessor.component));
                 const storage = archetype.storageById[idOf(state, accessor.component)];
                 words[1 + k] = storage === undefined ? 0 : gpu.upload(archetype, storage, tick);
             });

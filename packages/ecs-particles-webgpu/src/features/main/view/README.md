@@ -4,4 +4,5 @@ The particles app: a world on the GPU device, the canvas attached as a surface w
 spawned, and a frame run per animation frame.
 
 `entry.page.ts`, which `index.html` loads, starts it. The page's mode picks the frame: `move` or `moveOnCpu` beside the
-particles' `drawFrame`, or `drawFrame` alone.
+particles' `drawFrame`, or `drawFrame` alone, with the comets' `advance` in the moving modes and their `draw` in
+every one.

@@ -20,6 +20,7 @@ import { structReplace, valueBenchmarks } from "./values.js";
 import { observedGpuBenchmarks } from "./observed-gpu.js";
 import { uploadBenchmarks } from "./uploads.js";
 import { gpuArrayBenchmarks } from "./gpu-arrays.js";
+import { arrayRenderBenchmarks } from "./array-render.js";
 import { renderOrderBenchmarks } from "./render-order.js";
 
 /** Every worker's copy bandwidth together, through browser workers running the calibration script. */
@@ -108,6 +109,7 @@ const benchmarks = (device: GPUDevice): readonly Benchmark[] => [
     ...observedGpuBenchmarks(device, run => gpuFastest(device, run)),
     ...uploadBenchmarks(device, run => gpuFastest(device, run)),
     ...gpuArrayBenchmarks(device, run => gpuFastest(device, run)),
+    ...arrayRenderBenchmarks(device, run => gpuFastest(device, run)),
     ...renderOrderBenchmarks(device, run => gpuFastest(device, run)),
     ...[[100_000, 10, "100K chains of 10"], [1_000, 1_000, "1K chains of 1,000"]].map(([roots, depth, chains]): Benchmark => ({
         name: `up depth ${depth} gpu`,

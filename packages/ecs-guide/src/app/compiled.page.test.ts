@@ -224,10 +224,10 @@ it("marks the Arrays chapter's kernels JS, WASM and WGSL, and shows a struct's m
     const { page, errors } = await open(browser, `${inject("guide")}#${slugOf("arrays")}`);
     try {
         await statusOf(page);
-        const lenses = await lensesReading(page, ["as written", "JS · WASM · WGSL", "JS · WASM · WGSL", "JS · WASM · WGSL", "JS · WASM · WGSL", "as written", "as written", "as written", "as written"]);
+        const lenses = await lensesReading(page, ["as written", "JS · WASM · WGSL", "JS · WASM · WGSL", "JS · WASM · WGSL", "JS · WASM · WGSL", "as written", "as written", "as written", "as written", "as written"]);
         expect(lenses.map(lens => lens.line.trim().slice(0, 30))).toEqual([
             "const spawn = System.create(({", "const halve = System.create({ ", "const soften = System.create({", "const widen = System.create({ ",
-            "const delay = System.create({ ", "const extend = System.create({",
+            "const delay = System.create({ ", "const extend = System.create({", "const plot = System.render({ s",
             "const report = System.create({", "const keep = System.create({ r", "const listen = System.create({",
         ]);
         await (await chipOf(page, "halve")).click();
