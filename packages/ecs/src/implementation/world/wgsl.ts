@@ -1,5 +1,5 @@
 // © 2026 Adobe. MIT License. See /LICENSE for details.
-import { isNarrow } from '../../interface/registry/layout.js';
+import { isNarrow, type View } from '../../interface/registry/layout.js';
 import { laneCount } from './intrinsics.js';
 import type { Program } from './kernel.js';
 import { maximumWorkgroups, workgroupSize } from './workgroups.js';
@@ -49,6 +49,7 @@ const localsIn = (expression: Expression, into: Set<number>): void => {
         case "binary": case "logical": localsIn(expression.left, into); localsIn(expression.right, into); return;
         case "conditional": for (const item of [expression.test, expression.consequent, expression.alternate]) localsIn(item, into); return;
         case "math": for (const item of expression.arguments) localsIn(item, into); return;
+        case "arrayElement": case "resourceElement": localsIn(expression.element, into); return;
         default: return;
     }
 };
@@ -61,6 +62,9 @@ const usedLocals = (body: readonly Statement[], into: Set<number> = new Set()): 
             case "store": localsIn(statement.value, into); break;
             case "if": localsIn(statement.test, into); usedLocals(statement.consequent, into); usedLocals(statement.alternate, into); break;
             case "intrinsic": for (const lanes of statement.operands) for (const lane of lanes) localsIn(lane, into); break;
+            case "block": case "loop": usedLocals(statement.body, into); break;
+            case "branchIf": localsIn(statement.test, into); break;
+            case "arrayStore": case "resourceStore": localsIn(statement.element, into); localsIn(statement.value, into); break;
             default: break;
         }
     }
@@ -68,7 +72,13 @@ const usedLocals = (body: readonly Statement[], into: Set<number> = new Set()): 
 };
 
 const regionsOf = (body: readonly Statement[]): Region[] => body.flatMap(statement =>
-    statement.kind === "intrinsic" ? [statement] : statement.kind === "if" ? [...regionsOf(statement.consequent), ...regionsOf(statement.alternate)] : []);
+    statement.kind === "intrinsic" ? [statement] : statement.kind === "if" ? [...regionsOf(statement.consequent), ...regionsOf(statement.alternate)]
+    : statement.kind === "block" || statement.kind === "loop" ? regionsOf(statement.body) : []);
+
+/** The view of each typed array's elements. */
+const viewOfArray: { readonly [name: string]: View } = {
+    Float32Array: "f32", Float64Array: "f64", Int32Array: "i32", Uint32Array: "u32", Int8Array: "i8", Uint8Array: "u8", Uint8ClampedArray: "u8", Int16Array: "i16", Uint16Array: "u16",
+};
 
 /** Thrown to end generation with the reason a kernel can't run on the GPU. */
 type Unsupported = { readonly unsupported: string };
@@ -307,6 +317,93 @@ export const generateWgsl = (
             : asUint(value);
         return `if (${within}) { memory[${address} + ${index}] = ${word}; }`;
     };
+    /**
+     * An array's record in the heap, by its row's or its resource's word: the word address of its element count, its
+     * elements' words after it (`gpu.ts`, `ArrayPool`), bound once a row.
+     */
+    const arrayRecords = new Map<string, string>();
+    const recordOf = (array: Program.ArraySource): string => {
+        const name = array.kind === "column" ? `a${array.column}` : `r${array.index}`;
+        if (!arrayRecords.has(name)) {
+            const address = array.kind === "column" ? `memory[${word(array.column)}]`
+                : `memory[parameters[${1 + columns.length + upWords + scalarOf({ source: "resource", index: array.index, path: ["address"] })}]]`;
+            arrayRecords.set(name, `    let ${name} = ${address};`);
+        }
+        return name;
+    };
+    /** Where a leaf of an array's elements is: its view, its byte offset in an element `stride` bytes long, and whether it's a boolean. */
+    const arrayLeafOf = (array: Program.ArraySource, path: readonly (number | string)[]): { readonly view: View; readonly offset: number; readonly stride: number; readonly boolean: boolean } => {
+        const items = array.kind === "column" ? columns[array.column]?.items : arrays(array.index)?.items;
+        const element = array.kind === "column" ? columns[array.column]?.element : (() => {
+            const found = arrays(array.index);
+            return found === null || found.items !== undefined ? undefined : viewOfArray[found.name];
+        })();
+        if (element !== undefined && path.length === 0) {
+            const bytes = element === "f64" ? 8 : element === "f32" || element === "i32" || element === "u32" ? 4 : element === "u16" || element === "i16" ? 2 : 1;
+            return { view: element, offset: 0, stride: bytes, boolean: false };
+        }
+        const leaf = items?.leaves.find(candidate => candidate.path.length === path.length && candidate.path.every((key, k) => key === path[k]));
+        if (items === undefined || leaf === undefined) return fail(`it reads [${path.join(", ")}] of an array's elements, which isn't a leaf of them`);
+        return { view: leaf.view, offset: leaf.offset, stride: items.stride, boolean: leaf.boolean };
+    };
+    /** The word holding a leaf of element `index` (a u32) of the array at record `record`, and the bit its bytes start at. */
+    const leafWord = (record: string, index: string, stride: number, offset: number): { readonly word: string; readonly shift: string; readonly constant: number | null } => {
+        if (stride % 4 === 0) {
+            const scaled = stride === 4 ? index : `${index} * ${stride / 4}u`;
+            const words = offset >> 2;
+            return { word: `${record} + 1u + ${scaled}${words === 0 ? "" : ` + ${words}u`}`, shift: `${(offset & 3) * 8}u`, constant: (offset & 3) * 8 };
+        }
+        const byte = `(${index} * ${stride}u + ${offset}u)`;
+        return { word: `${record} + 1u + (${byte} >> 2u)`, shift: `((${byte} & 3u) * 8u)`, constant: null };
+    };
+    const narrowMask = (view: View): string | null => view === "u8" || view === "i8" ? "0xFFu" : view === "u16" || view === "i16" ? "0xFFFFu" : null;
+    /** A leaf of an array's element as its view holds it; NaN, 0 or false where `checked` and the index isn't one of its elements. */
+    const readArrayElement = (array: Program.ArraySource, element: Expression, checked: boolean, path: readonly (number | string)[]): Value => {
+        const record = recordOf(array);
+        const { view, offset, stride, boolean } = arrayLeafOf(array, path);
+        const { index, within } = indexOf(element, `memory[${record}]`);
+        const { word, shift } = leafWord(record, index, stride, offset);
+        const mask = narrowMask(view);
+        const loaded = `memory[${word}]`;
+        let value: Value;
+        if (boolean) value = bool(`(((${loaded} >> ${shift}) & ${mask ?? "0xFFFFFFFFu"}) != 0u)`);
+        else if (view === "f32") value = f32(`bitcast<f32>(${loaded})`);
+        else if (view === "u32") value = u32(loaded);
+        else if (view === "i32") value = i32(`bitcast<i32>(${loaded})`);
+        else if (view === "u8" || view === "u16") value = u32(`((${loaded} >> ${shift}) & ${mask})`);
+        else if (view === "i8" || view === "i16") {
+            const bits = view === "i8" ? 24 : 16;
+            value = i32(`(bitcast<i32>(${loaded} << (${bits}u - ${shift})) >> ${bits}u)`);
+        }
+        else return fail("it reads an f64 element, such as a number array's `number`s; declare them F32");
+        if (!checked) return value;
+        switch (value.type) {
+            case "f32": return f32(`select(bitcast<f32>(nanBits), ${value.code}, ${within})`);
+            case "bool": return bool(`select(false, ${value.code}, ${within})`);
+            case "u32": return { code: `select(0u, ${value.code}, ${within})`, type: "u32", within };
+            case "i32": return { code: `select(0i, ${value.code}, ${within})`, type: "i32", within };
+        }
+    };
+    /** Writes a leaf of an array's element, converted as its view converts it; only where the index is one of its elements, unless proven. */
+    const storeArrayElement = (array: Program.ArraySource, element: Expression, value: Value, checked: boolean, path: readonly (number | string)[]): string => {
+        const record = recordOf(array);
+        const { view, offset, stride, boolean } = arrayLeafOf(array, path);
+        const { index, within } = indexOf(element, `memory[${record}]`);
+        const { word, shift, constant } = leafWord(record, index, stride, offset);
+        const target = `memory[${word}]`;
+        const mask = boolean ? "0xFFu" : narrowMask(view);
+        let stored: string;
+        if (mask !== null) {
+            const bits = boolean ? `select(0u, 1u, ${asBool(value)})` : `(${asUint(value)} & ${mask})`;
+            const kept = constant !== null ? `0x${(~((mask === "0xFFu" ? 0xFF : 0xFFFF) << constant) >>> 0).toString(16).toUpperCase().padStart(8, "0")}u` : `~(${mask} << ${shift})`;
+            stored = `${target} = (${target} & ${kept}) | ${constant === 0 ? bits : `(${bits} << ${shift})`};`;
+        }
+        else if (view === "f32") stored = `${target} = bitcast<u32>(${asNumber(value)});`;
+        else if (view === "u32" || view === "i32") stored = `${target} = ${asUint(value)};`;
+        else return fail("it writes an f64 element, such as a number array's `number`s; declare them F32");
+        return checked ? `if (${within}) { ${stored} }` : stored;
+    };
+
     const localName = (local: number): string => identifier(program.names?.[local] ?? `l_${local}`);
     const regions = new Map(regionsOf(program.body).map(region => [region.id, region]));
     const regionName = (region: Region): string => identifier(`${region.name}_${region.id}`);
@@ -357,11 +454,19 @@ export const generateWgsl = (
                 return array === null ? "f32" : integerElement[array.name] ?? "f32";
             }
             case "boolean": return "bool";
+            case "arrayLength": return "i32";
+            case "arrayElement": {
+                const { view, boolean } = arrayLeafOf(expression.array, expression.path);
+                return boolean ? "bool" : view === "u32" || view === "u8" || view === "u16" ? "u32" : view === "i32" || view === "i8" || view === "i16" ? "i32" : "f32";
+            }
             default: return "f32";
         }
     };
+    /** A whole number literal an integer local may be set to, as `let i = 0` is, without making it f32. */
+    const isIntegerLiteral = (expression: Expression): boolean => expression.kind === "number" && Number.isInteger(expression.value) && Math.abs(expression.value) <= 0x7FFFFFFF;
     const infer = (body: readonly Statement[]): void => {
         for (const statement of body) {
+            if (statement.kind === "set" && isIntegerLiteral(statement.value)) continue;
             if (statement.kind === "set") {
                 const kind = kindOf(statement.value);
                 const current = assigned[statement.local];
@@ -371,6 +476,7 @@ export const generateWgsl = (
                 infer(statement.consequent);
                 infer(statement.alternate);
             }
+            else if (statement.kind === "block" || statement.kind === "loop") infer(statement.body);
         }
     };
     for (let pass = 0; pass <= program.locals; pass++) {
@@ -451,6 +557,14 @@ export const generateWgsl = (
                 const right = emit(expression.right);
                 const a = asNumber(left);
                 const b = asNumber(right);
+                // `(a + b) | 0` of 32-bit integers wraps as an i32 add does.
+                const { left: sum, right: zero } = expression;
+                if (expression.operator === "|" && zero.kind === "number" && zero.value === 0 && sum.kind === "binary" && (sum.operator === "+" || sum.operator === "-")) {
+                    const operands = [emit(sum.left), emit(sum.right)];
+                    if (operands.every(item => item.type === "i32" || (item.literal !== undefined && Number.isInteger(item.literal) && Math.abs(item.literal) <= 0x7FFFFFFF))) {
+                        return i32(`(${asInt(operands[0] ?? left)} ${sum.operator} ${asInt(operands[1] ?? right)})`);
+                    }
+                }
                 switch (expression.operator) {
                     case "+": case "-": case "*": case "/": return f32(`(${a} ${expression.operator} ${b})`);
                     case "%": return remainder(left, right) ?? f32(`(${a} % ${b})`);
@@ -500,7 +614,8 @@ export const generateWgsl = (
                 return fail(`it uses Math.${name}, which GPU kernels don't support`);
             }
             case "resourceElement": return readArray(expression.index, expression.element);
-            case "arrayElement": case "arrayLength": return fail("it reads an array of structs or numbers, whose records GPU kernels don't read yet");
+            case "arrayElement": return readArrayElement(expression.array, expression.element, expression.checked, expression.path);
+            case "arrayLength": return i32(`i32(memory[${recordOf(expression.array)}])`);
             case "lane": {
                 const region = regions.get(expression.intrinsic);
                 if (region === undefined) return emit(expression.value);
@@ -537,6 +652,40 @@ export const generateWgsl = (
         }
     };
 
+    /**
+     * The program's blocks and loops around the statements being emitted, innermost last. Each is a WGSL `loop` that
+     * breaks at its end; a branch to the innermost breaks it, or continues it for a loop, and one further out sets
+     * `pending` to how many more to leave, which each checks once what it holds ends.
+     */
+    /** Each, with whether it's the last statement of the one around it, so leaving it leaves that one too. */
+    const constructs: { readonly kind: "block" | "loop"; readonly last: boolean }[] = [];
+    let pendingUsed = false;
+    /** A branch to the construct `depth` out: 0 the innermost. */
+    const branch = (depth: number): string => {
+        const top = constructs.length - 1;
+        const target = constructs[top - depth];
+        if (target === undefined) return fail("it branches to a block that isn't there");
+        if (depth === 0) return target.kind === "loop" ? "continue;" : "break;";
+        // Leaving constructs each last in the next leaves the block they end, or ends the loop's turn, which exits it.
+        if (constructs.slice(top - depth + 1).every(inner => inner.last)) return "break;";
+        pendingUsed = true;
+        return `pending = ${depth}u; break;`;
+    };
+    /** After a construct inside another ends: whether a branch out of it reached past it, to this one or further. */
+    const resume = (indent: string): string => {
+        const here = constructs[constructs.length - 1];
+        if (here === undefined || !pendingUsed) return "";
+        return `\n${indent}if (pending != 0u) { pending = pending - 1u; if (pending == 0u) { ${here.kind === "loop" ? "continue;" : "break;"} } else { break; } }`;
+    };
+    const construct = (kind: "block" | "loop", body: readonly Statement[], indent: string, last: boolean): string => {
+        constructs.push({ kind, last });
+        const inner = statements(body, `${indent}    `);
+        constructs.pop();
+        // A body ending in a branch never reaches its end.
+        const ends = body.at(-1)?.kind !== "branch";
+        return `${indent}loop {\n${inner}${inner === "" || !ends ? "" : "\n"}${ends ? `${indent}    break;\n` : "\n"}${indent}}${resume(indent)}`;
+    };
+
     const statements = (body: readonly Statement[], indent: string): string => body.map(statement => {
         switch (statement.kind) {
             case "set": {
@@ -546,14 +695,17 @@ export const generateWgsl = (
             }
             case "store": return `${indent}${store(statement.column, emit(statement.value))}`;
             case "resourceStore": return `${indent}${storeArray(statement.index, statement.element, emit(statement.value))}`;
-            case "arrayStore": return fail("it writes an array of structs or numbers, whose records GPU kernels don't read yet");
+            case "arrayStore": return `${indent}${storeArrayElement(statement.array, statement.element, emit(statement.value), statement.checked, statement.path)}`;
+            case "block": case "loop": return construct(statement.kind, statement.body, indent, statement === body.at(-1));
+            case "branch": return `${indent}${branch(statement.depth)}`;
+            case "branchIf": return `${indent}if (${asBool(emit(statement.test))}) { ${branch(statement.depth)} }`;
             // The CPU stamps the whole column once per dispatch instead.
             case "stamp": return "";
             case "if":
                 return `${indent}if (${asBool(emit(statement.test))}) {\n${statements(statement.consequent, `${indent}    `)}\n${indent}} else {\n${statements(statement.alternate, `${indent}    `)}\n${indent}}`;
             case "next": return `${indent}return;`;
             case "intrinsic": return `${indent}${regionName(statement)} = ${intrinsicCall(statement)};`;
-            default: return fail("it uses loops, labeled blocks or lookups");
+            default: return fail("it uses lookups");
         }
     }).filter(line => line.trim() !== "").join("\n");
 
@@ -562,6 +714,8 @@ export const generateWgsl = (
         const zero: { readonly [kind: string]: string } = { f32: "0.0", i32: "0i", u32: "0u" };
         const used = usedLocals(program.body);
         const locals = [
+            ...arrayRecords.values(),
+            ...pendingUsed ? ["    var pending: u32 = 0u;"] : [],
             ...localKinds.flatMap((kind, local) => used.has(local) ? [`    var ${localName(local)}: ${kind} = ${zero[kind]};`] : []),
             ...[...regions.values()].map(region => `    var ${regionName(region)}: ${region.intrinsic.result};`),
         ].join("\n");

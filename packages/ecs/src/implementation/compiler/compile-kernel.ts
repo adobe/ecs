@@ -135,7 +135,7 @@ export type KernelExplanation = {
  */
 const loops = (statements: readonly Program.Statement[]): boolean => statements.some(statement => {
     switch (statement.kind) {
-        case "block": case "loop": case "branch": case "branchIf": case "find": return true;
+        case "find": return true;
         case "if": return loops(statement.consequent) || loops(statement.alternate);
         default: return false;
     }
@@ -216,7 +216,7 @@ export const compileKernel = (declaration: ObjectExpression, body: Node, module:
         if (filtered) fail(declaration, "a GPU kernel can't use change filters yet");
         if (reduced.length > 0) fail(declaration, "a GPU kernel can't use reductions yet");
         if (program === null) fail(body, "a GPU kernel can't issue commands or use values that aren't numbers or booleans");
-        else if (loops(program.body)) fail(body, "a GPU kernel can't use loops or labeled blocks yet");
+        else if (loops(program.body)) fail(body, "a GPU kernel can't use lookups yet");
     }
     // Chunk, block and presence columns aren't read at a row's element.
     const strided = columns.flatMap((column, index) => unit.chunks.has(index) || unit.blocks.has(index) || column.startsWith("{ kind: \"present\"") || column.startsWith("{ kind: \"array\"") ? [] : [index]);

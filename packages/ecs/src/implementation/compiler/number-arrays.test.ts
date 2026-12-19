@@ -170,4 +170,10 @@ describe("whole values and tuples of arrays in bodies", () => {
         expect(scaled).not.toContain("Vec3.");
         expect(scaled).toMatch(/elementStore\$\d+\(values, i, \(-leafRead\$\d+\(values, i\)\) \* 2,/);
     });
+
+    test("fail the build for a GPU kernel giving an array a new length, which only the world's thread allocates", async () => {
+        const failed = await transform('export const s = System.create({ kernel: "gpu", components: { with: [weights] } }, (row) => { row[weights] = [...row[weights], 1]; });\n');
+        expect(failed).toContain("failure:");
+        expect(failed).toContain("a GPU kernel writes an array's elements in place, keeping its length: the world's thread allocates a new one");
+    });
 });

@@ -34,7 +34,9 @@ A system is given an array as a *view* of its elements in place, without a copy:
 
 A row system reading and writing elements and members compiles to a kernel, JS and WASM, as
 [`halve`](arrays.ts#L27-L32), [`soften`](arrays.ts#L35-L38), [`widen`](arrays.ts#L41-L44) and
-[`delay`](arrays.ts#L47-L49) do, a resource's array of structs included; arrays aren't on the GPU yet. A kernel reads
+[`delay`](arrays.ts#L47-L49) do, a resource's array of structs included, and to WGSL, so `kernel: "gpu"` runs it on
+the GPU, which holds each row's array beside its column and reads back what it writes before the CPU reads it. A
+GPU kernel keeps an array's length too: only the world's thread gives one a new length. A kernel reads
 and writes a number, or a struct's member, as one load or store at its element's offset, and checks an index only
 where it can't prove it one of the array's: the loops over `values.length` read and write without a check, while the
 write at `values.length` is checked, and dropped. It proves an index by a loop counting up to the length, `for…of`, a

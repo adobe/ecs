@@ -1033,8 +1033,7 @@ describe("subset", () => {
         expect(await failure(gpu("components: { with: [score], changed: [mass] }", "row[score] = 1;"))).toBe("a GPU kernel can't use change filters yet");
         expect(await failure(gpu("components: { with: [mass, score] }", "context.commands.despawn(row.entity);")))
             .toBe("a GPU kernel can't issue commands or use values that aren't numbers or booleans");
-        expect(await failure(gpu("components: { with: [mass, score] }", "let s = 0; for (let i = 0; i < 3; i++) s += i; row[score] = s;")))
-            .toBe("a GPU kernel can't use loops or labeled blocks yet");
+        expect(await failure(gpu("components: { with: [mass, score] }", "let s = 0; for (let i = 0; i < 3; i++) s += i; row[score] = s;"))).toBe("compiled");
         expect(await failure(`const kernel = System.create({ kernel: "cpu", components: { with: [score] } }, (row) => {});`))
             .toBe(`kernel must be the literal true, false or "gpu"`);
     });
