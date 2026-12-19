@@ -139,6 +139,14 @@ export type ArchetypeSummary = {
     readonly line: number;
 };
 
+/** A document, a `.md` file, in a folder: its name and the start of its text. */
+export type DocumentSummary = {
+    readonly name: string;
+    /** The text's first lines, ended by an ellipsis where it goes on. */
+    readonly preview: string;
+    readonly file: string;
+};
+
 /** A public function, constant or type of a TypeSpace. */
 export type MemberSummary = {
     readonly name: string;
@@ -200,6 +208,15 @@ export type SystemSummary = {
     readonly line: number;
 };
 
+const previewLines = 40, previewCharacters = 2400;
+
+/** The start of a document's text: its first lines, at most a few thousand characters, ended by an ellipsis where it goes on. */
+const previewOf = (text: string): string => {
+    const lines = text.trimEnd().split('\n');
+    const start = lines.slice(0, previewLines).join('\n');
+    return lines.length > previewLines || start.length > previewCharacters ? `${start.slice(0, previewCharacters).trimEnd()}\n…` : start;
+};
+
 /**
  * A folder of the source holding a module somewhere under it. A module is a folder with an `index.ts`: its public
  * interface. A folder that isn't one only groups those under it.
@@ -223,6 +240,8 @@ export type Folder = {
     readonly indexes: readonly IndexSummary[];
     /** The archetypes a module's public files export; empty for a group. */
     readonly archetypes: readonly ArchetypeSummary[];
+    /** The `.md` files directly in the folder. */
+    readonly documents: readonly DocumentSummary[];
     /** What the folder is, if a TypeSpace. */
     readonly typeSpace?: TypeSpaceSummary;
     /** The types a module that is no TypeSpace exports from files of its own, each by its type as written. */
@@ -403,6 +422,7 @@ export const foldersOf = async (files: Readonly<Record<string, string>>, name: s
             layer: isLayer(path),
             group: isGroup(path),
             declarations, indexes, archetypes,
+            documents: graph.paths.filter(file => dirname(file) === path && file.endsWith('.md')).map(file => ({ name: basename(file), file, preview: previewOf(graph.files.get(file) ?? '') })),
             ...(typeSpace === undefined ? {} : { typeSpace }),
             types, systems, elements, plugins,
             folders: ordered(childrenOf.get(path) ?? []).map(folderOf),

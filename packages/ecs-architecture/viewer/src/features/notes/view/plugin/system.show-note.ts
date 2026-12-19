@@ -60,6 +60,7 @@ const formsOf = (facts: MapNode) => {
 const codeOf = (facts: MapNode): string => {
     if (facts.source !== undefined) return facts.source;
     switch (facts.kind) {
+        case "document": return "";
         case "element": return `class ${facts.name}`;
         case "event": return `"${facts.name}": ${facts.type ?? ""}`;
         default: return facts.type === undefined ? facts.name : `${facts.name}: ${facts.type}`;

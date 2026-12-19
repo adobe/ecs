@@ -4,7 +4,8 @@
  * folders, or a `module`. `open` opens it; while `foldable` a user opens and folds it too,
  * which dispatches `folder-toggle`, and otherwise its heading has no caret. While `focusable`, its heading has a button dispatching `folder-focus`. While `expandable`, a
  * feature with sub-features, its heading has a button showing whether they're `expanded`, dispatching `feature-expand`.
- * A `tag`, such as `archetype`, says what it is beside its heading. What it holds goes in `body`.
+ * A `tag`, such as `archetype`, says what it is beside its heading, and each of its `documents` is a button there, which a
+ * click on pins without folding it. What it holds goes in `body`.
  */
 export class MapFolder extends HTMLElement {
     #parts: Parts | null = null;
@@ -80,6 +81,33 @@ export class MapFolder extends HTMLElement {
         expand.title = value ? "Hide its sub-features" : "Show its sub-features";
     }
 
+    /** The names of its documents, each a button beside its heading. */
+    get documents(): readonly string[] {
+        return this.#built().documents.map(button => button.textContent ?? "");
+    }
+
+    set documents(names: readonly string[]) {
+        const parts = this.#built();
+        for (const button of parts.documents) button.remove();
+        parts.documents = names.map(name => {
+            const button = document.createElement("button");
+            button.type = "button";
+            button.className = "folder-doc";
+            // A place, so a click on it pins its node.
+            button.setAttribute("place", "");
+            button.textContent = name;
+            // The button is in the heading, whose clicks fold the folder.
+            button.addEventListener("click", event => event.preventDefault());
+            parts.expand.before(button);
+            return button;
+        });
+    }
+
+    /** The button of the document at `index`, null past the last. */
+    documentAt(index: number): HTMLButtonElement | null {
+        return this.#built().documents[index] ?? null;
+    }
+
     /** What it holds. */
     get body(): HTMLElement {
         return this.#built().body;
@@ -131,7 +159,7 @@ export class MapFolder extends HTMLElement {
             this.#open = details.open;
             this.dispatchEvent(new CustomEvent("folder-toggle", { detail: null, bubbles: true }));
         });
-        this.#parts = { details, summary, name, tag, expand, focus, body };
+        this.#parts = { details, summary, name, tag, expand, focus, body, documents: [] };
         this.expanded = false;
         return this.#parts;
     }
@@ -140,7 +168,7 @@ export class MapFolder extends HTMLElement {
 /** What a folder is: a group of folders, or a module. */
 type MapFolderVariant = "group" | "module";
 
-type Parts = { readonly details: HTMLDetailsElement; readonly summary: HTMLElement; readonly name: HTMLElement; readonly tag: HTMLElement; readonly expand: HTMLButtonElement; readonly focus: HTMLButtonElement; readonly body: HTMLElement };
+type Parts = { readonly details: HTMLDetailsElement; readonly summary: HTMLElement; readonly name: HTMLElement; readonly tag: HTMLElement; readonly expand: HTMLButtonElement; readonly focus: HTMLButtonElement; readonly body: HTMLElement; documents: HTMLButtonElement[] };
 
 type MapFolderEvents = {
     readonly "folder-focus": CustomEvent<null>;

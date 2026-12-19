@@ -1,7 +1,7 @@
 # Architecture maps
 
 An app's *architecture map* draws what the check reads: its features and layers, the components, resources and
-indexes they declare, their systems, custom elements and plugins, and the links between them. Hovering a node shows
+indexes they declare, their systems, custom elements and plugins, the `.md` files in their folders, and the links between them. Hovering a node shows
 its file, linked to its line on GitHub. `Architecture.plugin()` from `@adobe/ecs-architecture/vite` draws it: the dev
 server shows it at `/architecture/`, and every build writes it to `dist/architecture/`, beside the app. The map's
 address holds its view, so a shared link opens it there.

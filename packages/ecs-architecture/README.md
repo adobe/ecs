@@ -80,7 +80,7 @@ writes it, `Archetype.Row<typeof components>`, and its `operations`, the systems
 indexes the TypeSpace declares; the systems spawning entities with it, `spawn(Todo.components)` or
 `spawn([...Todo.components, extra])`, its `spawnedBy`; and `exported`), `type` (a type a module exports: a TypeSpace that is no archetype, with its `typeSpace` folder, its `type` as its
 file writes it, and its `members`, or a type in a file of a module that is no TypeSpace, with its `type` and no members), `member` (a function, constant or type a TypeSpace makes public, with what it
-`declares` and its `type`: a function's signature, a constant's type, a type's definition), `system` (with the
+`declares` and its `type`: a function's signature, a constant's type, a type's definition), `document` (a `.md` file of a folder, its `doc` the start of its text, linked to its file), `system` (with the
 indexes its `lookups` look up, each `changed` where it watches them, and, where the build compiles it, `compiled`:
 `{ runsOn, js?, wasm?, wgsl? }`, what runs it by default in the build's words, and its JS kernel, its WASM kernel as WAT
 and its WGSL compute shader, each `{ state: "compiled", code }`, `{ state: "eligible", code, reason }` for code it would

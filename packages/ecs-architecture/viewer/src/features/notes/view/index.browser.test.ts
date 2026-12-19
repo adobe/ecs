@@ -68,6 +68,29 @@ describe("notesView", () => {
         expect(tip()?.querySelector("div")?.textContent).toBe("Whether a todo is done.");
     });
 
+    it("shows a folder's documents as buttons in its heading, and a click pins one: its file linked, its text, no code", async () => {
+        const documented: ArchitectureDocument = {
+            ...todosDocument,
+            nodes: {
+                ...todosDocument.nodes,
+                "document:features/todos/README.md": { kind: "document", name: "README.md", parent: "folder:features/todos", doc: "# todos\n\nThe todos.", file: "features/todos/README.md", line: 1 },
+                "document:features/todos/AGENTS.md": { kind: "document", name: "AGENTS.md", parent: "folder:features/todos", doc: "Be brief.", file: "features/todos/AGENTS.md", line: 1 },
+            },
+        };
+        await using _map = await mapWith(documented, [MapModel.plugin, MapView.plugin, RelatedModel.plugin, RelatedView.plugin, plugin]);
+        const folder = [...document.querySelectorAll("map-folder")].find(each => each.heading === "todos");
+        const buttons = [...folder?.summary.querySelectorAll("button.folder-doc") ?? []];
+        expect(buttons.map(each => each.textContent)).toEqual(["AGENTS.md", "README.md"]);
+        const open = folder?.open;
+        (buttons[1] as HTMLElement | undefined)?.click();
+        await settle();
+        expect(folder?.open).toBe(open);
+        expect(note()?.hidden).toBe(false);
+        expect(note()?.querySelector(".file a")?.getAttribute("href")).toBe("vscode://file/work/todos-app/src/features/todos/README.md:1");
+        expect(note()?.querySelector(".doc")?.textContent).toBe("# todos\n\nThe todos.");
+        expect(note()?.querySelector("pre")).toBeNull();
+    });
+
     it("shows the object type a named type stands for, expanded, under the doc comment", async () => {
         await using _map = await mapWith(todosDocument, [MapModel.plugin, MapView.plugin, RelatedModel.plugin, RelatedView.plugin, plugin]);
         over(row("moveTodo")?.partAt(0));

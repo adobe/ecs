@@ -451,6 +451,21 @@ describe('architectureOf', () => {
         for (const id of ['folder:features', 'folder:features/core/leaf', 'folder:features/core/leaf/model', 'folder:features/main']) expect(factsOf(document, id)).not.toHaveProperty('featureGroup');
     });
 
+    it('lists each `.md` file as a document of its folder, with the start of its text', async () => {
+        const long = Array.from({ length: 60 }, (_, line) => `line ${line}`).join('\n');
+        const document = await architectureOf({
+            'AGENTS.md': '# Agents\n\nBe brief.\n',
+            'model/index.ts': "export * from './component.size.js';\n",
+            'model/component.size.ts': component('size', 'number'),
+            'model/README.md': long,
+        }, 'app');
+        expect(document.nodes['document:AGENTS.md']).toEqual({ kind: 'document', name: 'AGENTS.md', parent: 'folder:.', doc: '# Agents\n\nBe brief.', file: 'AGENTS.md', line: 1 });
+        const readme = document.nodes['document:model/README.md'];
+        expect(readme).toMatchObject({ kind: 'document', name: 'README.md', parent: 'folder:model', file: 'model/README.md' });
+        expect(readme?.kind === 'document' && readme.doc?.split('\n')).toHaveLength(41);
+        expect(readme?.kind === 'document' && readme.doc?.endsWith('\n…')).toBe(true);
+    });
+
     it('takes a part named like a layer, a TypeSpace `model/model/`, for no layer', async () => {
         const document = await architectureOf({
             'model/index.ts': "export * from './model/model.js';\n",
