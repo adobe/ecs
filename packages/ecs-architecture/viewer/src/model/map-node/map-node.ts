@@ -7,7 +7,7 @@ import type { CompiledSystem } from "@adobe/ecs-architecture";
  */
 export type MapNode = {
     readonly id: string;
-    readonly kind: "folder" | "component" | "resource" | "index" | "archetype" | "type" | "member" | "system" | "element" | "property" | "event" | "field" | "plugin" | "connect" | "definitions" | "listener";
+    readonly kind: "folder" | "component" | "resource" | "index" | "archetype" | "type" | "member" | "document" | "system" | "element" | "property" | "event" | "field" | "plugin" | "connect" | "definitions" | "listener";
     readonly name: string;
     readonly parent?: string;
     readonly file?: string;

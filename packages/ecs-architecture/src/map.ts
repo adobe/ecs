@@ -6,7 +6,7 @@ import { dirname } from './implementation/path.js';
 
 /**
  * A node's id: `<kind>:<where>`, stable, readable and unique. `<where>` is a folder's path in the source folder, `.` for
- * the root; `<file>#<name>` for what a file declares (component, resource, index, archetype, type, member, system, element, plugin, definitions); a
+ * the root; `<file>#<name>` for what a file declares (component, resource, index, archetype, type, member, document, system, element, plugin, definitions); a
  * part of one after a dot: `property:<file>#<Class>.<property>`, `event:<file>#<Class>.<event>`,
  * `field:<file>#<system>.<field>`, `field:<file>#<Class>.<event>.<field>`, `connect:<file>#<plugin>`,
  * `listener:<file>#<plugin>.<event>` (then `.2`, `.3` for the same event again).
@@ -107,6 +107,9 @@ export type TypeNode = Common & {
     /** The members it makes public. */
     readonly members: readonly NodeId[];
 };
+
+/** A `.md` file in a folder: its doc is the start of its text, and it's linked to its file. */
+export type DocumentNode = Common & { readonly kind: 'document' };
 
 /** A function, constant or type a TypeSpace makes public. */
 export type MemberNode = Common & {
@@ -217,7 +220,7 @@ export type ListenerNode = Common & {
 
 export type ArchitectureNode =
     | FolderNode | DeclarationNode | IndexNode | ArchetypeNode | SystemNode | ElementNode | PropertyNode | EventNode | FieldNode
-    | TypeNode | MemberNode | PluginNode | ConnectNode | DefinitionsNode | ListenerNode;
+    | TypeNode | MemberNode | DocumentNode | PluginNode | ConnectNode | DefinitionsNode | ListenerNode;
 
 /** An application's architecture, flat: every node by its id, each referring to others by id. */
 export type ArchitectureDocument = {
@@ -399,6 +402,7 @@ const documentOf = (root: Folder, name: string, compiled: ReadonlyMap<string, Co
                 }),
             };
         }
+        for (const document of folder.documents) nodes[`document:${document.file}`] = { kind: 'document', name: document.name, parent: id, doc: document.preview, file: document.file, line: 1 };
         for (const index of folder.indexes) addIndex(index, id);
         for (const element of folder.elements) addElement(element, id);
         folder.folders.forEach((child, index) => addFolder(child, id, index));

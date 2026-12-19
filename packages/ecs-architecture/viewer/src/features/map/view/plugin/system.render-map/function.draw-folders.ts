@@ -1,6 +1,7 @@
 // © 2026 Adobe. MIT License. See /LICENSE for details.
 import type { MapNode } from "../../../../../model/index.js";
 import type { MapFolder } from "../../../elements/index.js";
+import { byName } from "./function.by-name.js";
 import { drawInterface } from "./function.draw-interface.js";
 import type { Drawing } from "./drawing/drawing.js";
 
@@ -33,6 +34,12 @@ const drawFolder = (drawing: Drawing, folder: MapNode): MapFolder => {
     element.heading = typeSpace?.name ?? folder.name;
     if (typeSpace !== undefined) element.tag = typeSpace.kind === "archetype" ? "archetype" : "type";
     element.focusable = true;
+    const documents = drawing.childrenOf(folder.id).filter(each => each.kind === "document").sort(byName);
+    element.documents = documents.map(each => each.name);
+    documents.forEach((each, index) => {
+        const button = element.documentAt(index);
+        if (button !== null) drawing.place(button, each.id);
+    });
     drawing.place(element, folder.id);
     const expansion = drawing.expansion(folder.id);
     element.expandable = expansion !== null;

@@ -64,11 +64,10 @@ const partsOf = (note: Note): Element[] => {
     const doc = document.createElement("div");
     doc.className = "doc";
     doc.textContent = note.doc;
-    const code = highlighted(note.code);
     const matches = document.createElement("div");
     matches.className = "matches";
     matches.textContent = note.matches;
-    return [file, ...note.doc === "" ? [] : [doc], ...note.matches === "" ? [] : [matches], code, ...note.compiled.flatMap(compiledParts)];
+    return [file, ...note.doc === "" ? [] : [doc], ...note.matches === "" ? [] : [matches], ...note.code === "" ? [] : [highlighted(note.code)], ...note.compiled.flatMap(compiledParts)];
 };
 
 /** Code highlighted as TypeScript. */
