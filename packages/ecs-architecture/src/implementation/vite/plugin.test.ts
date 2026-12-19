@@ -1,5 +1,5 @@
 // © 2026 Adobe. MIT License. See /LICENSE for details.
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { build, createServer, type ViteDevServer } from 'vite';
@@ -54,6 +54,15 @@ describe('Architecture.plugin', () => {
         expect(script).toContain('"links":{"source":"https://github.com/adobe/things/blob/main/apps/app/src/{file}#L{line}"}');
         expect(script).toContain('component:features/thing/model/component.thing.ts#thing');
         expect(script).not.toContain(folder);
+    });
+
+    it('writes the map alone for a package with no page, a library, and nothing of a build', async () => {
+        const folder = appFolder();
+        rmSync(join(folder, 'src', 'index.html'));
+        rmSync(join(folder, 'src', 'main.ts'));
+        await built(folder);
+        expect(readFileSync(join(folder, 'dist', 'architecture', 'map.js'), 'utf8')).toContain('component:features/thing/model/component.thing.ts#thing');
+        expect(readdirSync(join(folder, 'dist'))).toEqual(['architecture']);
     });
 
     it('leaves the map out when it\'s off', async () => {

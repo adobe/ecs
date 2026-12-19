@@ -51,6 +51,19 @@ describe('ecs-architecture check', () => {
         expect(JSON.parse((await run(['check', '--format', 'json'], join(root, 'app'))).output)).toEqual([expect.objectContaining({ file: 'stray.ts', rule: 'src-root-files' })]);
     });
 
+    it('writes the map too with --map, as map does, whether or not anything breaks the standard', async () => {
+        const root = repository(valid);
+        const app = join(root, 'app');
+        expect(await run(['check', '--map'], app, {})).toEqual({ output: `architecture ok: 6 files, no violations\nwrote ${join('dist', 'architecture', 'index.html')}\n`, code: 0 });
+        expect(existsSync(join(app, 'dist', 'architecture', 'map.js'))).toBe(true);
+        const broken = repository({ ...valid, 'stray.ts': 'export {};\n' });
+        const reported = await run(['check', '--map', '--out', 'site'], join(broken, 'app'), {});
+        expect(reported.code).toBe(1);
+        expect(existsSync(join(broken, 'app', 'site', 'map.js'))).toBe(true);
+        const json = await run(['check', '--format', 'json', '--map'], app, {});
+        expect(JSON.parse(json.output)).toEqual([]);
+    });
+
     it('reads its configuration from package.json, and says what\'s wrong with it', async () => {
         const root = repository({ ...valid, 'features/thing/model/component.thing.ts': '/** A thing. */\nexport const thing = Symbol();\n' }, { ecsArchitecture: { kinds: ['component'] } });
         expect((await run(['check'], join(root, 'app'))).code).toBe(0);

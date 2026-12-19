@@ -15,6 +15,7 @@ export type Outcome = { readonly output: string; readonly code: number };
 const usage = `Usage: ecs-architecture <command> [options], in the app's package folder
 
   check [--format text|github|json]   report what breaks the standard, 1 if anything does
+        [--map [--out <folder>] [--web]] and write the map too, as map does
   map [--out <folder>] [--web]        write the app's architecture map, to open from disk, as dist/architecture/index.html,
                                       its links open the source in VS Code, or, with --web or CI set, on GitHub
   map --json [<file>] [--web]         write its architecture document, dist/architecture.json
@@ -32,7 +33,14 @@ export const run = async (args: readonly string[], folder: string, environment: 
     const { source, config } = app;
     if ((command === 'check' || command === 'map') && !existsSync(source)) return { output: `No source folder ${source}: set "ecsArchitecture.source" in package.json.\n`, code: 2 };
     switch (command) {
-        case 'check': return runCheck(options, source, config);
+        case 'check': {
+            const checked = await runCheck(options, source, config);
+            if (!options.includes('--map')) return checked;
+            const mapped = await runMap(options.filter(option => option !== '--json'), app, options.includes('--web') || (environment['CI'] ?? '') !== '');
+            // A report in json or for GitHub stays as it is but for a map it couldn't write.
+            const text = !options.includes('--format') || options[options.indexOf('--format') + 1] === 'text';
+            return { output: `${checked.output}${text || mapped.code !== 0 ? mapped.output : ''}`, code: Math.max(checked.code, mapped.code) };
+        }
         case 'map': return runMap(options, app, options.includes('--web') || (environment['CI'] ?? '') !== '');
         case 'agents': return runAgents(options.includes('--check'), config.agents === undefined ? repositoryOf(folder) : join(folder, config.agents));
         default: return { output: usage, code: command === undefined || command === '--help' ? 0 : 2 };

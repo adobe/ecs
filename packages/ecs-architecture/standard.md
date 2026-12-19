@@ -42,7 +42,8 @@ even a single feature, as a generic list element does; a feature's own layers ho
 app grows without moving its subjects: a new
 one is a sibling, or nests inside what it extends, and what turns out to be shared moves down into the root. A library
 is mostly foundation: its root layers are the library, which `src/index.ts` re-exports as its API, and its features are
-the optional subjects a consumer opts into; it has no `main`, as nothing starts it.
+the optional subjects a consumer opts into; it has no `main`, as nothing starts it, and no page: its map is the dev
+server's or `ecs-architecture check --map`'s.
 
 **Nesting follows dependency.** A feature builds on its ancestors' layers and uses its siblings, importing them in
 any way, extending a class as much as calling a function, and what several
