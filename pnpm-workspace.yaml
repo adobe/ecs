@@ -30,6 +30,6 @@ overrides:
   '@oxc-transform/binding-wasm32-wasip1>@napi-rs/wasm-runtime': 1.2.5
 
   # Security: patched versions of vulnerable transitive dependencies (Dependabot).
-  'minimatch@>=7 <11.0.1': 11.0.10
+  'minimatch@>=7 <11.0.1': 11.0.19
   # typedoc calls minimatch 10's matchOne, gone in 11, and no 10 is patched; it only builds the API docs.
   'typedoc>minimatch': 10.2.6
