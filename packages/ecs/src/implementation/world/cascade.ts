@@ -4,7 +4,7 @@ import { readCell } from './cells.js';
 import { archetypeWord, entityArchetype, entityRow, entityWords, generationOf, generationWord, indexOf, locate } from './entities.js';
 import { commandValue, isMissing } from './sync-systems.js';
 import { createHolders, fitHolders, forEachHolder, linkHolder, unlinkHolder } from './holders.js';
-import { closureOf, owner } from './structure.js';
+import { closureOf, metBy, owner, satisfies } from './structure.js';
 import { archetypeOf, withoutComponent, type State } from './state.js';
 import type { Queued } from './synchronize.js';
 
@@ -41,6 +41,16 @@ const aliveAfter = (state: State, target: number): boolean => {
     return locate(entities, target) >= 0;
 };
 
+/** The archetype `target` is in once the plan applies, or undefined for one that won't be alive. */
+const archetypeAfter = (state: State, target: number): Archetype | undefined => {
+    const { plan, entities, archetypes } = state;
+    const index = indexOf(target);
+    const entry = index < plan.slots.length ? plan.slots[index] : -1;
+    if (entry >= 0 && plan.entity[entry] === target) return plan.despawned[entry] === 0 ? archetypes[plan.to[entry]] : undefined;
+    const at = locate(entities, target);
+    return at < 0 ? undefined : archetypes[entityArchetype(entities, at)];
+};
+
 /**
  * Links each reference the rows spawned in this sync point hold to its target, before the cascade, so a target it
  * despawns finds them as it finds any holder. One naming an entity that won't be alive isn't linked, and goes to
@@ -50,6 +60,7 @@ const aliveAfter = (state: State, target: number): boolean => {
 export const linkBorn = (state: State, born: ReadonlyMap<number, number>, written: Written, tick: number): void => {
     const { plan, structure, archetypes, entities, referencesWritten } = state;
     const { slots } = plan;
+    const { requires } = structure;
     for (const [id, first] of born) {
         const archetype = archetypes[id];
         const { count } = archetype;
@@ -77,7 +88,7 @@ export const linkBorn = (state: State, born: ReadonlyMap<number, number>, writte
                 const alive = entry >= 0 && planned[entry] === target ? despawned[entry] === 0
                     : into < length && table[into * entityWords + archetypeWord] >= 0 && table[into * entityWords + generationWord] === generationOf(target);
                 if (alive) linkHolder(lists, target, holder);
-                if (commanded || !alive) written.push(holder, component, target);
+                if (commanded || !alive || requires[component] !== undefined) written.push(holder, component, target);
             }
         }
     }
@@ -85,13 +96,21 @@ export const linkBorn = (state: State, born: ReadonlyMap<number, number>, writte
 
 /**
  * Despawns the holders that own a reference to an entity that is despawned or never lives, and removes `weak`
- * references to one, transitively, before `within` closes the plan. A holder acts only if its value once the plan applies
- * names the target, so a reference pointed elsewhere in the same sync point is left alone.
+ * references to one, transitively, before `within` closes the plan. A reference whose type requires components of its
+ * target counts as dangling too while its target, once the plan applies, lacks one of them. A holder acts only if its
+ * value once the plan applies names the target, so a reference pointed elsewhere in the same sync point is left alone.
  */
 export const cascadeReferences = (state: State, queued: readonly Queued[], written: Written, entryOf: EntryOf): void => {
     const { plan, structure, archetypes } = state;
+    const { requiringIds } = structure;
     const despawned: number[] = [];
     for (let entry = 0; entry < plan.count; entry++) if (plan.despawned[entry] === 1) despawned.push(plan.entity[entry]);
+    // Entries a weak removal moved, beyond the plan's own, which may now lack what a reference to them requires.
+    const moved: number[] = [];
+    const initial = requiringIds.length > 0 ? plan.count : 0;
+    const { met } = structure, masked = requiringIds.length <= 32;
+    let checked = 0;
+    let recheck = false;
     const act = (holder: number, component: number): void => {
         const entry = entryOf(holder);
         if (entry < 0 || plan.despawned[entry] === 1) return;
@@ -102,14 +121,38 @@ export const cascadeReferences = (state: State, queued: readonly Queued[], writt
         }
         const to = withoutComponent(state, archetypes[plan.to[entry]], component);
         plan.to[entry] = closureOf(structure, to, (components, shared) => archetypeOf(state, components, shared), archetypes).id;
+        if (requiringIds.length > 0) {
+            moved.push(entry);
+            // A reference written here, checked already, may name this entity, which now holds less.
+            recheck = true;
+        }
     };
-    let checked = 0;
-    for (let next = 0; next < despawned.length || checked < written.length;) {
+    const unmet = (target: number, component: number): boolean => {
+        const archetype = archetypeAfter(state, target);
+        return archetype === undefined || !satisfies(structure, archetype, component);
+    };
+    for (let next = 0, nextMoved = 0; next < despawned.length || checked < written.length || nextMoved < initial + moved.length;) {
         for (; next < despawned.length; next++) {
             const target = despawned[next];
             for (const component of structure.referenceIds) {
                 const lists = structure.holders[component];
                 if (lists === undefined) continue;
+                forEachHolder(lists, target, holder => {
+                    if (finalValue(state, queued, holder, component) === target) act(holder, component);
+                });
+            }
+        }
+        for (; nextMoved < initial + moved.length; nextMoved++) {
+            const entry = nextMoved < initial ? nextMoved : moved[nextMoved - initial];
+            // Holders written here are checked with what's written; those before hold only targets that satisfied them.
+            const from = plan.from[entry], to = plan.to[entry];
+            if (from < 0 || from === to || plan.despawned[entry] === 1) continue;
+            const before = archetypes[from], after = archetypes[to];
+            if (masked && ((met[from] ?? metBy(structure, before)) & ~(met[to] ?? metBy(structure, after))) === 0) continue;
+            const target = plan.entity[entry];
+            for (const component of requiringIds) {
+                const lists = structure.holders[component];
+                if (lists === undefined || satisfies(structure, after, component) || !satisfies(structure, before, component)) continue;
                 forEachHolder(lists, target, holder => {
                     if (finalValue(state, queued, holder, component) === target) act(holder, component);
                 });
@@ -121,7 +164,12 @@ export const cascadeReferences = (state: State, queued: readonly Queued[], writt
             const component = written[checked + 1];
             const target = written[checked + 2];
             // `Entity.none` names no entity, so a reference to it isn't dangling.
-            if (target !== 0 && finalValue(state, queued, holder, component) === target && !aliveAfter(state, target)) act(holder, component);
+            if (target === 0 || finalValue(state, queued, holder, component) !== target) continue;
+            if (structure.requires[component] === undefined ? !aliveAfter(state, target) : unmet(target, component)) act(holder, component);
+        }
+        if (recheck) {
+            recheck = false;
+            checked = 0;
         }
     }
 };

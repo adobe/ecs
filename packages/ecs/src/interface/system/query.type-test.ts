@@ -36,7 +36,7 @@ const aliveRed = Query.and(alive, red);
 export const heal = System.create({ components: { ...alive, optional: [label] } }, row => {
     check<Equal<typeof row[typeof health], number>>();
     check<Equal<typeof row[typeof label], string | undefined>>();
-    check<Equal<typeof row.entity, Entity>>();
+    check<Equal<typeof row.entity, Entity<readonly (typeof health)[]>>>();
     row[health] += 1;
 });
 export const redOnes = System.create({ components: { ...aliveRed, changed: [position] } }, row => {

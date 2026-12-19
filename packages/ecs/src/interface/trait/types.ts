@@ -35,7 +35,8 @@ export interface Traits<N extends Component.Key | Resource.Key> {
         : never;
     /**
      * On an entity-valued component: when its target despawns, `owner` despawns the holder and `weak` removes the
-     * component.
+     * component. Typed `Entity<C>`, it does the same when its target, once a sync point applies, lacks a component of
+     * `C`: written to such a target, or held while its target loses one.
      */
     readonly reference: N extends Component.Key
         ? Components[N] extends { readonly shared: true } ? never : [Component<N>] extends [Entity] ? "owner" | "weak" : never

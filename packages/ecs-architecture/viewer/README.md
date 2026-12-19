@@ -14,7 +14,7 @@ An app's `Architecture.plugin()` in its Vite config shows the map at `/architect
 
 ```json
 "scripts": { "architecture": "ecs-architecture map" },
-"devDependencies": { "@adobe/ecs-architecture": "^0.8.0" }
+"devDependencies": { "@adobe/ecs-architecture": "^0.9.0" }
 ```
 
 That writes `dist/architecture/`: the viewer's built files, `index.html`, `viewer.js`, `viewer.css` and
@@ -47,7 +47,8 @@ alone adds an entry to the history, so Back leaves it; every other change replac
 `@adobe/ecs-architecture`'s `ArchitectureDocument`, format 1: `name`, `links`, whose `source` is the url template
 of links to the source, `{file}` and `{line}` standing for a node's, `root`, the root folder's id, and `nodes`, every node by its id, `<kind>:<where>`. Every node has its `kind`,
 `name`, `parent` (but the root), and where the source declares it: `file`, `line`, `doc`, `source`. Its kinds:
-`folder`; `component` and `resource`, with `type`, `public` and `exported`; `index`, with its `key`, its `query`'s `with` and
+`folder`; `component` and `resource`, with `type`, `public` and `exported`, and a component's `reference` and
+`targets`, what the entities its `Entity<C>` type names hold: the archetypes `C` is and its components; `index`, with its `key`, its `query`'s `with` and
 `not`, `sorted`, `unique` and `exported`; `archetype`, with its components, `members`, in order, the systems
 spawning it, `spawnedBy`, and `exported`; `system`, with `runs`, `query`, `lookups` (each an index, `changed` where it
 watches it), `group`, `inputType`,
@@ -97,7 +98,9 @@ browser tests lay maps out in fonts they bring, Inter and JetBrains Mono, in pla
   defines elements by, the plugins it connects, each by feature and layer, and each event it listens for and the systems it runs.
 - **Links** run at 90 degrees around the boxes: reads blue, writes black, adds green, removes and deletes red, what an index is built from
   reaching it dashed teal, a system looking up an index teal and one watching it, running as its entries change, thick teal, an event
-  reaching a listener dotted orange, a listener running a system dashed orange, and a link a `public` trait doesn't
+  reaching a listener dotted orange, a listener running a system dashed orange, a component whose type names entities
+  by `Entity<C>` reaching the archetype `C` is, or else its components, purple: thick for an owner reference, dashed
+  for a weak one, which the world enforces, dotted for a type alone; and a link a `public` trait doesn't
   allow red and dashed. Everything takes its links in on its left and sends them out on its right: data is written,
   and deleted, on the left and read on the right; an index is built on the left and looked up on the right; a system reads, and is run, on the left, and writes on the right; an event leaves on the right;
   a listener hears its event on the left and runs its systems on the right. A link leaves going right and arrives going

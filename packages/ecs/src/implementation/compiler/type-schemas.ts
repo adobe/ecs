@@ -561,6 +561,7 @@ export const createConverter = (host: TypeHost, root: string) => {
         }
         const found = await typeNamed(path, module);
         const [argument] = parameters;
+        if (found !== null && intrinsic(found) === "entity" && parameters.length === 1) return { type: "integer", format: "entity" };
         if (found !== null && intrinsic(found) === "schema" && parameters.length === 1 && argument !== undefined) {
             const schema = await valueOfType(argument, module, new Set());
             if (!isSchema(schema)) return fail(module, argument, "Schema.Type takes a schema");
@@ -570,7 +571,7 @@ export const createConverter = (host: TypeHost, root: string) => {
             const name = alias?.type === "TSTypeAliasDeclaration" ? alias.id.name : "its alias";
             return fail(module, argument, `a schema holds no default: give ${name} a namespace with one, \`const ${alias?.type === "TSTypeAliasDeclaration" ? name : "T"} = { default: ... }\``);
         }
-        return fail(module, type, `${use === "input" ? "input" : "declared"} type ${path.join(".")} takes type arguments, which ${words(use).a} doesn't, except Schema.Type`);
+        return fail(module, type, `${use === "input" ? "input" : "declared"} type ${path.join(".")} takes type arguments, which ${words(use).a} doesn't, except Schema.Type and Entity`);
     };
 
     /** The value a literal type writes, as `Schema.Type`'s argument does: literals, tuples, object types, `typeof` a constant. */
@@ -713,7 +714,7 @@ export const createConverter = (host: TypeHost, root: string) => {
         return await freshOf(found.declaration.typeAnnotation, found.module, seen);
     };
 
-    return { convert, freshOf, read, site, fail, typeNamed, constantNamed, returnTypeNamed, valueOfType };
+    return { convert, freshOf, read, site, fail, typeNamed, constantNamed, returnTypeNamed, valueOfType, intrinsic };
 };
 
 /** A name and the properties read from it, `Entity.none` as `["Entity", "none"]`; null for any other expression. */

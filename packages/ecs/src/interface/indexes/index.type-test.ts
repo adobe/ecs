@@ -119,7 +119,7 @@ export const applyDelta = System.create({
     lookup: { known: { index: byServerId } },
 }, ({ lookup, commands }, input: { readonly id: number; readonly hp: number }) => {
     const known = lookup.known(input.id);
-    check<Equal<typeof known, ({ readonly entity: Entity } & { readonly [serverId]: number; readonly [health]: number }) | null>>();
+    check<Equal<typeof known, ({ readonly entity: Entity<readonly (typeof serverId | typeof health)[]> } & { readonly [serverId]: number; readonly [health]: number }) | null>>();
     if (known === null) commands.spawn([serverId, health])({ [serverId]: input.id, [health]: input.hp });
     else commands.add(known.entity, health, known[health] + input.hp);
 });
@@ -142,7 +142,7 @@ export const cue = System.create({
 // A unique sorted lookup gives a row by a whole key of plain values, and rows by anything else.
 System.create({ lookup: { names: { index: named } } }, ({ lookup }) => {
     const one = lookup.names("a", 1);
-    check<Equal<typeof one, ({ readonly entity: Entity } & { readonly [label]: string; readonly [serverId]: number }) | null>>();
+    check<Equal<typeof one, ({ readonly entity: Entity<readonly (typeof label | typeof serverId)[]> } & { readonly [label]: string; readonly [serverId]: number }) | null>>();
     const some = lookup.names("a", { ">": 1 });
     check<Equal<typeof some.length, number>>();
     const all = lookup.names();
@@ -156,7 +156,7 @@ export const census = System.create({
     const rows = lookup.living();
     check<Equal<typeof rows.length, number>>();
     check<Equal<typeof rows.changed, boolean>>();
-    check<Equal<ReturnType<typeof rows.at>, { readonly entity: Entity } & { readonly [health]: number }>>();
+    check<Equal<ReturnType<typeof rows.at>, { readonly entity: Entity<readonly (typeof health)[]> } & { readonly [health]: number }>>();
     void lookup.all().at(0).entity;
     void lookup.ordered().at(0)[start];
     // @ts-expect-error a lookup without a key takes none

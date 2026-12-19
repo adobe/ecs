@@ -76,6 +76,9 @@ describe("registering a component", () => {
         expect(() => register(badReference, { type: { type: "number" }, reference: "weak" })).toThrow("a reference's type is Entity.schema");
         expect(declarationOf(badReference)).toBe(undefined);
         expect(kindOf(badReference)).toBe(undefined);
+        expect(() => register(Symbol("typesComponentTest/requiresPlain"), { type: { type: "integer", format: "entity" }, requires: [count] })).toThrow("only a reference requires components of its target");
+        expect(() => register(Symbol("typesComponentTest/requiresNames"), { type: { type: "integer", format: "entity" }, reference: "weak", requires: ["count"] })).toThrow("requires lists component keys");
+        expect(() => register(Symbol("typesComponentTest/requiresKeys"), { type: { type: "integer", format: "entity" }, reference: "weak", requires: [count] })).not.toThrow();
     });
     it("accepts public, meta the world ignores", () => {
         expect(() => register(Symbol("typesComponentTest/readable"), { type: { type: "number" }, public: "read" })).not.toThrow();

@@ -20,10 +20,11 @@ export const neighboursOf = (nodes: readonly MapNode[]): ReadonlyMap<string, rea
     return new Map([...found].map(([id, set]) => [id, [...set]]));
 };
 
-/** The ids a node refers to: what an index is keyed by and matches, an archetype's components, its operations and the systems spawning it, what a system uses, the indexes it looks up and its group's members, what an element extends, what a connect defines and connects, an elements constant's elements, and a listener's events and systems. */
+/** The ids a node refers to: what an index is keyed by and matches, what a component's entities hold, an archetype's components, its operations and the systems spawning it, what a system uses, the indexes it looks up and its group's members, what an element extends, what a connect defines and connects, an elements constant's elements, and a listener's events and systems. */
 const referencesOf = (each: MapNode): readonly string[] => [
     ...each.kind === "index" ? [...each.key ?? [], ...each.query?.with ?? [], ...each.query?.not ?? []] : [],
     ...each.members ?? [], ...each.operations ?? [], ...each.spawnedBy ?? [],
+    ...each.targets?.archetypes ?? [], ...each.targets?.components ?? [],
     ...(each.lookups ?? []).map(lookup => lookup.index),
     ...each.group ?? [], ...each.reads ?? [], ...each.writes ?? [], ...each.adds ?? [], ...each.removes ?? [], ...each.deletes ?? [],
     ...each.extends === undefined ? [] : [each.extends],

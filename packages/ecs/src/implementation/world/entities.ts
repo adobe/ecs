@@ -18,6 +18,12 @@ export const generationOf = (entity: number): number => Math.floor(entity / gene
 export const asEntity = (id: number): Entity => id as Entity;
 
 /**
+ * An entity a spawner just made: of the archetype its spawn's list names, which only the caller's types know, so it
+ * fits any `Entity<C>`.
+ */
+export type SpawnedEntity = Entity<any>;
+
+/**
  * Words of an entity index's record in the entity table: the archetype it lives in, -1 for an index that isn't alive,
  * its row there and its generation, so one read of a record finds all three.
  */

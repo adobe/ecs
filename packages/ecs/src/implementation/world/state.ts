@@ -539,6 +539,11 @@ export const idOf = (state: State, key: Key): number => {
     if (kindOf(key) === "resource") state.resources.add(id);
     state.activation.met = true;
     if (state.claimed) claimComponent(state, id);
+    const { requires } = declaration;
+    if (structure.references[id] !== 0 && Array.isArray(requires)) {
+        structure.requires[id] = requires.flatMap((component: unknown) => typeof component === "symbol" ? [idOf(state, component)] : []);
+        structure.requiringIds.push(id);
+    }
     return id;
 };
 

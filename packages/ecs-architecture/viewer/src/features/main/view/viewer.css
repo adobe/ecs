@@ -140,6 +140,10 @@ svg.links .hot.watch .line { stroke-width: 4; }
 svg.links .event, svg.links .runs { stroke: #d08a2c; }
 svg.links .event .line { stroke-dasharray: 2 3; --dash: 5; }
 svg.links .runs .line { stroke-dasharray: 6 3; --dash: 9; }
+svg.links .owner, svg.links .weak, svg.links .target { stroke: #8a4fc7; }
+svg.links .owner .line { stroke-width: 2; }
+svg.links .weak .line { stroke-dasharray: 6 3; --dash: 9; }
+svg.links .target .line { stroke-dasharray: 1 3; --dash: 4; stroke-linecap: round; }
 svg.links .violation .line { stroke: #c62828; stroke-dasharray: 5 3; --dash: 8; opacity: 1; }
 svg.links.front .hit { display: none; }
 svg.links.ports circle { fill: #fff; stroke-width: 1.5; stroke: currentColor; pointer-events: all; cursor: pointer; }

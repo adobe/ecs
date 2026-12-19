@@ -282,6 +282,27 @@ type Named = ReadonlyMap<unique symbol, string>;`, files)).toEqual([
             `declare$(callback, "resource", {});`,
         ]);
     });
+    test("records what a reference's Entity<C> requires of its target: an archetype's list or a tuple of keys, after them", async () => {
+        expect(await registrations(`${keys("transform", "health", "parent", "target", "children")}const Node = [transform, health] as const;
+declare module "@adobe/ecs" {
+    interface Components {
+        [transform]: { type: number };
+        [health]: { type: number };
+        [parent]: { type: Entity<typeof Node>; reference: "owner" };
+        [target]: { type: Entity<readonly [typeof health]>; reference: "weak" };
+        [children]: { type: readonly Entity<typeof Node>[] };
+    }
+}`)).toEqual([
+            `declare$(transform, "component", { type: {"type":"number"} });`,
+            `declare$(health, "component", { type: {"type":"number"} });`,
+            `declare$(target, "component", { type: {"type":"integer","format":"entity"}, reference: "weak", requires: [health] });`,
+            `declare$(children, "component", { type: {"type":"array","items":{"type":"integer","format":"entity"}} });`,
+            `declare$(parent, "component", { type: {"type":"integer","format":"entity"}, reference: "owner", requires: Node });`,
+        ]);
+        expect(await registrations(`${keys("parent")}declare module "@adobe/ecs" {
+    interface Components { [parent]: { type: Entity<number[]>; reference: "owner" } }
+}`)).toMatch("parent's target, Entity's argument, is `typeof` an archetype's list, or a tuple of `typeof` component keys");
+    });
     test("gives traits as declared, a trait of your own by its key, and registers traits `Traits` declares", async () => {
         expect(await registrations(`${keys("instanced", "host", "outline", "owner", "total")}declare module "@adobe/ecs" {
     interface Traits<N> { readonly [instanced]: true }

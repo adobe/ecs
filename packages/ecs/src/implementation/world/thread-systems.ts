@@ -16,7 +16,7 @@ import {
     startSegment, type Encoder, type Extent, type Slots,
 } from './command-ring.js';
 import { addCommand, despawnCommand, removeCommand } from './buffer.js';
-import { createBlock, endBlock, entityArchetype, entityRow, locate, reserveFrom, type Block } from './entities.js';
+import { createBlock, endBlock, entityArchetype, entityRow, locate, reserveFrom, type Block, type SpawnedEntity } from './entities.js';
 import { inputFor } from './input.js';
 import { protocolName, type ToWorld } from './joining.js';
 import { ownTag } from './move-log.js';
@@ -139,8 +139,8 @@ export const createThreadSystems = (host: ThreadSystemsHost) => {
     const batches = new Map<string, SpawnBatch>();
     const usedBatches: SpawnBatch[] = [];
     /** Spawners by list, and by the numbers of a list's components in its order, for lists made again each call. */
-    const spawners = new WeakMap<readonly unknown[], (values?: object) => Entity>();
-    const spawnersByNumbers = new Map<string, (values?: object) => Entity>();
+    const spawners = new WeakMap<readonly unknown[], (values?: object) => SpawnedEntity>();
+    const spawnersByNumbers = new Map<string, (values?: object) => SpawnedEntity>();
 
     /** A key a command names: checked as the world's commands check it, numbered by the world's number or this thread's. */
     const commandKeyOf = (key: unknown): CommandKey => {
@@ -204,7 +204,7 @@ export const createThreadSystems = (host: ThreadSystemsHost) => {
     };
 
     /** Spawns this thread stages of a list's components, into a batch per set, reserving entities in blocks. */
-    const spawnerOf = (list: readonly unknown[]): ((values?: object) => Entity) => {
+    const spawnerOf = (list: readonly unknown[]): ((values?: object) => SpawnedEntity) => {
         const known = spawners.get(list);
         if (known !== undefined) return known;
         const listed = list.map(givenKeyOf);
@@ -250,8 +250,8 @@ export const createThreadSystems = (host: ThreadSystemsHost) => {
      * and one constants object, found by its identity here, reading each component's value from the constants or else
      * from what each spawn gives, and failing its system for one given in both.
      */
-    const presetSpawners = new WeakMap<(values?: object) => Entity, WeakMap<object, (values?: object) => Entity>>();
-    const presetSpawnerOf = (list: readonly unknown[], preset: object): ((values?: object) => Entity) => {
+    const presetSpawners = new WeakMap<(values?: object) => SpawnedEntity, WeakMap<object, (values?: object) => SpawnedEntity>>();
+    const presetSpawnerOf = (list: readonly unknown[], preset: object): ((values?: object) => SpawnedEntity) => {
         const spawn = spawnerOf(list);
         let byPreset = presetSpawners.get(spawn);
         if (byPreset === undefined) presetSpawners.set(spawn, byPreset = new WeakMap());

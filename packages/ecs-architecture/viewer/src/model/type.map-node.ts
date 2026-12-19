@@ -24,6 +24,12 @@ export type MapNode = {
     readonly expanded?: string;
     /** What other modules may do with a component or resource, by its `public` trait. */
     readonly public?: boolean | "read" | "write";
+    /**
+     * A component's `reference` trait, and what the entities its type names hold, by `Entity<C>`: the archetypes `C`
+     * is, and its components.
+     */
+    readonly reference?: "owner" | "weak";
+    readonly targets?: { readonly archetypes: readonly string[]; readonly components: readonly string[] };
     /** Whether a component's, resource's index's or archetype's module exports it from its public files. */
     readonly exported?: boolean;
     /** An index's: the components it's keyed by, in order, and whether it's sorted and unique. */

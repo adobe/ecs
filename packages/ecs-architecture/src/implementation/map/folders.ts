@@ -12,7 +12,7 @@ import { indexesOf } from './indexes.js';
 import { archetypesOf } from './archetypes.js';
 import { typeSpaceOf } from './typespaces.js';
 import type { ESTree } from 'vite';
-import { bindingOrigin } from '../check/systems.js';
+import { bindingOrigin, chainOrigin } from '../check/systems.js';
 import { docOf, exportedVariables, lineOf, statementOf, textOf } from '../syntax.js';
 import { basename, dirname } from '../path.js';
 
@@ -33,6 +33,16 @@ export type Declaration = {
     /** The file declaring it, by its path in the source folder, and the line it starts on there. */
     readonly file: string;
     readonly line: number;
+    /** Its `reference` trait: what its target despawning does to its holder. */
+    readonly reference?: 'owner' | 'weak';
+    /**
+     * What the `Entity<C>` types in its type say their entities hold, as written: `typeof` lists, by the names each
+     * reads, and `typeof` component keys of tuples.
+     */
+    readonly targets?: { readonly lists: readonly (readonly string[])[]; readonly keys: readonly (readonly string[])[] };
+    /** Those targets resolved: the lists by `file#name`, and every component they name, by `file#name`. */
+    readonly targetLists?: readonly string[];
+    readonly targetKeys?: readonly string[];
 };
 
 /** A field of an object type: a system's input's or an event's detail's, by its type as written, without `readonly`, and where it's declared. */
@@ -230,6 +240,15 @@ export type Folder = {
 export const foldersOf = async (files: Readonly<Record<string, string>>, name: string, config?: Config, accessOf?: AccessOf): Promise<Folder> => {
     const graph = analyze(files, settingsOf(config), await loadParser());
     const keysOf = keysIn(graph);
+    /** A declaration with its targets resolved: each list it names by `file#name`, and the components they hold. */
+    const resolved = (declaration: Declaration): Declaration => {
+        const { targets } = declaration;
+        if (targets === undefined) return declaration;
+        const named = keysOf(declaration.file);
+        const targetLists = targets.lists.flatMap(list => { const origin = chainOrigin(graph, declaration.file, list); return origin === undefined ? [] : [`${origin.file}#${origin.name}`]; });
+        const targetKeys = named([...targets.lists, ...targets.keys].map(chain => chain.join('.')));
+        return { ...declaration, targetLists, targetKeys };
+    };
     const held = new Set<string>(['.']);
     for (const module of graph.components) for (let dir = module; dir !== '.'; dir = dirname(dir)) held.add(dir);
     const childrenOf = new Map<string, string[]>();
@@ -351,7 +370,7 @@ export const foldersOf = async (files: Readonly<Record<string, string>>, name: s
         const plugins = module ? graph.rootFiles(path).flatMap(file => pluginsIn(file, setsOf)) : [];
         const inPlugins = new Set(plugins.flatMap(plugin => plugin.systems.map(system => `${system.file}#${system.name}`)));
         const files = module ? graph.rootFiles(path) : [];
-        const declarations = files.flatMap(file => declarationsOf(graph.moduleOf(file), file));
+        const declarations = files.flatMap(file => declarationsOf(graph.moduleOf(file), file).map(resolved));
         const indexes = files.flatMap(file => indexesOf(graph, file));
         const archetypes = files.flatMap(file => archetypesOf(graph, file));
         const systems = files.flatMap(file => systemsOf(graph, file, accessOf, keysOf(file), setsOf))
@@ -386,6 +405,7 @@ export const foldersOf = async (files: Readonly<Record<string, string>>, name: s
         for (const declaration of folder.declarations) exported.add(`${declaration.file}#${declaration.name}`);
         folder.indexes.forEach(useIndex);
         for (const archetype of folder.archetypes) for (const key of archetype.members) used.add(key);
+        for (const declaration of folder.declarations) for (const key of declaration.targetKeys ?? []) used.add(key);
         folder.systems.forEach(useSystem);
         for (const plugin of folder.plugins) plugin.systems.forEach(useSystem);
         folder.folders.forEach(gather);
@@ -397,7 +417,7 @@ export const foldersOf = async (files: Readonly<Record<string, string>>, name: s
         const module = graph.componentOf(file);
         if (module === undefined || !graph.tsPaths.includes(file)) continue;
         const found = declarationsOf(graph.moduleOf(file), file, true).filter(declaration => used.has(`${file}#${declaration.name}`) && !exported.has(`${file}#${declaration.name}`));
-        unexported.set(module, [...unexported.get(module) ?? [], ...found.map(declaration => ({ ...declaration, exported: false }))]);
+        unexported.set(module, [...unexported.get(module) ?? [], ...found.map(declaration => ({ ...resolved(declaration), exported: false }))]);
     }
     const withUnexported = (folder: Folder): Folder => ({
         ...folder, declarations: [...folder.declarations, ...unexported.get(folder.path) ?? []], folders: folder.folders.map(withUnexported),

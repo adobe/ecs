@@ -383,6 +383,30 @@ describe('architectureOf', () => {
         expect(factsOf(document, size)).toMatchObject({ parent: 'folder:model', exported: false });
     });
 
+    it('lists what an entity-typed component\'s Entity<C> says its target holds: archetypes and components, and its reference trait', async () => {
+        const typeSpace = "import type { Archetype } from '@adobe/ecs';\nimport type { components } from './components.js';\nexport type Node = Archetype.Row<typeof components>;\nexport * as Node from './index.js';\n";
+        const document = await architectureOf({
+            'model/index.ts': "export * from './component.size.js';\nexport * from './component.parent.js';\nexport * from './component.watch.js';\nexport * from './component.children.js';\nexport * from './component.owner.js';\nexport * from './node/node.js';\n",
+            'model/component.size.ts': component('size', 'number'),
+            'model/node/node.ts': typeSpace,
+            'model/node/index.ts': "export * from './components.js';\n",
+            'model/node/components.ts': "import { size } from '../component.size.js';\nexport const components = [size] as const;\n",
+            'model/component.parent.ts': "import type { Entity } from '@adobe/ecs';\nimport type { Node } from './node/node.js';\nexport const parent = Symbol();\ndeclare module '@adobe/ecs' {\n    interface Components {\n        [parent]: { type: Entity<typeof Node.components>; reference: \"owner\" };\n    }\n}\n",
+            'model/component.watch.ts': "import type { Entity } from '@adobe/ecs';\nimport type { size } from './component.size.js';\nexport const watch = Symbol();\ndeclare module '@adobe/ecs' {\n    interface Components {\n        [watch]: { type: Entity<[typeof size]>; reference: 'weak' };\n    }\n}\n",
+            'model/component.children.ts': "import type { Entity } from '@adobe/ecs';\nimport type { Node } from './node/node.js';\nexport const children = Symbol();\ndeclare module '@adobe/ecs' {\n    interface Components {\n        [children]: { type: readonly Entity<typeof Node.components>[] };\n    }\n}\n",
+            'model/component.owner.ts': "import type { Entity } from '@adobe/ecs';\nexport const owner = Symbol();\ndeclare module '@adobe/ecs' {\n    interface Components {\n        [owner]: { type: Entity; reference: 'weak' };\n    }\n}\n",
+        }, 'app');
+        const size = 'component:model/component.size.ts#size', node = 'archetype:model/node/components.ts#components';
+        expect(factsOf(document, 'component:model/component.parent.ts#parent')).toMatchObject({ reference: 'owner', targets: { archetypes: [node], components: [size] } });
+        expect(factsOf(document, 'component:model/component.watch.ts#watch')).toMatchObject({ reference: 'weak', targets: { archetypes: [], components: [size] } });
+        const children = factsOf(document, 'component:model/component.children.ts#children');
+        expect(children).toMatchObject({ targets: { archetypes: [node], components: [size] } });
+        expect(children).not.toHaveProperty('reference');
+        const owner = factsOf(document, 'component:model/component.owner.ts#owner');
+        expect(owner).toMatchObject({ reference: 'weak' });
+        expect(owner).not.toHaveProperty('targets');
+    });
+
     it('lists a TypeSpace that is no archetype by its type and its public functions, constants and types, but not what is shown as another kind', async () => {
         const document = await architectureOf({
             'model/index.ts': "export * from './component.size.js';\nexport * from './span/span.js';\n",
