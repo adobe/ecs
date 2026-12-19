@@ -1,7 +1,7 @@
 // © 2026 Adobe. MIT License. See /LICENSE for details.
 import { nextRandom } from "./function.next-random.js";
-import type { RandomStep } from "./internal/type.random-step.js";
-import type { Random } from "./internal/type.random.js";
+import type { RandomStep } from "./internal/random-step/random-step.js";
+import type { Random } from "./internal/random/random.js";
 
 /** `random_xoshiro128::range`: the next output, from `low` to `high` inclusive. */
 export const randomRange = (state: Random, low: number, high: number): RandomStep => {

@@ -1,5 +1,5 @@
 // © 2026 Adobe. MIT License. See /LICENSE for details.
-import type { ModelLook } from "./internal/type.model-look.js";
+import type { ModelLook } from "./internal/model-look/model-look.js";
 
 /**
  * Draws a model on a 2D canvas, filling it, as an isometric view turned `angle` radians about its up axis: each cube's

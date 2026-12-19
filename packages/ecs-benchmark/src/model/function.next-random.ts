@@ -1,6 +1,6 @@
 // © 2026 Adobe. MIT License. See /LICENSE for details.
-import type { RandomStep } from "./internal/type.random-step.js";
-import type { Random } from "./internal/type.random.js";
+import type { RandomStep } from "./internal/random-step/random-step.js";
+import type { Random } from "./internal/random/random.js";
 
 /** `random_xoshiro128::next`: xoshiro128** 1.1, in unsigned 32-bit words. */
 export const nextRandom = (state: Random): RandomStep => {

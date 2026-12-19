@@ -11,7 +11,7 @@ import { renderRows } from "./features/todos/view/plugin/system.render-rows.js";
 import { Todo } from "./features/todos/model/index.js";
 import { todosOf } from "./test/todos/model/index.js";
 import { createApp } from "./features/main/view/function.create-app.js";
-import type { App } from "./features/main/view/function.create-app/type.app.js";
+import type { App } from "./features/main/view/function.create-app/app/app.js";
 
 /**
  * Where a run's fixed cost goes in Chromium: runs timed one at a time and back to back, in a world gaining the app's

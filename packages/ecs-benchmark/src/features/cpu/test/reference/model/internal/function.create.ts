@@ -1,7 +1,7 @@
 // © 2026 Adobe. MIT License. See /LICENSE for details.
 import { generator } from "../function.generator.js";
 import { next } from "../function.next.js";
-import type { Reference } from "../type.reference.js";
+import type { Reference } from "../reference/reference.js";
 
 /** `EntityFactory::create`. */
 export const create = (): Reference => ({ position: { x: 0, y: 0 }, velocity: { x: 1, y: 1 }, data: newData() });

@@ -10,19 +10,19 @@ import { createRouter } from "./system.draw-links/function.create-router.js";
 import { exitOf } from "./system.draw-links/function.exit-of.js";
 import { lanesOf } from "./system.draw-links/function.lanes-of.js";
 import { shownOf } from "./system.draw-links/function.shown-of.js";
-import type { BoundaryPort as BoundaryPortOf } from "./system.draw-links/type.boundary-port.js";
-import type { Box } from "./system.draw-links/type.box.js";
+import type { BoundaryPort as BoundaryPortOf } from "./system.draw-links/boundary-port/boundary-port.js";
+import type { Box } from "./system.draw-links/box/box.js";
 import { segmentsOf } from "./system.draw-links/function.segments-of.js";
-import type { LayoutBox } from "./system.draw-links/type.layout-box.js";
-import type { LayoutEnd } from "./system.draw-links/type.layout-end.js";
-import type { Point } from "./system.draw-links/type.point.js";
-import type { Router } from "./system.draw-links/type.router.js";
-import type { Wall } from "./system.draw-links/type.wall.js";
+import type { LayoutBox } from "./system.draw-links/layout-box/layout-box.js";
+import type { LayoutEnd } from "./system.draw-links/layout-end/layout-end.js";
+import type { Point } from "./system.draw-links/point/point.js";
+import type { Router } from "./system.draw-links/router/router.js";
+import type { Wall } from "./system.draw-links/wall/wall.js";
 import { wallOf } from "./system.draw-links/function.wall-of.js";
 import { trackLinks } from "./system.draw-links/function.track-links.js";
 import { unwiden } from "./system.draw-links/function.unwiden.js";
 import { widen } from "./system.draw-links/function.widen.js";
-import type { Outline } from "./system.draw-links/type.outline.js";
+import type { Outline } from "./system.draw-links/outline/outline.js";
 
 /**
  * Draws the links between the map's places, at 90 degrees around its boxes, as it's drawn and as its layout changes:
@@ -91,6 +91,8 @@ export const drawLinks: System = System.create({
             // border only into or out of its heading, which shows what it hides.
             if ((folder.parentElement?.closest("details.module") ?? null) !== null) {
                 if (!folder.open) obstacles.push(ownedBy(boxOf(folder.firstElementChild ?? folder), folder));
+                // An open group inside it, `internal/` holding TypeSpaces, has a dashed border too.
+                else if (folder.variant !== "module") borders.push(ownedBy(boxOf(folder.firstElementChild ?? folder), folder));
                 continue;
             }
             if (folder.variant !== "module") {

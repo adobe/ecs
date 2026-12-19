@@ -4,7 +4,7 @@ import { playerType } from "./constant.player-type.js";
 import { heroMonsterValues } from "./function.hero-monster-values.js";
 import { playerSeed } from "./function.player-seed.js";
 import { seedRandom } from "./function.seed-random.js";
-import type { HeroMonsterValues } from "./internal/type.hero-monster-values.js";
+import type { HeroMonsterValues } from "./internal/hero-monster-values/hero-monster-values.js";
 
 /**
  * `createEntitiesWithMixedComponents`'s loop over `count` entities, through a lane's spawners: it removes components

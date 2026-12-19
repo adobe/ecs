@@ -4,7 +4,7 @@ import type { MapFolder } from "../../../elements/index.js";
 import { expandableOf, outsideOf, subtreeOf } from "../../../model/index.js";
 import { drawFolders } from "./function.draw-folders.js";
 import { drawOutside } from "./function.draw-outside.js";
-import type { Drawing } from "./type.drawing.js";
+import type { Drawing } from "./drawing/drawing.js";
 
 /**
  * The map of `nodes`, in the document's order: the folders the root holds, or, given `focus`, that folder alone, with

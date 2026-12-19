@@ -4,4 +4,4 @@ export * from "./system.add-reference.js";
 export * from "./system.load-document.js";
 export * from "./system.name-document.js";
 export * from "./system.serialize-document.js";
-export * from "./type.voxel-file.js";
+export * from "./voxel-file/voxel-file.js";

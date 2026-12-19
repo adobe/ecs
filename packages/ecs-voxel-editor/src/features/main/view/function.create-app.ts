@@ -27,7 +27,7 @@ import * as ThumbnailsView from "../../thumbnails/view/index.js";
 import { newDocument } from "../../voxels/model/index.js";
 import { surface } from "../../../ports/index.js";
 import { root } from "../../../view/index.js";
-import type { App } from "./function.create-app/type.app.js";
+import type { App } from "./function.create-app/app/app.js";
 
 /**
  * Starts the editor on the page within `element`, whose `canvas.scene` the scene is drawn on with WebGPU: a new document

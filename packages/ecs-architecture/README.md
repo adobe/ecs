@@ -78,8 +78,8 @@ file; a component's `reference` trait, and, where its type names entities by `En
 or named list standing for its own; its `typeSpace`, the TypeSpace's folder, its `type`, the TypeSpace's type as its file
 writes it, `Archetype.Row<typeof components>`, and its `operations`, the systems and
 indexes the TypeSpace declares; the systems spawning entities with it, `spawn(Todo.components)` or
-`spawn([...Todo.components, extra])`, its `spawnedBy`; and `exported`), `type` (a TypeSpace that is no archetype: its `typeSpace` folder, its `type` as its
-file writes it, and its `members`), `member` (a function, constant or type a TypeSpace makes public, with what it
+`spawn([...Todo.components, extra])`, its `spawnedBy`; and `exported`), `type` (a type a module exports: a TypeSpace that is no archetype, with its `typeSpace` folder, its `type` as its
+file writes it, and its `members`, or a type in a file of a module that is no TypeSpace, with its `type` and no members), `member` (a function, constant or type a TypeSpace makes public, with what it
 `declares` and its `type`: a function's signature, a constant's type, a type's definition), `system` (with the
 indexes its `lookups` look up, each `changed` where it watches them, and, where the build compiles it, `compiled`:
 `{ runsOn, js?, wasm?, wgsl? }`, what runs it by default in the build's words, and its JS kernel, its WASM kernel as WAT
@@ -115,6 +115,14 @@ holds the standard's:
 `kinds` sets what a public declaration's file may be named by, after any modifiers of the app's own; `headless` the
 layers that run headless, and `banned` the modules a layer may not import. `agents` is the folder the agent rules go in, for an app in
 a repository copied into another.
+
+## Upgrading to 0.10.0
+
+A type with operations is a TypeSpace ([standard.md](standard.md#typespaces)): run `check`, and for each
+`type-outside-typespace`, say `type.map-node.ts` exporting `MapNode`, move the file to `map-node/map-node.ts`, add
+`export * as MapNode from "./index.js";` to it and an empty `map-node/index.ts`, and import it from
+`./map-node/map-node.js` where `./type.map-node.js` was, the layer's `index.ts` included. Then run
+`ecs-architecture agents`.
 
 ## Upgrading to 0.8.0
 

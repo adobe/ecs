@@ -1,8 +1,8 @@
 // © 2026 Adobe. MIT License. See /LICENSE for details.
 import { MapBox, MapFolder } from "../../../../map/elements/index.js";
-import type { Corridor } from "./type.corridor.js";
-import type { Face } from "./type.face.js";
-import type { Outline } from "./type.outline.js";
+import type { Corridor } from "./corridor/corridor.js";
+import type { Face } from "./face/face.js";
+import type { Outline } from "./outline/outline.js";
 
 /**
  * Widens each gap too narrow for its corridor's tracks by as much as they need, in whole pixels, `wideningTargetOf`;

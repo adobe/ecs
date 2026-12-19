@@ -3,7 +3,7 @@ import { type Entity, Mat4x4, System } from "@adobe/ecs";
 import { baseColor, layer, Material, materialsRevision } from "../../../materials/model/index.js";
 import { Instance, lookupsOf, material, model, Model, modelName, paint, paintedFaces, placements, position, scale, size, Voxel } from "../../../voxels/model/index.js";
 import { modelLooks } from "../resource.model-looks.js";
-import type { ModelLook } from "../internal/type.model-look.js";
+import type { ModelLook } from "../internal/model-look/model-look.js";
 
 /**
  * Gathers how each model looks, its own voxels and its instances' in its voxels, in their materials' colors, or in

@@ -1,5 +1,5 @@
 // © 2026 Adobe. MIT License. See /LICENSE for details.
-import type { PaletteSection } from "./type.palette-section.js";
+import type { PaletteSection } from "./palette-section/palette-section.js";
 
 /**
  * `<palette-panel>`: what to fill with, in `sections`, each item a material's swatch or a model's thumbnail, drawn by its

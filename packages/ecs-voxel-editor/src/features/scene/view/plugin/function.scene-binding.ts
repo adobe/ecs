@@ -1,6 +1,6 @@
 // © 2026 Adobe. MIT License. See /LICENSE for details.
 import { Cache } from "@adobe/ecs-gpu";
-import type { DrawList } from "./type.draw-list.js";
+import type { DrawList } from "./draw-list/draw-list.js";
 
 /**
  * The scene's bind groups on `device`, written from the `scene`, `drawList` and `materialTable` resources as they

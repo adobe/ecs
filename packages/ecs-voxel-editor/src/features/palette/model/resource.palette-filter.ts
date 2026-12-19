@@ -1,5 +1,5 @@
 // © 2026 Adobe. MIT License. See /LICENSE for details.
-import type { PaletteFilter } from "./type.palette-filter.js";
+import type { PaletteFilter } from "./palette-filter/palette-filter.js";
 
 /** What the palette shows. */
 export const paletteFilter = Symbol();

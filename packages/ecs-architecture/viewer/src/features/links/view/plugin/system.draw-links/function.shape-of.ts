@@ -1,7 +1,7 @@
 // © 2026 Adobe. MIT License. See /LICENSE for details.
-import type { Point } from "./type.point.js";
-import type { Stretch } from "./type.stretch.js";
-import type { Shape } from "./type.shape.js";
+import type { Point } from "./point/point.js";
+import type { Stretch } from "./stretch/stretch.js";
+import type { Shape } from "./shape/shape.js";
 
 /** A link's runs across and down, and its bounds. */
 export const shapeOf = (points: readonly Point[]): Shape => {

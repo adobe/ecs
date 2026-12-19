@@ -3,8 +3,8 @@ import type { Entity, Mat4x4, Vec3 } from "@adobe/ecs";
 import { type Camera, rayThrough } from "../../../camera/model/index.js";
 import { castRay, rayInto } from "../../../voxels/model/index.js";
 import { filledIn } from "./function.filled-in.js";
-import type { Pointer } from "./type.pointer.js";
-import type { Face } from "./type.face.js";
+import type { Pointer } from "./pointer/pointer.js";
+import type { Face } from "./face/face.js";
 
 /**
  * Picking in the model being edited: the ray through the pointer in its voxels, which cells are filled, and the face the

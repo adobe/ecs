@@ -1,7 +1,7 @@
 // © 2026 Adobe. MIT License. See /LICENSE for details.
 import { margin } from "./constant.margin.js";
-import type { Box } from "./type.box.js";
-import type { Wall } from "./type.wall.js";
+import type { Box } from "./box/box.js";
+import type { Wall } from "./wall/wall.js";
 
 /**
  * The wall of a module with `border`, holding `content`, its heading's bottom at `heading`: its midlines halfway

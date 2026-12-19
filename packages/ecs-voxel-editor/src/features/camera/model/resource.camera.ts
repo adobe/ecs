@@ -1,5 +1,5 @@
 // © 2026 Adobe. MIT License. See /LICENSE for details.
-import type { Camera } from "./type.camera.js";
+import type { Camera } from "./camera/camera.js";
 
 /** The camera the scene is seen through: at first turned 0.6 radians about `y` and raised 0.5 above the horizon. */
 export const camera = Symbol();

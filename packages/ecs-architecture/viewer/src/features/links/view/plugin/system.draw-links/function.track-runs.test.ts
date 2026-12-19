@@ -4,7 +4,7 @@ import { margin } from "./constant.margin.js";
 import { facesOf } from "./function.faces-of.js";
 import { runsOf } from "./function.runs-of.js";
 import { trackRuns } from "./function.track-runs.js";
-import type { Point } from "./type.point.js";
+import type { Point } from "./point/point.js";
 
 /** A link from `from` right to `x`, down or up to `to`'s height, and right to `to`. */
 const zOf = (from: Point, x: number, to: Point): Point[] => [from, { x, y: from.y }, { x, y: to.y }, to];

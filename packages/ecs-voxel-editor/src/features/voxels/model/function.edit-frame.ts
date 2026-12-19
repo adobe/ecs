@@ -2,8 +2,8 @@
 import { type Entity, Mat4x4, type Vec3 } from "@adobe/ecs";
 import { chainOf } from "./function.chain-of.js";
 import { instanceMatrix } from "./function.instance-matrix.js";
-import type { Editing } from "./type.editing.js";
-import type { Lookups } from "./type.lookups.js";
+import type { Editing } from "./editing/editing.js";
+import type { Lookups } from "./lookups/lookups.js";
 
 /**
  * The model being edited, its size and voxels' scale, and the matrix taking its voxels to the world, from its root down

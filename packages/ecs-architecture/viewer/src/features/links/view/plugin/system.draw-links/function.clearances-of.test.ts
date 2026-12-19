@@ -2,7 +2,7 @@
 import { describe, expect, it } from "vitest";
 import { clearancesOf } from "./function.clearances-of.js";
 import { wallOf } from "./function.wall-of.js";
-import type { Clearances } from "./type.clearances.js";
+import type { Clearances } from "./clearances/clearances.js";
 
 /** Whether a run across at `y` from `left` to `right` is clear of every area runs across keep out of. */
 const openAcross = ({ horizontal }: Clearances, y: number, left: number, right: number): boolean =>

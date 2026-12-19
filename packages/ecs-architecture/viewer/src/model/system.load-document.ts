@@ -6,7 +6,7 @@ import { nodeId } from "./component.node-id.js";
 import { parent } from "./component.parent.js";
 import { sequence } from "./component.sequence.js";
 import { loaded } from "./resource.loaded.js";
-import type { MapDocument } from "./type.map-document.js";
+import type { MapDocument } from "./map-document/map-document.js";
 import { neighboursOf } from "./system.load-document/function.neighbours-of.js";
 
 /**

@@ -428,6 +428,19 @@ describe('architectureOf', () => {
         expect(document.nodes['member:model/span/type.edge.ts#Edge']).toMatchObject({ declares: 'type', type: "'start' | 'end'" });
     });
 
+    it('lists the types a module that is no TypeSpace exports as type nodes without members, beside its TypeSpaces\' types', async () => {
+        const document = await architectureOf({
+            'model/index.ts': "export * from './type.mode.js';\nexport * from './type.shape.js';\nexport * from './span/span.js';\n",
+            'model/type.mode.ts': "/** How it's drawn. */\nexport type Mode = 'solid' | 'wire';\n",
+            'model/type.shape.ts': "/** Its outline. */\nexport interface Shape { readonly sides: number }\n",
+            'model/span/span.ts': "export type Span = { readonly start: number };\nexport * as Span from './index.js';\n",
+            'model/span/index.ts': '',
+        }, 'app');
+        expect(factsOf(document, 'type:model/type.mode.ts#Mode')).toEqual({ kind: 'type', name: 'Mode', parent: 'folder:model', type: "'solid' | 'wire'", members: [] });
+        expect(factsOf(document, 'type:model/type.shape.ts#Shape')).toEqual({ kind: 'type', name: 'Shape', parent: 'folder:model', type: '{ readonly sides: number }', members: [] });
+        expect(factsOf(document, 'type:model/span/span.ts#Span')).toMatchObject({ kind: 'type', parent: 'folder:model/span', typeSpace: 'folder:model/span', members: [] });
+    });
+
     it('takes a part named like a layer, a TypeSpace `model/model/`, for no layer', async () => {
         const document = await architectureOf({
             'model/index.ts': "export * from './model/model.js';\n",

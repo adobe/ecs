@@ -31,5 +31,5 @@ export * from "./index.unlocked-models.js";
 export * from "./resource.editing.js";
 export * from "./resource.main-model.js";
 export * from "./system.new-document.js";
-export * from "./type.editing.js";
-export * from "./type.lookups.js";
+export * from "./editing/editing.js";
+export * from "./lookups/lookups.js";

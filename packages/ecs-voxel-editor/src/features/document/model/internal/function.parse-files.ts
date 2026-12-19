@@ -1,5 +1,5 @@
 // © 2026 Adobe. MIT License. See /LICENSE for details.
-import type { VoxelFile } from "../type.voxel-file.js";
+import type { VoxelFile } from "../voxel-file/voxel-file.js";
 
 /** Files by path from their texts, leaving out, as errors, those that aren't voxel documents. */
 export const parseFiles = (texts: readonly (readonly [string, string])[]): { readonly files: ReadonlyMap<string, VoxelFile>; readonly errors: readonly string[] } => {

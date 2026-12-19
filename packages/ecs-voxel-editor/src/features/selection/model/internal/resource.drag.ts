@@ -1,5 +1,5 @@
 // © 2026 Adobe. MIT License. See /LICENSE for details.
-import type { Drag } from "./type.drag.js";
+import type { Drag } from "./drag/drag.js";
 
 /** The selecting drag under way, or null between drags. */
 export const drag = Symbol();

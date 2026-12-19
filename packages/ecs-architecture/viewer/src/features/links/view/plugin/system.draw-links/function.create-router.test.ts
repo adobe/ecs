@@ -6,8 +6,8 @@ import { wallClearance } from "./constant.wall-clearance.js";
 import { clearancesOf } from "./function.clearances-of.js";
 import { createRouter } from "./function.create-router.js";
 import { wallOf } from "./function.wall-of.js";
-import type { Box } from "./type.box.js";
-import type { Point } from "./type.point.js";
+import type { Box } from "./box/box.js";
+import type { Point } from "./point/point.js";
 
 /** A path's corners: its points less those on a straight stretch. */
 const cornersOf = (points: readonly Point[]): Point[] => points.filter((point, at) => {

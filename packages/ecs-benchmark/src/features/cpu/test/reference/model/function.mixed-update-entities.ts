@@ -2,7 +2,7 @@
 import { playerType } from "./internal/constant.player-type.js";
 import { addHeroMonster } from "./internal/function.add-hero-monster.js";
 import { create } from "./internal/function.create.js";
-import type { Reference } from "./type.reference.js";
+import type { Reference } from "./reference/reference.js";
 
 /** `BM_SystemsUpdateMixedEntities`'s entities. */
 export const mixedUpdateEntities = (count: number, seedOf: (i: number) => number): Reference[] => {

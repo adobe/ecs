@@ -10,7 +10,7 @@ import { elementsOf } from './elements.js';
 import { connectOf } from './connect.js';
 import { indexesOf } from './indexes.js';
 import { archetypesOf } from './archetypes.js';
-import { typeSpaceOf } from './typespaces.js';
+import { typeSpaceOf, typesOf } from './typespaces.js';
 import type { ESTree } from 'vite';
 import { bindingOrigin, chainOrigin } from '../check/systems.js';
 import { docOf, exportedVariables, lineOf, statementOf, textOf } from '../syntax.js';
@@ -223,6 +223,8 @@ export type Folder = {
     readonly archetypes: readonly ArchetypeSummary[];
     /** What the folder is, if a TypeSpace. */
     readonly typeSpace?: TypeSpaceSummary;
+    /** The types a module that is no TypeSpace exports from files of its own, each by its type as written. */
+    readonly types: readonly MemberSummary[];
     /** The systems a module exports, but those its plugins add; empty for a group. */
     readonly systems: readonly SystemSummary[];
     /** The custom elements a module exports; empty for a group. */
@@ -379,6 +381,7 @@ export const foldersOf = async (files: Readonly<Record<string, string>>, name: s
         const claimed = new Set([...declarations, ...indexes, ...systems, ...elements, ...plugins].map(each => `${each.file}#${each.name}`)
             .concat(archetypes.map(each => `${each.file}#${each.constant}`)));
         const typeSpace = module ? typeSpaceOf(graph, path, claimed) : undefined;
+        const types = module && typeSpace === undefined ? files.flatMap(file => typesOf(graph, file)) : [];
         return {
             name: path === '.' ? name : basename(path),
             path,
@@ -386,7 +389,7 @@ export const foldersOf = async (files: Readonly<Record<string, string>>, name: s
             layer: isLayer(path),
             declarations, indexes, archetypes,
             ...(typeSpace === undefined ? {} : { typeSpace }),
-            systems, elements, plugins,
+            types, systems, elements, plugins,
             folders: ordered(childrenOf.get(path) ?? []).map(folderOf),
         };
     };

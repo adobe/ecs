@@ -2,8 +2,8 @@
 import { Vec3 } from "@adobe/ecs";
 import { fieldOfView } from "./constant.field-of-view.js";
 import { basisOf } from "./function.basis-of.js";
-import type { Camera } from "./type.camera.js";
-import type { Ray } from "./type.ray.js";
+import type { Camera } from "./camera/camera.js";
+import type { Ray } from "./ray/ray.js";
 
 /**
  * The ray from a camera's eye through a point of its view, `x` and `y` from -1 to 1 across it, left to right and bottom to

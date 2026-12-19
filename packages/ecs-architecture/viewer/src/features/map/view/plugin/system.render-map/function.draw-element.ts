@@ -3,8 +3,8 @@ import type { MapNode } from "../../../../../model/index.js";
 import type { MapBox } from "../../../elements/index.js";
 import { plain } from "./function.plain.js";
 import { row } from "./function.row.js";
-import type { Drawing } from "./type.drawing.js";
-import type { RowPart } from "./type.row-part.js";
+import type { Drawing } from "./drawing/drawing.js";
+import type { RowPart } from "./row-part/row-part.js";
 
 /**
  * A custom element, by its tag: each property, joined on the left by the systems setting it where it may be set and

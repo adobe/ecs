@@ -13,6 +13,18 @@ export const typeOf = (graph: Graph, typeSpace: { readonly file: string; readonl
     return '';
 };
 
+/** The types and interfaces a file exports, each by its type as written: an interface's body. */
+export const typesOf = (graph: Graph, file: string): MemberSummary[] => {
+    const module = graph.moduleOf(file);
+    return module.program.body.flatMap((statement): MemberSummary[] => {
+        if (statement.type !== 'ExportNamedDeclaration' || statement.declaration === null) return [];
+        const declaration = statement.declaration;
+        if (declaration.type !== 'TSTypeAliasDeclaration' && declaration.type !== 'TSInterfaceDeclaration') return [];
+        const type = textOf(module, declaration.type === 'TSTypeAliasDeclaration' ? declaration.typeAnnotation : declaration.body);
+        return [{ name: declaration.id.name, declares: 'type', type, doc: docOf(module, statement), source: textOf(module, statement), file, line: lineOf(module, statement) }];
+    });
+};
+
 /** A function's signature as written: its type parameters, parameters and return type. */
 const signatureOf = (module: Module, fn: Node, start: number): string =>
     fn.type === 'FunctionDeclaration' || fn.type === 'ArrowFunctionExpression' || fn.type === 'FunctionExpression'

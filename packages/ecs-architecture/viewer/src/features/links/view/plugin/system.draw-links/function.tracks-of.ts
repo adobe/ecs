@@ -1,5 +1,5 @@
 // © 2026 Adobe. MIT License. See /LICENSE for details.
-import type { TrackItem } from "./type.track-item.js";
+import type { TrackItem } from "./track-item/track-item.js";
 
 /**
  * The tracks of a corridor's nets, `items`, each spanning `low` to `high` along it through its `runs`: the fewest

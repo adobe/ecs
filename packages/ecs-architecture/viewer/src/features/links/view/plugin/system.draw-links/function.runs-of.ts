@@ -1,6 +1,6 @@
 // © 2026 Adobe. MIT License. See /LICENSE for details.
-import type { Point } from "./type.point.js";
-import type { Run } from "./type.run.js";
+import type { Point } from "./point/point.js";
+import type { Run } from "./run/run.js";
 
 /**
  * The runs down (`vertical`) or across of link `link`, through `points`: each maximal straight run, pinned where it

@@ -10,5 +10,5 @@ export * from "./index.by-node-id.js";
 export * from "./index.all-nodes.js";
 export * from "./resource.loaded.js";
 export * from "./system.load-document.js";
-export * from "./type.map-document.js";
-export * from "./type.map-node.js";
+export * from "./map-document/map-document.js";
+export * from "./map-node/map-node.js";

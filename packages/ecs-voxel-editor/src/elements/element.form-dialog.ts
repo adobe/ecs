@@ -1,5 +1,5 @@
 // © 2026 Adobe. MIT License. See /LICENSE for details.
-import type { DialogField } from "./element.form-dialog/type.dialog-field.js";
+import type { DialogField } from "./element.form-dialog/dialog-field/dialog-field.js";
 
 /**
  * `<form-dialog>`: a modal dialog asking for a few values. `ask` shows it with a title, fields and a submit label, and

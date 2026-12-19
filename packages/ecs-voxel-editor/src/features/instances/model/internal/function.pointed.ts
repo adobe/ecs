@@ -3,7 +3,7 @@ import type { Entity, Vec3 } from "@adobe/ecs";
 import { type Camera, rayThrough } from "../../../camera/model/index.js";
 import { editFrame, type Editing, editingOf, type Lookups } from "../../../voxels/model/index.js";
 import { instanceAt } from "./function.instance-at.js";
-import type { Pointer } from "./type.pointer.js";
+import type { Pointer } from "./pointer/pointer.js";
 
 /** The instance under the pointer, placed directly in the model being edited, with the editing it's entered from; null for none. */
 export const pointed = (

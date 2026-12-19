@@ -2,7 +2,7 @@
 import type { MapNode } from "../../../../../model/index.js";
 import type { MapFolder } from "../../../elements/index.js";
 import { drawInterface } from "./function.draw-interface.js";
-import type { Drawing } from "./type.drawing.js";
+import type { Drawing } from "./drawing/drawing.js";
 
 /** Folders left to right in their order, a feature's layers stacked top to bottom first; null for none. The folders inside a module are in alphabetical order. */
 export const drawFolders = (drawing: Drawing, folders: readonly MapNode[], alphabetical = false): HTMLElement | null => {

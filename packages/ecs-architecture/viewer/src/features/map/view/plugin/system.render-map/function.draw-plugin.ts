@@ -4,8 +4,8 @@ import type { MapBox } from "../../../elements/index.js";
 import { drawSystems } from "./function.draw-systems.js";
 import { part } from "./function.part.js";
 import { row } from "./function.row.js";
-import type { Drawing } from "./type.drawing.js";
-import type { RowPart } from "./type.row-part.js";
+import type { Drawing } from "./drawing/drawing.js";
+import type { RowPart } from "./row-part/row-part.js";
 
 /** A plugin, headed by its feature and layer: a box of its systems, and what its `connect` does. */
 export const drawPlugin = (drawing: Drawing, plugin: MapNode): MapBox => {

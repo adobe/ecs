@@ -1,6 +1,6 @@
 // © 2026 Adobe. MIT License. See /LICENSE for details.
 import type { Entity } from "@adobe/ecs";
-import type { Snapshot } from "../internal/type.snapshot.js";
+import type { Snapshot } from "../internal/snapshot/snapshot.js";
 
 /** A list as an index lookup gives one. */
 type List<T> = { readonly length: number; readonly at: (index: number) => T };

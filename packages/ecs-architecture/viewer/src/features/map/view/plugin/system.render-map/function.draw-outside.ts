@@ -1,7 +1,7 @@
 // © 2026 Adobe. MIT License. See /LICENSE for details.
 import type { MapBox } from "../../../elements/index.js";
 import { row } from "./function.row.js";
-import type { Drawing } from "./type.drawing.js";
+import type { Drawing } from "./drawing/drawing.js";
 
 /**
  * The stubs of what a folder shown alone links to outside it, each `name in folder`, its links leaving it on the right

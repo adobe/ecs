@@ -1,6 +1,6 @@
 // © 2026 Adobe. MIT License. See /LICENSE for details.
 import { standard } from "./function.standard.js";
-import type { StandardMaterial } from "./type.standard-material.js";
+import type { StandardMaterial } from "./standard-material/standard-material.js";
 
 /** The materials a new world starts with: colors to build with, metallic or not, smooth or rough. */
 export const standardMaterials: readonly StandardMaterial[] = [

@@ -1,7 +1,7 @@
 // © 2026 Adobe. MIT License. See /LICENSE for details.
 import { Mat4x4, type Vec3 } from "@adobe/ecs";
 import { fieldOfView } from "../constant.field-of-view.js";
-import type { Camera } from "../type.camera.js";
+import type { Camera } from "../camera/camera.js";
 
 /** The camera aimed at the center of a model `size` voxels across, drawn through `toWorld`, from far enough away to see all of it. */
 export const framing = (camera: Camera, frame: { readonly size: Vec3; readonly toWorld: Mat4x4 }): Camera => {

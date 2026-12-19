@@ -1,7 +1,7 @@
 // © 2026 Adobe. MIT License. See /LICENSE for details.
 import { Entity } from "@adobe/ecs";
 import { shown } from "./internal/constant.shown.js";
-import type { Attached } from "./internal/type.attached.js";
+import type { Attached } from "./internal/attached/attached.js";
 
 /**
  * The entity the first target on an event's composed path shows, from where it was dispatched outward, or none when no

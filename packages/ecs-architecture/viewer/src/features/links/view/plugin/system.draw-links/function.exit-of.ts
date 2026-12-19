@@ -1,10 +1,10 @@
 // © 2026 Adobe. MIT License. See /LICENSE for details.
 import { margin } from "./constant.margin.js";
 import { wallClearance } from "./constant.wall-clearance.js";
-import type { Box } from "./type.box.js";
-import type { Clearances } from "./type.clearances.js";
-import type { Point } from "./type.point.js";
-import type { Wall } from "./type.wall.js";
+import type { Box } from "./box/box.js";
+import type { Clearances } from "./clearances/clearances.js";
+import type { Point } from "./point/point.js";
+import type { Wall } from "./wall/wall.js";
 
 /**
  * How far a link runs straight out of `point` on a `side` of what it joins before it may turn: `margin` past it, and

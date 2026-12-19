@@ -21,9 +21,9 @@ import { crossingsOf as linkCrossingsOf } from "./system.draw-links/function.cro
 import { netOf } from "./system.draw-links/function.net-of.js";
 import { wallClearance } from "./system.draw-links/constant.wall-clearance.js";
 import { wallOf } from "./system.draw-links/function.wall-of.js";
-import type { Box } from "./system.draw-links/type.box.js";
-import type { Point } from "./system.draw-links/type.point.js";
-import type { Wall } from "./system.draw-links/type.wall.js";
+import type { Box } from "./system.draw-links/box/box.js";
+import type { Point } from "./system.draw-links/point/point.js";
+import type { Wall } from "./system.draw-links/wall/wall.js";
 
 const plugins: readonly Plugin<typeof root>[] = [MapModel.plugin, MapView.plugin, LinksView.plugin];
 

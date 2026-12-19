@@ -1,6 +1,6 @@
 // © 2026 Adobe. MIT License. See /LICENSE for details.
 import { standard } from "./function.standard.js";
-import type { StandardMaterial } from "./type.standard-material.js";
+import type { StandardMaterial } from "./standard-material/standard-material.js";
 
 /** The paints a new world starts with: common colors, glossier than most materials. */
 export const standardPaints: readonly StandardMaterial[] = [
