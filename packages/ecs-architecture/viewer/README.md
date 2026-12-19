@@ -69,7 +69,7 @@ browser tests lay maps out in fonts they bring, Inter and JetBrains Mono, in pla
 
 ## What it shows
 
-- **Types** show as written, without `readonly`. A type named, `System<Range>` or `CustomEvent<Range>`, shows by its
+- **Types** show as written, without `readonly`, and an entity of an archetype's TypeSpace, `Entity<typeof Model.components>`, as `Entity<Model>`. A type named, `System<Range>` or `CustomEvent<Range>`, shows by its
   name; resting on the name of what it types shows what it names, `Range = { start: number; end: number }`, in the tip. A listener running a
   system the document doesn't hold shows it by name.
 - **Folders** flow left to right in their order, a feature's layers stacked top to bottom. Groups are dashed and open;
