@@ -7,9 +7,13 @@ type Equal<X, Y> = (<T>() => T extends X ? 1 : 2) extends (<T>() => T extends Y 
 const check = <_T extends true>() => { };
 
 const tint = Symbol("gpuTypeTest/tint");
+const trail = Symbol("gpuTypeTest/trail");
+const names = Symbol("gpuTypeTest/names");
 declare module '@adobe/ecs' {
     export interface Components {
         [tint]: { type: number };
+        [trail]: { type: readonly (readonly [number, number, number])[] };
+        [names]: { type: readonly string[] };
     }
 }
 
@@ -25,3 +29,8 @@ const draw = System.render({ shader: { accessors: { tint } } }, () => {});
 const code: string = wgsl(draw);
 check<Equal<typeof Gpu.layout, (device: GPUDevice) => GPUBindGroupLayout>>();
 export const used = [code, layout(device)];
+
+// A render system's accessors name arrays of structs or numbers too, which live in shared memory; never an array of objects.
+export const polyline = System.render({ shader: { accessors: { points: trail } } }, () => {});
+// @ts-expect-error an array of strings is an object, which the GPU doesn't hold
+export const labels = System.render({ shader: { accessors: { label: names } } }, () => {});
