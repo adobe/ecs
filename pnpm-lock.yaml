@@ -7,7 +7,7 @@ settings:
 overrides:
   typescript: 5.9.3
   '@webgpu/types': 0.1.74
-  '@types/node@^25': 25.9.13
+  '@types/node@^25': 26.6.12
   vitest@^5: 5.1.2
   '@vitest/browser-playwright@^5': 5.1.2
   vite@^8: 8.4.4
@@ -22,8 +22,8 @@ importers:
   .:
     devDependencies:
       '@types/node':
-        specifier: 25.9.13
-        version: 25.9.13
+        specifier: 26.6.12
+        version: 26.6.12
       marked:
         specifier: ^18.1.1
         version: 18.4.2
@@ -40,11 +40,11 @@ importers:
         specifier: ^1.0.9
         version: 1.0.11
       '@types/node':
-        specifier: 25.9.13
-        version: 25.9.13
+        specifier: 26.6.12
+        version: 26.6.12
       '@vitest/browser-playwright':
         specifier: 5.1.2
-        version: 5.1.2(playwright@1.66.0)(vite@8.4.4(@types/node@25.9.13)(yaml@2.9.1))(vitest@5.1.2)
+        version: 5.1.2(playwright@1.66.0)(vite@8.4.4(@types/node@26.6.12)(yaml@2.9.1))(vitest@5.1.2)
       '@vitest/coverage-v8':
         specifier: ^5.0.5
         version: 5.1.2(@vitest/browser@5.1.2)(vitest@5.1.2)
@@ -65,10 +65,10 @@ importers:
         version: 5.9.3
       vite:
         specifier: 8.4.4
-        version: 8.4.4(@types/node@25.9.13)(yaml@2.9.1)
+        version: 8.4.4(@types/node@26.6.12)(yaml@2.9.1)
       vitest:
         specifier: 5.1.2
-        version: 5.1.2(@types/node@25.9.13)(@vitest/browser-playwright@5.1.2)(@vitest/coverage-v8@5.1.2)(@vitest/ui@5.1.2)(vite@8.4.4(@types/node@25.9.13)(yaml@2.9.1))
+        version: 5.1.2(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/coverage-v8@5.1.2)(@vitest/ui@5.1.2)(vite@8.4.4(@types/node@26.6.12)(yaml@2.9.1))
       wabt:
         specifier: 1.0.39
         version: 1.0.39
@@ -88,11 +88,11 @@ importers:
         specifier: 0.163.0
         version: 0.163.0
       '@types/node':
-        specifier: 25.9.13
-        version: 25.9.13
+        specifier: 26.6.12
+        version: 26.6.12
       '@vitest/browser-playwright':
         specifier: 5.1.2
-        version: 5.1.2(playwright@1.66.0)(vite@8.4.4(@types/node@25.9.13)(yaml@2.9.1))(vitest@5.1.2)
+        version: 5.1.2(playwright@1.66.0)(vite@8.4.4(@types/node@26.6.12)(yaml@2.9.1))(vitest@5.1.2)
       '@webgpu/types':
         specifier: 0.1.74
         version: 0.1.74
@@ -107,10 +107,10 @@ importers:
         version: 5.9.3
       vite:
         specifier: 8.4.4
-        version: 8.4.4(@types/node@25.9.13)(yaml@2.9.1)
+        version: 8.4.4(@types/node@26.6.12)(yaml@2.9.1)
       vitest:
         specifier: 5.1.2
-        version: 5.1.2(@types/node@25.9.13)(@vitest/browser-playwright@5.1.2)(@vitest/coverage-v8@5.1.2)(@vitest/ui@5.1.2)(vite@8.4.4(@types/node@25.9.13)(yaml@2.9.1))
+        version: 5.1.2(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/coverage-v8@5.1.2)(@vitest/ui@5.1.2)(vite@8.4.4(@types/node@26.6.12)(yaml@2.9.1))
 
   packages/ecs-benchmark:
     dependencies:
@@ -122,8 +122,8 @@ importers:
         specifier: workspace:*
         version: link:../ecs-architecture
       '@types/node':
-        specifier: 25.9.13
-        version: 25.9.13
+        specifier: 26.6.12
+        version: 26.6.12
       '@webgpu/types':
         specifier: 0.1.74
         version: 0.1.74
@@ -135,10 +135,10 @@ importers:
         version: 5.9.3
       vite:
         specifier: 8.4.4
-        version: 8.4.4(@types/node@25.9.13)(yaml@2.9.1)
+        version: 8.4.4(@types/node@26.6.12)(yaml@2.9.1)
       vitest:
         specifier: 5.1.2
-        version: 5.1.2(@types/node@25.9.13)(@vitest/browser-playwright@5.1.2)(@vitest/coverage-v8@5.1.2)(@vitest/ui@5.1.2)(vite@8.4.4(@types/node@25.9.13)(yaml@2.9.1))
+        version: 5.1.2(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/coverage-v8@5.1.2)(@vitest/ui@5.1.2)(vite@8.4.4(@types/node@26.6.12)(yaml@2.9.1))
 
   packages/ecs-gpu:
     dependencies:
@@ -147,11 +147,11 @@ importers:
         version: link:../ecs
     devDependencies:
       '@types/node':
-        specifier: 25.9.13
-        version: 25.9.13
+        specifier: 26.6.12
+        version: 26.6.12
       '@vitest/browser-playwright':
         specifier: 5.1.2
-        version: 5.1.2(playwright@1.66.0)(vite@8.4.4(@types/node@25.9.13)(yaml@2.9.1))(vitest@5.1.2)
+        version: 5.1.2(playwright@1.66.0)(vite@8.4.4(@types/node@26.6.12)(yaml@2.9.1))(vitest@5.1.2)
       '@webgpu/types':
         specifier: 0.1.74
         version: 0.1.74
@@ -166,10 +166,10 @@ importers:
         version: 5.9.3
       vite:
         specifier: 8.4.4
-        version: 8.4.4(@types/node@25.9.13)(yaml@2.9.1)
+        version: 8.4.4(@types/node@26.6.12)(yaml@2.9.1)
       vitest:
         specifier: 5.1.2
-        version: 5.1.2(@types/node@25.9.13)(@vitest/browser-playwright@5.1.2)(@vitest/coverage-v8@5.1.2)(@vitest/ui@5.1.2)(vite@8.4.4(@types/node@25.9.13)(yaml@2.9.1))
+        version: 5.1.2(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/coverage-v8@5.1.2)(@vitest/ui@5.1.2)(vite@8.4.4(@types/node@26.6.12)(yaml@2.9.1))
 
   packages/ecs-gpu-views:
     dependencies:
@@ -184,8 +184,8 @@ importers:
         specifier: workspace:*
         version: link:../ecs-architecture
       '@types/node':
-        specifier: 25.9.13
-        version: 25.9.13
+        specifier: 26.6.12
+        version: 26.6.12
       '@webgpu/types':
         specifier: 0.1.74
         version: 0.1.74
@@ -194,10 +194,10 @@ importers:
         version: 5.9.3
       vite:
         specifier: 8.4.4
-        version: 8.4.4(@types/node@25.9.13)(yaml@2.9.1)
+        version: 8.4.4(@types/node@26.6.12)(yaml@2.9.1)
       vitest:
         specifier: 5.1.2
-        version: 5.1.2(@types/node@25.9.13)(@vitest/browser-playwright@5.1.2)(@vitest/coverage-v8@5.1.2)(@vitest/ui@5.1.2)(vite@8.4.4(@types/node@25.9.13)(yaml@2.9.1))
+        version: 5.1.2(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/coverage-v8@5.1.2)(@vitest/ui@5.1.2)(vite@8.4.4(@types/node@26.6.12)(yaml@2.9.1))
 
   packages/ecs-guide:
     dependencies:
@@ -272,8 +272,8 @@ importers:
         version: 5.9.3
     devDependencies:
       '@types/node':
-        specifier: 25.9.13
-        version: 25.9.13
+        specifier: 26.6.12
+        version: 26.6.12
       '@webgpu/types':
         specifier: 0.1.74
         version: 0.1.74
@@ -282,10 +282,10 @@ importers:
         version: 1.66.0
       vite:
         specifier: 8.4.4
-        version: 8.4.4(@types/node@25.9.13)(yaml@2.9.1)
+        version: 8.4.4(@types/node@26.6.12)(yaml@2.9.1)
       vitest:
         specifier: 5.1.2
-        version: 5.1.2(@types/node@25.9.13)(@vitest/browser-playwright@5.1.2)(@vitest/coverage-v8@5.1.2)(@vitest/ui@5.1.2)(vite@8.4.4(@types/node@25.9.13)(yaml@2.9.1))
+        version: 5.1.2(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/coverage-v8@5.1.2)(@vitest/ui@5.1.2)(vite@8.4.4(@types/node@26.6.12)(yaml@2.9.1))
 
   packages/ecs-guide-checks:
     dependencies:
@@ -294,11 +294,11 @@ importers:
         version: 5.9.3
       vitest:
         specifier: 5.1.2
-        version: 5.1.2(@types/node@25.9.13)(@vitest/browser-playwright@5.1.2)(@vitest/coverage-v8@5.1.2)(@vitest/ui@5.1.2)(vite@8.4.4(@types/node@25.9.13)(yaml@2.9.1))
+        version: 5.1.2(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/coverage-v8@5.1.2)(@vitest/ui@5.1.2)(vite@8.4.4(@types/node@26.6.12)(yaml@2.9.1))
     devDependencies:
       '@types/node':
-        specifier: 25.9.13
-        version: 25.9.13
+        specifier: 26.6.12
+        version: 26.6.12
 
   packages/ecs-particles-webgpu:
     dependencies:
@@ -313,8 +313,8 @@ importers:
         specifier: workspace:*
         version: link:../ecs-architecture
       '@types/node':
-        specifier: 25.9.13
-        version: 25.9.13
+        specifier: 26.6.12
+        version: 26.6.12
       '@webgpu/types':
         specifier: 0.1.74
         version: 0.1.74
@@ -323,10 +323,10 @@ importers:
         version: 5.9.3
       vite:
         specifier: 8.4.4
-        version: 8.4.4(@types/node@25.9.13)(yaml@2.9.1)
+        version: 8.4.4(@types/node@26.6.12)(yaml@2.9.1)
       vitest:
         specifier: 5.1.2
-        version: 5.1.2(@types/node@25.9.13)(@vitest/browser-playwright@5.1.2)(@vitest/coverage-v8@5.1.2)(@vitest/ui@5.1.2)(vite@8.4.4(@types/node@25.9.13)(yaml@2.9.1))
+        version: 5.1.2(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/coverage-v8@5.1.2)(@vitest/ui@5.1.2)(vite@8.4.4(@types/node@26.6.12)(yaml@2.9.1))
 
   packages/ecs-persistence:
     dependencies:
@@ -335,8 +335,8 @@ importers:
         version: link:../ecs
     devDependencies:
       '@types/node':
-        specifier: 25.9.13
-        version: 25.9.13
+        specifier: 26.6.12
+        version: 26.6.12
       ecs-guide-checks:
         specifier: workspace:*
         version: link:../ecs-guide-checks
@@ -345,10 +345,10 @@ importers:
         version: 5.9.3
       vite:
         specifier: 8.4.4
-        version: 8.4.4(@types/node@25.9.13)(yaml@2.9.1)
+        version: 8.4.4(@types/node@26.6.12)(yaml@2.9.1)
       vitest:
         specifier: 5.1.2
-        version: 5.1.2(@types/node@25.9.13)(@vitest/browser-playwright@5.1.2)(@vitest/coverage-v8@5.1.2)(@vitest/ui@5.1.2)(vite@8.4.4(@types/node@25.9.13)(yaml@2.9.1))
+        version: 5.1.2(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/coverage-v8@5.1.2)(@vitest/ui@5.1.2)(vite@8.4.4(@types/node@26.6.12)(yaml@2.9.1))
 
   packages/ecs-sample-browser:
     dependencies:
@@ -360,8 +360,8 @@ importers:
         version: 1.12.6
     devDependencies:
       '@types/node':
-        specifier: 25.9.13
-        version: 25.9.13
+        specifier: 26.6.12
+        version: 26.6.12
       '@webgpu/types':
         specifier: 0.1.74
         version: 0.1.74
@@ -391,10 +391,10 @@ importers:
         version: 5.9.3
       vite:
         specifier: 8.4.4
-        version: 8.4.4(@types/node@25.9.13)(yaml@2.9.1)
+        version: 8.4.4(@types/node@26.6.12)(yaml@2.9.1)
       vitest:
         specifier: 5.1.2
-        version: 5.1.2(@types/node@25.9.13)(@vitest/browser-playwright@5.1.2)(@vitest/coverage-v8@5.1.2)(@vitest/ui@5.1.2)(vite@8.4.4(@types/node@25.9.13)(yaml@2.9.1))
+        version: 5.1.2(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/coverage-v8@5.1.2)(@vitest/ui@5.1.2)(vite@8.4.4(@types/node@26.6.12)(yaml@2.9.1))
 
   packages/ecs-todo-vanillajs:
     dependencies:
@@ -406,11 +406,11 @@ importers:
         specifier: workspace:*
         version: link:../ecs-architecture
       '@types/node':
-        specifier: 25.9.13
-        version: 25.9.13
+        specifier: 26.6.12
+        version: 26.6.12
       '@vitest/browser-playwright':
         specifier: 5.1.2
-        version: 5.1.2(playwright@1.66.0)(vite@8.4.4(@types/node@25.9.13)(yaml@2.9.1))(vitest@5.1.2)
+        version: 5.1.2(playwright@1.66.0)(vite@8.4.4(@types/node@26.6.12)(yaml@2.9.1))(vitest@5.1.2)
       '@webgpu/types':
         specifier: 0.1.74
         version: 0.1.74
@@ -422,10 +422,10 @@ importers:
         version: 5.9.3
       vite:
         specifier: 8.4.4
-        version: 8.4.4(@types/node@25.9.13)(yaml@2.9.1)
+        version: 8.4.4(@types/node@26.6.12)(yaml@2.9.1)
       vitest:
         specifier: 5.1.2
-        version: 5.1.2(@types/node@25.9.13)(@vitest/browser-playwright@5.1.2)(@vitest/coverage-v8@5.1.2)(@vitest/ui@5.1.2)(vite@8.4.4(@types/node@25.9.13)(yaml@2.9.1))
+        version: 5.1.2(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/coverage-v8@5.1.2)(@vitest/ui@5.1.2)(vite@8.4.4(@types/node@26.6.12)(yaml@2.9.1))
 
   packages/ecs-transfers-canvas:
     dependencies:
@@ -437,8 +437,8 @@ importers:
         specifier: workspace:*
         version: link:../ecs-architecture
       '@types/node':
-        specifier: 25.9.13
-        version: 25.9.13
+        specifier: 26.6.12
+        version: 26.6.12
       '@webgpu/types':
         specifier: 0.1.74
         version: 0.1.74
@@ -447,10 +447,10 @@ importers:
         version: 5.9.3
       vite:
         specifier: 8.4.4
-        version: 8.4.4(@types/node@25.9.13)(yaml@2.9.1)
+        version: 8.4.4(@types/node@26.6.12)(yaml@2.9.1)
       vitest:
         specifier: 5.1.2
-        version: 5.1.2(@types/node@25.9.13)(@vitest/browser-playwright@5.1.2)(@vitest/coverage-v8@5.1.2)(@vitest/ui@5.1.2)(vite@8.4.4(@types/node@25.9.13)(yaml@2.9.1))
+        version: 5.1.2(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/coverage-v8@5.1.2)(@vitest/ui@5.1.2)(vite@8.4.4(@types/node@26.6.12)(yaml@2.9.1))
 
   packages/ecs-voxel-editor:
     dependencies:
@@ -474,11 +474,11 @@ importers:
         specifier: workspace:*
         version: link:../ecs-architecture
       '@types/node':
-        specifier: 25.9.13
-        version: 25.9.13
+        specifier: 26.6.12
+        version: 26.6.12
       '@vitest/browser-playwright':
         specifier: 5.1.2
-        version: 5.1.2(playwright@1.66.0)(vite@8.4.4(@types/node@25.9.13)(yaml@2.9.1))(vitest@5.1.2)
+        version: 5.1.2(playwright@1.66.0)(vite@8.4.4(@types/node@26.6.12)(yaml@2.9.1))(vitest@5.1.2)
       '@webgpu/types':
         specifier: 0.1.74
         version: 0.1.74
@@ -490,10 +490,10 @@ importers:
         version: 5.9.3
       vite:
         specifier: 8.4.4
-        version: 8.4.4(@types/node@25.9.13)(yaml@2.9.1)
+        version: 8.4.4(@types/node@26.6.12)(yaml@2.9.1)
       vitest:
         specifier: 5.1.2
-        version: 5.1.2(@types/node@25.9.13)(@vitest/browser-playwright@5.1.2)(@vitest/coverage-v8@5.1.2)(@vitest/ui@5.1.2)(vite@8.4.4(@types/node@25.9.13)(yaml@2.9.1))
+        version: 5.1.2(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/coverage-v8@5.1.2)(@vitest/ui@5.1.2)(vite@8.4.4(@types/node@26.6.12)(yaml@2.9.1))
 
 packages:
 
@@ -812,8 +812,8 @@ packages:
   '@types/hast@3.0.5':
     resolution: {integrity: sha512-rp/ezSWaD1m44dPKICGhiskI13nVr7qTloFwDa/IYkhhf5nzwP+zIQcIJh3WIFSBOy/H1PzB40jPjMDksN4F+g==}
 
-  '@types/node@25.9.13':
-    resolution: {integrity: sha512-vzPPlEs2Veumo9M6+khDmALe3ToEonwvctSNFye/nwEFS3KhUzyxCKfZkbZLnDi03qF4PfUiB81X7thgjAbntg==}
+  '@types/node@26.6.12':
+    resolution: {integrity: sha512-h66s0eBOU3ft10iH445vz5xkINr7pxStqYUwrKDsTPlSFX8cpr95NvPL7//EXRZSWHAS5lhQMp+sRWO5a3teXg==}
 
   '@types/trusted-types@2.0.7':
     resolution: {integrity: sha512-ScaPdn1dQczgbl0QFTeTOmVHFULt394XJgOQNoyVhZ6r2vLnMLJfBPd53SB52T/3G36VI1/g2MZaX0cwDuXsfw==}
@@ -1175,15 +1175,15 @@ packages:
   uc.micro@2.1.0:
     resolution: {integrity: sha512-ARDJmphmdvUk6Glw7y9DQ2bFkKBHwQHLi2lsaH6PPmz/Ka9sFOBsBluozhDltWmnv9u/cF6Rt87znRTPV+yp/A==}
 
-  undici-types@7.24.6:
-    resolution: {integrity: sha512-WRNW+sJgj5OBN4/0JpHFqtqzhpbnV0GuB+OozA9gCL7a993SmU+1JBZCzLNxYsbMfIeDL+lTsphD5jN5N+n0zg==}
+  undici-types@8.9.0:
+    resolution: {integrity: sha512-KTDyRTYX8sWmKXAikPHHSyc63CRPETMctyjKFupcC6OBLXT3xsN0e9aF7m+mIXutFWpUXuedtowG7iLOzp0kQg==}
 
   vite@8.4.4:
     resolution: {integrity: sha512-UTXAyqEBRcwJNo562rfFirbxBDHRJg7RbYGBdSDsBp+UyZQqc3aOX39Mi0ga4gPT8T0/9w8lMTaDC/RTaJO+RQ==}
     engines: {node: ^20.19.0 || >=22.12.0}
     hasBin: true
     peerDependencies:
-      '@types/node': 25.9.13
+      '@types/node': 26.6.12
       '@vitejs/devtools': ^0.7.1 || ^0.8.0 || ^0.9.0
       esbuild: ^0.27.0 || ^0.28.0
       jiti: '>=1.21.0'
@@ -1228,7 +1228,7 @@ packages:
     peerDependencies:
       '@edge-runtime/vm': '*'
       '@opentelemetry/api': ^1.9.0
-      '@types/node': 25.9.13
+      '@types/node': 26.6.12
       '@vitest/browser-playwright': 5.1.2
       '@vitest/browser-preview': 5.1.2
       '@vitest/browser-webdriverio': ^5.0.0-beta.5 || >=5.0.0
@@ -1654,38 +1654,38 @@ snapshots:
     dependencies:
       '@types/unist': 3.0.3
 
-  '@types/node@25.9.13':
+  '@types/node@26.6.12':
     dependencies:
-      undici-types: 7.24.6
+      undici-types: 8.9.0
 
   '@types/trusted-types@2.0.7': {}
 
   '@types/unist@3.0.3': {}
 
-  '@vitest/browser-playwright@5.1.2(playwright@1.66.0)(vite@8.4.4(@types/node@25.9.13)(yaml@2.9.1))(vitest@5.1.2)':
+  '@vitest/browser-playwright@5.1.2(playwright@1.66.0)(vite@8.4.4(@types/node@26.6.12)(yaml@2.9.1))(vitest@5.1.2)':
     dependencies:
-      '@vitest/browser': 5.1.2(vite@8.4.4(@types/node@25.9.13)(yaml@2.9.1))(vitest@5.1.2)
-      '@vitest/mocker': 5.1.2(vite@8.4.4(@types/node@25.9.13)(yaml@2.9.1))
+      '@vitest/browser': 5.1.2(vite@8.4.4(@types/node@26.6.12)(yaml@2.9.1))(vitest@5.1.2)
+      '@vitest/mocker': 5.1.2(vite@8.4.4(@types/node@26.6.12)(yaml@2.9.1))
       playwright: 1.66.0
       tinyrainbow: 3.2.0
-      vitest: 5.1.2(@types/node@25.9.13)(@vitest/browser-playwright@5.1.2)(@vitest/coverage-v8@5.1.2)(@vitest/ui@5.1.2)(vite@8.4.4(@types/node@25.9.13)(yaml@2.9.1))
+      vitest: 5.1.2(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/coverage-v8@5.1.2)(@vitest/ui@5.1.2)(vite@8.4.4(@types/node@26.6.12)(yaml@2.9.1))
     transitivePeerDependencies:
       - bufferutil
       - msw
       - utf-8-validate
       - vite
 
-  '@vitest/browser@5.1.2(vite@8.4.4(@types/node@25.9.13)(yaml@2.9.1))(vitest@5.1.2)':
+  '@vitest/browser@5.1.2(vite@8.4.4(@types/node@26.6.12)(yaml@2.9.1))(vitest@5.1.2)':
     dependencies:
       '@blazediff/core': 1.10.0
-      '@vitest/mocker': 5.1.2(vite@8.4.4(@types/node@25.9.13)(yaml@2.9.1))
+      '@vitest/mocker': 5.1.2(vite@8.4.4(@types/node@26.6.12)(yaml@2.9.1))
       '@vitest/ui': 5.1.2(vitest@5.1.2)
       '@vitest/utils': 5.1.2
       magic-string: 1.4.5
       pngjs: 7.0.0
       sirv: 3.0.2
       tinyrainbow: 3.2.0
-      vitest: 5.1.2(@types/node@25.9.13)(@vitest/browser-playwright@5.1.2)(@vitest/coverage-v8@5.1.2)(@vitest/ui@5.1.2)(vite@8.4.4(@types/node@25.9.13)(yaml@2.9.1))
+      vitest: 5.1.2(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/coverage-v8@5.1.2)(@vitest/ui@5.1.2)(vite@8.4.4(@types/node@26.6.12)(yaml@2.9.1))
       ws: 8.23.0
     transitivePeerDependencies:
       - bufferutil
@@ -1703,9 +1703,9 @@ snapshots:
       obug: 3.0.0
       std-env: 4.3.0
       tinyrainbow: 3.2.0
-      vitest: 5.1.2(@types/node@25.9.13)(@vitest/browser-playwright@5.1.2)(@vitest/coverage-v8@5.1.2)(@vitest/ui@5.1.2)(vite@8.4.4(@types/node@25.9.13)(yaml@2.9.1))
+      vitest: 5.1.2(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/coverage-v8@5.1.2)(@vitest/ui@5.1.2)(vite@8.4.4(@types/node@26.6.12)(yaml@2.9.1))
     optionalDependencies:
-      '@vitest/browser': 5.1.2(vite@8.4.4(@types/node@25.9.13)(yaml@2.9.1))(vitest@5.1.2)
+      '@vitest/browser': 5.1.2(vite@8.4.4(@types/node@26.6.12)(yaml@2.9.1))(vitest@5.1.2)
 
   '@vitest/istanbul-lib-coverage@2.2.0': {}
 
@@ -1713,14 +1713,14 @@ snapshots:
     dependencies:
       '@vitest/istanbul-lib-coverage': 2.2.0
 
-  '@vitest/mocker@5.1.2(vite@8.4.4(@types/node@25.9.13)(yaml@2.9.1))':
+  '@vitest/mocker@5.1.2(vite@8.4.4(@types/node@26.6.12)(yaml@2.9.1))':
     dependencies:
       '@jridgewell/trace-mapping': 0.3.31
       '@vitest/spy': 5.1.2
       estree-walker: 3.0.3
       magic-string: 1.4.5
     optionalDependencies:
-      vite: 8.4.4(@types/node@25.9.13)(yaml@2.9.1)
+      vite: 8.4.4(@types/node@26.6.12)(yaml@2.9.1)
 
   '@vitest/pretty-format@5.1.2':
     dependencies:
@@ -1736,7 +1736,7 @@ snapshots:
       pathe: 2.0.3
       sirv: 3.0.2
       tinyrainbow: 3.2.0
-      vitest: 5.1.2(@types/node@25.9.13)(@vitest/browser-playwright@5.1.2)(@vitest/coverage-v8@5.1.2)(@vitest/ui@5.1.2)(vite@8.4.4(@types/node@25.9.13)(yaml@2.9.1))
+      vitest: 5.1.2(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/coverage-v8@5.1.2)(@vitest/ui@5.1.2)(vite@8.4.4(@types/node@26.6.12)(yaml@2.9.1))
 
   '@vitest/utils@5.1.2':
     dependencies:
@@ -1990,9 +1990,9 @@ snapshots:
 
   uc.micro@2.1.0: {}
 
-  undici-types@7.24.6: {}
+  undici-types@8.9.0: {}
 
-  vite@8.4.4(@types/node@25.9.13)(yaml@2.9.1):
+  vite@8.4.4(@types/node@26.6.12)(yaml@2.9.1):
     dependencies:
       lightningcss: 1.33.0
       picomatch: 4.0.7
@@ -2000,15 +2000,15 @@ snapshots:
       rolldown: 1.5.1
       tinyglobby: 0.2.17
     optionalDependencies:
-      '@types/node': 25.9.13
+      '@types/node': 26.6.12
       fsevents: 2.3.3
       napi-windows-process-start-time: 0.1.0
       yaml: 2.9.1
 
-  vitest@5.1.2(@types/node@25.9.13)(@vitest/browser-playwright@5.1.2)(@vitest/coverage-v8@5.1.2)(@vitest/ui@5.1.2)(vite@8.4.4(@types/node@25.9.13)(yaml@2.9.1)):
+  vitest@5.1.2(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/coverage-v8@5.1.2)(@vitest/ui@5.1.2)(vite@8.4.4(@types/node@26.6.12)(yaml@2.9.1)):
     dependencies:
       '@types/chai': 5.2.3
-      '@vitest/mocker': 5.1.2(vite@8.4.4(@types/node@25.9.13)(yaml@2.9.1))
+      '@vitest/mocker': 5.1.2(vite@8.4.4(@types/node@26.6.12)(yaml@2.9.1))
       chai: 6.3.0
       es-module-lexer: 2.3.2
       expect-type: 1.4.0
@@ -2019,11 +2019,11 @@ snapshots:
       tinybench: 6.2.3
       tinyexec: 1.3.1
       tinyglobby: 0.2.17
-      vite: 8.4.4(@types/node@25.9.13)(yaml@2.9.1)
+      vite: 8.4.4(@types/node@26.6.12)(yaml@2.9.1)
       why-is-node-running: 3.2.1
     optionalDependencies:
-      '@types/node': 25.9.13
-      '@vitest/browser-playwright': 5.1.2(playwright@1.66.0)(vite@8.4.4(@types/node@25.9.13)(yaml@2.9.1))(vitest@5.1.2)
+      '@types/node': 26.6.12
+      '@vitest/browser-playwright': 5.1.2(playwright@1.66.0)(vite@8.4.4(@types/node@26.6.12)(yaml@2.9.1))(vitest@5.1.2)
       '@vitest/coverage-v8': 5.1.2(@vitest/browser@5.1.2)(vitest@5.1.2)
       '@vitest/ui': 5.1.2(vitest@5.1.2)
     transitivePeerDependencies:
