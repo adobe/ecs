@@ -60,8 +60,8 @@ const wideningTargetOf = (vertical: boolean, before: Face, after: Face, outlines
     if (insideAfter !== null) return { element: insideAfter, property: vertical ? "--widen-right" : "--widen-bottom" };
     if (!vertical && first instanceof HTMLElement && first.classList.contains("map-header")) return { element: first, property: "--widen-below" };
     const lined = (element: HTMLElement): boolean => vertical
-        ? element.classList.contains("folders")
-        : element.classList.contains("layers") || element.classList.contains("interface") || (element instanceof MapBox && element.variant === "plugin");
+        ? element.classList.contains("folders") && !element.classList.contains("inside")
+        : element.classList.contains("layers") || element.classList.contains("interface") || element.classList.contains("inside") || (element instanceof MapBox && element.variant === "plugin");
     const inLine = (from: Element | null, other: Element | null): HTMLElement | null => {
         for (let at = from; at !== null; at = at.parentElement) {
             const parent = at.parentElement;

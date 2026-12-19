@@ -62,8 +62,8 @@ summary:hover > .folder-focus { visibility: visible; }
 .folder-expand[aria-expanded="true"] { background: #eef2fa; }
 .folders { display: flex; align-items: flex-start; gap: 24px; }
 .folders > *, .layers > * { flex: none; }
-.folders > * { margin-left: var(--widen-before); margin-right: var(--widen-after); }
-:is(.layers, .interface, map-box.plugin) > :is(map-folder, map-box) { margin-top: var(--widen-above); margin-bottom: var(--widen-below); }
+.folders:not(.inside) > * { margin-left: var(--widen-before); margin-right: var(--widen-after); }
+:is(.layers, .interface, .folders.inside, map-box.plugin) > :is(map-folder, map-box) { margin-top: var(--widen-above); margin-bottom: var(--widen-below); }
 .layers { display: flex; flex-direction: column; align-items: stretch; gap: 20px; }
 
 .interface { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; margin: 8px 28px; font: 12px/1.5 var(--map-mono); }
