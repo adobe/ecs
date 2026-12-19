@@ -26,7 +26,7 @@ overrides:
   'vite@^8': 8.3.8
   playwright: 1.65.1
 
-  '@oxc-parser/binding-wasm32-wasip1>@napi-rs/wasm-runtime': 1.2.5
+  '@oxc-parser/binding-wasm32-wasip1>@napi-rs/wasm-runtime': 1.3.0
   '@oxc-transform/binding-wasm32-wasip1>@napi-rs/wasm-runtime': 1.2.5
 
   # Security: patched versions of vulnerable transitive dependencies (Dependabot).
