@@ -176,4 +176,12 @@ describe("whole values and tuples of arrays in bodies", () => {
         expect(failed).toContain("failure:");
         expect(failed).toContain("a GPU kernel writes an array's elements in place, keeping its length: the world's thread allocates a new one");
     });
+    test("rewrite a lookup inside a call on a row's array of numbers, and leave a module that parses", async () => {
+        const declaration = "components: { with: [weights] }, lookup: { other: { index: grid } }";
+        const code = await transform('const grid = "grid";\n' + system("(row, { lookup }) => { const found = row[weights].filter(item => lookup.other(item).length > 0); kept.push(found.length); }", declaration));
+        expect(code).not.toContain("failure");
+        expect(code).toContain("Array.prototype.filter.call(row[weights], item => lookup$");
+        expect(code).toMatch(/item => lookup\$\d+\(lookup\.other, item\)\.length > 0\)/);
+        expect(() => parseAst(code)).not.toThrow();
+    });
 });

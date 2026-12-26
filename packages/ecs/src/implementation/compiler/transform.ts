@@ -439,7 +439,8 @@ export const transformKernels = async (
                 prepared.push(`const ${name} = ${prepareLookupName}(${JSON.stringify(site.shape)}).find;`);
                 looking = true;
                 const values = [site.callee, ...site.values].map(value => sliced(value.start, value.end));
-                edits.push({ start: site.start, end: site.end, text: `${name}(${values.join(", ")})` });
+                // A rewrite, not an edit: a call on an array of numbers around it takes it into its text, as it does for one inside it.
+                arrayRewrites.push({ start: site.start, end: site.end, text: () => `${name}(${values.join(", ")})` });
             }
             if (spawns !== null && spawns.sites.length > 0) {
                 for (const site of spawns.sites) {
