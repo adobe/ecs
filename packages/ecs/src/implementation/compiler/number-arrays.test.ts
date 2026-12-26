@@ -9,11 +9,13 @@ import { estreeOf } from './estree.js';
 
 const parse = (code: string) => estreeOf(parseAst(code));
 
-const header = `import { System, Vec3 } from "ecs";
+const header = `import { Index, System, Vec3 } from "ecs";
 const weights = "weights";
 const order = "order";
 const spectrum = "spectrum";
 const bodies = "bodies";
+const flag = "flag";
+const byId = Index.create({ key: [order], with: [flag] });
 const kept = [];
 `;
 
@@ -175,5 +177,23 @@ describe("whole values and tuples of arrays in bodies", () => {
         const failed = await transform('export const s = System.create({ kernel: "gpu", components: { with: [weights] } }, (row) => { row[weights] = [...row[weights], 1]; });\n');
         expect(failed).toContain("failure:");
         expect(failed).toContain("a GPU kernel writes an array's elements in place, keeping its length: the world's thread allocates a new one");
+    });
+
+    test("compose lookup calls inside filter, map, and toSorted callbacks on number arrays", async () => {
+        const filtered = await transform(system("(row, { lookup }) => { kept.push(row[weights].filter(item => lookup.flagged(item).length > 0)); }", "readonly: true, components: { with: [weights] }, lookup: { flagged: { index: byId } }"));
+        expect(() => parseAst(filtered)).not.toThrow();
+        expect(filtered).toContain("Array.prototype.filter.call(row[weights]");
+        expect(filtered).toMatch(/lookup\$\d+\(lookup\.flagged, item\)\.length > 0/);
+        expect(filtered).not.toContain(")ength > 0");
+
+        const mapped = await transform(system("(row, { lookup }) => { kept.push(row[weights].map(item => lookup.flagged(item).length)); }", "readonly: true, components: { with: [weights] }, lookup: { flagged: { index: byId } }"));
+        expect(() => parseAst(mapped)).not.toThrow();
+        expect(mapped).toContain("mapArray$(row[weights]");
+        expect(mapped).toMatch(/lookup\$\d+\(lookup\.flagged, item\)\.length/);
+
+        const sorted = await transform(system("(row, { lookup }) => { kept.push(row[weights].toSorted((a, b) => lookup.flagged(a).length - lookup.flagged(b).length)); }", "readonly: true, components: { with: [weights] }, lookup: { flagged: { index: byId } }"));
+        expect(() => parseAst(sorted)).not.toThrow();
+        expect(sorted).toContain("Array.prototype.toSorted.call(row[weights]");
+        expect(sorted).toMatch(/lookup\$\d+\(lookup\.flagged, a\)\.length - lookup\$\d+\(lookup\.flagged, b\)\.length/);
     });
 });

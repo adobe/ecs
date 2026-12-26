@@ -515,16 +515,21 @@ export const transformKernels = async (
         if (failure === undefined) throw error;
         return { failure, dependencies: [...dependencies] };
     }
-    // Rewrites inside another edit are in its text; the outermost of the rest are edits of their own.
-    for (const rewrite of arrayRewrites) {
-        const inEdit = edits.some(edit => edit.start < edit.end && edit.start <= rewrite.start && rewrite.end <= edit.end);
-        const inRewrite = arrayRewrites.some(other => other !== rewrite && other.start <= rewrite.start && rewrite.end <= other.end
-            && (other.start < rewrite.start || rewrite.end < other.end || arrayRewrites.indexOf(rewrite) < arrayRewrites.indexOf(other)));
-        if (!inEdit && !inRewrite) edits.push({ start: rewrite.start, end: rewrite.end, text: sliced(rewrite.start, rewrite.end) });
+    // Rewrites and non-zero-width edits may nest in either order; compose them via sliceWith before applying outermost spans.
+    const allRewrites: Rewrite[] = [
+        ...edits.filter(edit => edit.start < edit.end).map(edit => ({ start: edit.start, end: edit.end, text: () => edit.text })),
+        ...arrayRewrites,
+    ];
+    const sliceAll = sliceWith(code, allRewrites);
+    const finalEdits: Edit[] = edits.filter(edit => edit.start === edit.end);
+    for (const rewrite of allRewrites) {
+        const isNested = allRewrites.some(other => other !== rewrite && other.start <= rewrite.start && rewrite.end <= other.end
+            && (other.start < rewrite.start || rewrite.end < other.end || allRewrites.indexOf(rewrite) < allRewrites.indexOf(other)));
+        if (!isNested) finalEdits.push({ start: rewrite.start, end: rewrite.end, text: sliceAll(rewrite.start, rewrite.end) });
     }
-    if (edits.length === 0) return null;
+    if (finalEdits.length === 0) return null;
     let result = code;
-    for (const edit of [...edits].sort((a, b) => b.start - a.start)) result = result.slice(0, edit.start) + edit.text + result.slice(edit.end);
+    for (const edit of [...finalEdits].sort((a, b) => b.start - a.start)) result = result.slice(0, edit.start) + edit.text + result.slice(edit.end);
     const imports = [
         ...kernels.length > 0 ? [`import { attachKernel as ${attach} } from ${JSON.stringify(copy.attachKernel)};`] : [],
         ...spawning ? [`import { prepareSpawn as ${prepare} } from ${JSON.stringify(copy.preparedSpawn)};`] : [],
