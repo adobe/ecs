@@ -123,6 +123,36 @@ describe("the loop", () => {
         expect(ticks).toHaveLength(1);
     });
 
+    it("ticks once for each run after being quiet under a fractional fixed cadence", async () => {
+        const step = 1000 / 60;
+        const { host, ticks, advance, pending } = createHost({ cadence: { kind: "fixed", step }, always: false, wake: Infinity });
+        const loop = createLoop(host);
+        loop.add(increment);
+        await advance(160, false);
+        expect(ticks).toEqual([]);
+        loop.arrived();
+        await advance(0, false);
+        expect(ticks).toEqual([{ now: 160, delta: step, tick: 0 }]);
+        expect(pending()).toBe(0);
+        await advance(840, false);
+        loop.arrived();
+        await advance(0, false);
+        expect(ticks).toEqual([{ now: 160, delta: step, tick: 0 }, { now: 1000, delta: step, tick: 1 }]);
+        expect(pending()).toBe(0);
+    });
+
+    it("serves a due wake once under a fractional fixed cadence", async () => {
+        const step = 1000 / 60;
+        const { host, ticks, advance, pending } = createHost({ cadence: { kind: "fixed", step }, always: false, wake: 160 });
+        createLoop(host).add(increment);
+        await advance(159, false);
+        expect(ticks).toEqual([]);
+        await advance(1, false);
+        await advance(840, false);
+        expect(ticks).toEqual([{ now: 160, delta: step, tick: 0 }]);
+        expect(pending()).toBe(0);
+    });
+
     it("under a fixed cadence ticks by step, at most maxSteps per beat, and builds no debt while quiet", async () => {
         const settings = { cadence: { kind: "fixed", step: 10, maxSteps: 2 } as Cadence, always: true, wake: Infinity };
         const { host, ticks, advance } = createHost(settings);

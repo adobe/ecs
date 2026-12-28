@@ -168,18 +168,17 @@ export const createLoop = (host: LoopHost): Loop => {
         }
         const { step } = cadence;
         const maxSteps = cadence.maxSteps ?? defaultMaxSteps;
-        reached ??= time - step;
-        const behind = Math.floor((time - reached) / step);
-        const count = Math.min(behind, maxSteps);
         const start = reached;
+        const behind = start === null ? 1 : Math.floor((time - start) / step);
+        const count = Math.min(behind, maxSteps);
         // Steps past `maxSteps` are dropped, keeping the cadence's phase.
-        reached += Math.max(behind, 0) * step;
+        reached = start === null ? time : start + Math.max(behind, 0) * step;
         if (wake <= time) served = wake;
         for (let i = 1; i <= count; i++) {
             // Each tick runs what's added as it starts: systems removed since the last one aren't in it.
             const current = ticking;
             if (stopped || current === null) return;
-            clock.now = start + i * step;
+            clock.now = start === null ? time : start + i * step;
             clock.delta = step;
             clock.tick = ticks++;
             previous = clock.now;
