@@ -57,9 +57,12 @@ empties, and avoid closures, spreads and awaits there. Measure changes with `pnp
 
 ## Pull requests
 
-Each PR costs a review, a merge and a publish, so keep one open PR at a time. Add new work and fixes to it as more
-commits; never open stacked or parallel PRs. Keep it rebased on main, with this package's version one above main's.
-Bump it by hand in `package.json`; never run the workspace `bump` script, which bumps packages this PR didn't change.
+Parallel PRs are fine for independent work; add related work and fixes to the PR they belong to as more commits, since
+each PR costs a review, a merge and a publish. Stack PRs only when a human asks for it, never on your own.
+
+Keep each PR rebased on its base, with this package's version one above the base's: main's, or for a stacked PR, that of
+the PR beneath it. When another PR merges first, rebase and bump again. Bump it by hand in `package.json`; never run the
+workspace `bump` script, which bumps packages this PR didn't change.
 
 ## Memory
 
