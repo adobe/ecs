@@ -184,7 +184,11 @@ const hashLength = function (this: HashList): number {
 const hashChanged = function (this: HashList): boolean {
     const { bucket, hash, lookup } = this[listState];
     const since = lookup.since.value;
-    if (bucket < 0) return hash.cleared > since;
+    // An empty bucket may be one another string or object left, whose id this key's now has.
+    if (bucket < 0 || hash.records[bucket * hash.stride + recordLength] === 0) {
+        if (hash.cleared > since) return true;
+        if (bucket < 0) return false;
+    }
     if (newer(hash.ticks[bucket], since)) return true;
     const { watched } = lookup;
     for (let k = 0; k < watched.length; k++) {

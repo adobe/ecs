@@ -15,7 +15,11 @@ system last ran. The list is reused, valid until its call site runs again, and c
 hold the index's key and its `with`.
 
 With `changed: true` on the lookup, a system runs only when an entity entered or left the index anywhere. Added,
-[`countPlayers`](indexes.ts#L44-L47) logs once as the players arrive.
+[`countPlayers`](indexes.ts#L44-L47) logs once as the players arrive. Writing a key its own value isn't a change, except
+that with workers a hash index of 65,536 entities or more may count as changed, and its lists too, once more than an
+eighth of them were written a key or moved to another archetype at once, or about half as many entities as the world
+holds spawned, despawned or moved. When more than 4,096 entities enter, leave or move between two runs, every list may
+read as changed.
 
 A system can't look up through an index keyed by what it writes, nor order its rows by an index that isn't sorted or
 is keyed by what it writes.

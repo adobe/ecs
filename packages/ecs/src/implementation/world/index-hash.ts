@@ -267,7 +267,7 @@ const allocateSegment = (table: HashTable, capacity: number): number => {
 };
 
 /** The slots a bucket's entries take, with an unsorted one's holes. */
-const extentOf = (table: HashTable, bucket: number): number => table.tails[bucket] < 0 ? lengthOf(table, bucket) : table.extents[bucket];
+export const extentOf = (table: HashTable, bucket: number): number => table.tails[bucket] < 0 ? lengthOf(table, bucket) : table.extents[bucket];
 
 /**
  * Gives a bucket room for `slots` slots, moving its segment to the end of the buffer when they don't fit; an unsorted
