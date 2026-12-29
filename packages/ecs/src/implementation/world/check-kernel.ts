@@ -66,7 +66,7 @@ export const kernelMismatch = (leaf: Leaf, description: KernelDescription): stri
         }
         const layout = layoutOfKey(column.component);
         if (layout !== null && layout.kind !== "linear") return `"${labelOf(column.component)}" isn't stored in linear memory.`;
-        if (!hasLeaf(layout, column.path)) return `"${labelOf(column.component)}" has no scalar at [${column.path.join(", ")}]; destructure tuples and structs or index their fields.`;
+        if (!hasLeaf(layout, column.path)) return `"${labelOf(column.component)}" has no scalar at [${column.path.join(", ")}]; destructure tuples and structs or index their fields, and compare them field by field.`;
     }
     for (const leaf of description.arrayLeaves ?? []) {
         const { path } = leaf;
@@ -96,7 +96,7 @@ export const kernelMismatch = (leaf: Leaf, description: KernelDescription): stri
         if (column.kind !== "field" || !upReadable.has(column.component)) return `reads "${labelOf(column.kind === "field" ? column.component : column.kind)}" through up, which isn't in up.read.`;
         const layout = layoutOfKey(column.component);
         if (layout !== null && layout.kind !== "linear") return `up reads "${labelOf(column.component)}", which isn't stored in linear memory.`;
-        if (!hasLeaf(layout, column.path)) return `"${labelOf(column.component)}" has no scalar at [${column.path.join(", ")}]; destructure tuples and structs or index their fields.`;
+        if (!hasLeaf(layout, column.path)) return `"${labelOf(column.component)}" has no scalar at [${column.path.join(", ")}]; destructure tuples and structs or index their fields, and compare them field by field.`;
     }
     for (const reduced of description.reductions) {
         if (!reduces.has(reduced.resource)) return `reduces "${labelOf(reduced.resource)}", which isn't in its resources' reduce.`;

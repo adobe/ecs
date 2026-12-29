@@ -69,6 +69,8 @@ export type Unit = {
     readonly presences: Map<string, number>;
     /** While a loop specialized for every optional component present, or every one absent, is printed: which; else null. */
     presentAs: boolean | null;
+    /** Each `===` and the like of values whose shapes only the body's uses of them tell, checked once it's compiled. */
+    readonly compared: { readonly node: Node; readonly operator: string; readonly values: readonly Value[] }[];
     /** Every value assigned to each local, to propagate observation. */
     readonly assignments: Map<number, Expression[]>;
     /** Locals whose value reaches an observable position. */
@@ -118,7 +120,7 @@ export const createUnit = (signature: Signature, module: Module, lists: Lists, e
     const up = signature.up === null ? null : counter++;
     if (up !== null) names.set(up, "up");
     return {
-        signature, module, lists, link, packages, target, tried, columns: [], columnIndex: new Map(), chunks: new Set(), blocks: new Set(), stampedPerCall: new Map(), booleans: new Set(), arrayWrites: new Set(), structColumns: new Set(), structResources: new Set(), replacing: null, arrayLeaves: [], resourceWrites: new Set(), readInPlace, optionalColumns: new Map(), presences: new Map(), presentAs: null, assignments: new Map(), observed: new Set(), names, shapes: new Set(), reducedShapes: new Set(), keys: [], structuredValues: new Set(), spawns: [], accumulators: [], active: new Set(),
+        signature, module, lists, link, packages, target, tried, columns: [], columnIndex: new Map(), chunks: new Set(), blocks: new Set(), stampedPerCall: new Map(), booleans: new Set(), arrayWrites: new Set(), structColumns: new Set(), structResources: new Set(), replacing: null, arrayLeaves: [], resourceWrites: new Set(), readInPlace, optionalColumns: new Map(), presences: new Map(), presentAs: null, compared: [], assignments: new Map(), observed: new Set(), names, shapes: new Set(), reducedShapes: new Set(), keys: [], structuredValues: new Set(), spawns: [], accumulators: [], active: new Set(),
         used: { read: new Set(), write: new Set(), resources: new Set(), lookups: new Map(), up: new Set() },
         up, upColumns: [], upColumnIndex: new Map(), upBooleans: new Set(), probes: [], rowLeaves: [], handles: new Set(), found: new Map(), lookupShapes: new Set(),
         next: () => counter++, expression, statement,

@@ -129,17 +129,20 @@ const bindingsIn = (program: Estree): ReadonlyMap<Node, string> => {
 
 /** Why a kernel's statements have no program: the first thing in them WASM and the GPU can't run. */
 const unprogrammable = (statements: readonly IrStatement[]): string => {
+    /** Whether WASM and the GPU can't tell that a value is missing: any but what a lookup finds. */
+    const untestable = (expression: IrExpression): boolean => expression.kind === "nullish" || expression.kind === "resourceElement";
     const inExpression = (expression: IrExpression): string | null => {
         switch (expression.kind) {
             case "string": return "it uses a string as a value, which kernels read only as keys";
             case "nullish": return `it uses ${expression.value} as a value, which WASM and the GPU have no value for`;
             case "array": case "record": return "it keeps a tuple or struct whole where WASM and the GPU need its leaves";
             case "element": return expression.index.kind === "number" || expression.index.kind === "string" ? inExpression(expression.object) : "it indexes a value at runtime, which WASM and the GPU index only statically";
-            case "logical": return expression.operator === "??" ? "it uses ??, which WASM and the GPU have no null for" : inExpression(expression.left) ?? inExpression(expression.right);
+            case "logical": return expression.operator === "??" && untestable(expression.left) ? "it uses ?? on a value that may be null or undefined, which WASM and the GPU have no value for" : inExpression(expression.left) ?? inExpression(expression.right);
             case "unary": return inExpression(expression.operand);
             case "binary": return inExpression(expression.left) ?? inExpression(expression.right);
             case "conditional": return inExpression(expression.test) ?? inExpression(expression.consequent) ?? inExpression(expression.alternate);
             case "math": for (const item of expression.arguments) { const found = inExpression(item); if (found !== null) return found; } return null;
+            case "defined": return untestable(expression.value) ? "it tests a value for undefined, which WASM and the GPU have no value for" : inExpression(expression.value);
             case "observe": return inExpression(expression.value);
             default: return null;
         }

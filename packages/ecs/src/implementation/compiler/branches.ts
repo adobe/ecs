@@ -9,8 +9,8 @@ import type { Scope } from './scope.js';
 import { fresh } from './unit.js';
 import type { Value } from './value.js';
 
-const isTrivial = (expression: Expression): boolean =>
-    expression.kind === "local" || expression.kind === "number" || expression.kind === "boolean";
+/** Whether a test is as cheap read for each leaf as from a local; one of presence says what it proves only where it's read. */
+const isTrivial = (expression: Expression): boolean => ["local", "number", "boolean", "present", "defined", "rowFound"].includes(expression.kind);
 
 /** Declares `let` locals for data's leaves, and returns them as data plus an assignment of other data to them. */
 export const temporaries = (data: Data, scope: Scope, out: Out): { readonly result: Data; readonly assign: (source: Data) => Out } => {

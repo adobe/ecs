@@ -40,9 +40,9 @@ GPU kernel keeps an array's length too: only the world's thread gives one a new 
 and writes a number, or a struct's member, as one load or store at its element's offset, and checks an index only
 where it can't prove it one of the array's: the loops over `values.length` read and write without a check, while the
 write at `values.length` is checked, and dropped. It proves an index by a loop counting up to the length, `for…of`, a
-test such as `if (i < values.length)`, or one check of a loop's bound before it. A read past the end is `NaN` in a
-kernel, as `undefined` is in arithmetic. An element held whole, `const hit = values[i]`, is a local per member it
-reads, loaded where it's held. A kernel replaces an array whole only by a map of itself whose callback reads no other
+test such as `if (i < values.length)`, or one check of a loop's bound before it. A read past the end is `undefined`, so
+`NaN` in arithmetic, unless `??` gives it another value, `values[i] ?? 0`. An element held whole,
+`const hit = values[i]`, is a local per member it reads, loaded where it's held. A kernel replaces an array whole only by a map of itself whose callback reads no other
 element; a body giving an array any other whole new value, such as [`extend`](arrays.ts#L56-L58), runs as written,
 which the build rewrites too: each struct's member it reads or writes at an index, to that member's load or store. The
 lens above each system says what it compiles to, and its Compiled tab shows the code.

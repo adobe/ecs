@@ -1,6 +1,8 @@
 // © 2026 Adobe. MIT License. See /LICENSE for details.
 import type { Path, Program } from '../world/kernel.js';
-import type { Expression, Statement } from './ir.js';
+import type { Expression, Missing, Statement } from './ir.js';
+import { hasElement } from './elements.js';
+import { neverMissing, type Known } from './missing.js';
 import { resolve } from './out.js';
 import { simplifyProgram } from './simplify-program.js';
 
@@ -31,7 +33,7 @@ const holdsGuard = (handle: number, read: number): number => -2 - handle * 1024 
  * guard proving the lookup found its entity, since JS would throw where WASM reads NaN. With `nameOf`, the program
  * carries each local's name.
  */
-export const toProgram = (statements: readonly Statement[], nameOf?: (local: number) => string, accumulators: readonly number[] = [], upLocal: number | null = null, listed = upLocal !== null, optionalReads: (lookup: number) => ReadonlySet<number> = () => new Set()): Program | null => {
+export const toProgram = (statements: readonly Statement[], nameOf?: (local: number) => string, accumulators: readonly number[] = [], upLocal: number | null = null, listed = upLocal !== null, optionalReads: (lookup: number) => ReadonlySet<number> = () => new Set(), untold: () => void = () => {}): Program | null => {
     const locals = new Map<number, number>();
     const localIndex = (local: number): number => {
         const existing = locals.get(local);
@@ -78,9 +80,14 @@ export const toProgram = (statements: readonly Statement[], nameOf?: (local: num
     };
     /** How many times each local is assigned, over every statement. */
     const assignments = new Map<number, number>();
+    /** Every value each local is assigned. */
+    const values = new Map<number, Expression[]>();
     const countAssignments = (body: readonly Statement[]): void => {
         for (const item of body) {
-            if (item.kind === "set") assignments.set(item.local, (assignments.get(item.local) ?? 0) + 1);
+            if (item.kind === "set") {
+                assignments.set(item.local, (assignments.get(item.local) ?? 0) + 1);
+                values.set(item.local, [...values.get(item.local) ?? [], item.value]);
+            }
             else if (item.kind === "if") { countAssignments(resolve(item.consequent)); countAssignments(resolve(item.alternate)); }
             else if (item.kind === "block" || item.kind === "loop" || item.kind === "intrinsic") countAssignments(resolve(item.body));
         }
@@ -121,6 +128,19 @@ export const toProgram = (statements: readonly Statement[], nameOf?: (local: num
         const handle = isNull(node.right) ? handleOf(node.left) : isNull(node.left) ? handleOf(node.right) : undefined;
         return handle === undefined ? undefined : { handle, found: node.operator === "!==" || node.operator === "!=" };
     };
+    const known: Known = { valuesOf: local => values.get(local), optional: () => false, leaves: true };
+    /** The handle a value that may be missing comes from, and its read there: null for what the lookup or `up` found itself. */
+    const missingOf = (node: Expression): { readonly handle: number; readonly read: number | null; readonly optional: boolean } | undefined => {
+        const handle = handleOf(node);
+        if (handle !== undefined) return { handle, read: null, optional: true };
+        const access = accessOf(node);
+        const [read] = access?.keys ?? [];
+        return access === undefined || access.handle === upHandle || read?.kind !== "number" ? undefined : { handle: access.handle, read: read.value, optional: access.optional };
+    };
+    const mayLack = (handle: number, read: number): boolean => {
+        const lookup = lookupOf.get(handle);
+        return lookup !== undefined && optionalReads(lookup).has(read);
+    };
     /** Handles a test proves found when it is `truthy`. */
     const proves = (node: Expression, truthy: boolean): Guards => {
         const inner = unwrap(node);
@@ -130,6 +150,11 @@ export const toProgram = (statements: readonly Statement[], nameOf?: (local: num
         if (test !== undefined) return test.found === truthy ? new Set([test.handle]) : none;
         const held = optionalRead(inner);
         if (held !== undefined) return truthy ? new Set([held.handle, holdsGuard(held.handle, held.read)]) : none;
+        if (inner.kind === "defined") {
+            const source = missingOf(inner.value);
+            if (source === undefined || !truthy || (source.read === null && inner.missing === "undefined")) return none;
+            return new Set([source.handle, ...source.read === null || !mayLack(source.handle, source.read) ? [] : [holdsGuard(source.handle, source.read)]]);
+        }
         const holds = holdsTest(inner);
         if (holds !== undefined) return holds.holds === truthy ? new Set([holds.handle, holdsGuard(holds.handle, holds.read)]) : none;
         if (inner.kind === "unary" && inner.operator === "!") return proves(inner.operand, !truthy);
@@ -154,6 +179,38 @@ export const toProgram = (statements: readonly Statement[], nameOf?: (local: num
         }
         const leafPath: Path = path;
         return { kind: "lookupLeaf", handle, read: read.value, path: leafPath };
+    };
+    /** Whether a value isn't missing, or undefined where nothing the program has tells. */
+    const definedness = (value: Expression, missing: Missing, guards: Guards): Program.Expression | undefined => {
+        const node = unwrap(value);
+        const always: Program.Expression = { kind: "boolean", value: true };
+        const source = missingOf(node);
+        if (source !== undefined) {
+            if (source.read === null) return missing === "undefined" ? always : found(source.handle);
+            // JS throws reading into a lookup that found nothing, unless through `?.`.
+            if (!source.optional && !guards.has(source.handle)) return undefined;
+            return mayLack(source.handle, source.read) ? { kind: "lookupHas", handle: source.handle, read: source.read } : found(source.handle);
+        }
+        if (neverMissing(node, missing, known)) return always;
+        const chosen = (test: Expression, consequent: Expression | null, alternate: Expression | null): Program.Expression | undefined => {
+            const condition = expression(test, guards, true);
+            const left = consequent === null ? always : definedness(consequent, missing, union(guards, proves(test, true)));
+            const right = alternate === null ? always : definedness(alternate, missing, union(guards, proves(test, false)));
+            return condition && left && right && { kind: "conditional", test: condition, consequent: left, alternate: right };
+        };
+        switch (node.kind) {
+            case "nullish": return { kind: "boolean", value: false };
+            case "rowLeaf": case "rowEntity": return found(handleFor(node.row));
+            case "arrayElement": return expression(hasElement(node.array, node.element), guards, true);
+            case "conditional": return chosen(node.test, node.consequent, node.alternate);
+            case "logical":
+                if (node.operator === "||") return chosen(node.left, null, node.right);
+                if (node.operator === "&&") return chosen(node.left, node.right, node.left);
+                return chosen({ kind: "defined", value: node.left, missing: "nullish" }, null, node.right);
+            default:
+                untold();
+                return undefined;
+        }
     };
     /** `test` is set where only truthiness matters, so a lookup result may stand for `found`. */
     const expression = (node: Expression, guards: Guards, test: boolean): Program.Expression | undefined => {
@@ -188,10 +245,19 @@ export const toProgram = (statements: readonly Statement[], nameOf?: (local: num
             case "binary": {
                 const left = expression(node.left, guards, false);
                 const right = expression(node.right, guards, false);
+                // `undefined` equals `undefined`, where NaN doesn't.
+                if (["===", "!==", "==", "!="].includes(node.operator) && !neverMissing(node.left, "undefined", known) && !neverMissing(node.right, "undefined", known)) {
+                    const present = definedness(node.left, "undefined", guards);
+                    const other = definedness(node.right, "undefined", guards);
+                    if (left === undefined || right === undefined || present === undefined || other === undefined) return undefined;
+                    const both: Program.Expression = { kind: "logical", operator: "&&", left: { kind: "unary", operator: "!", operand: present }, right: { kind: "unary", operator: "!", operand: other } };
+                    const equal: Program.Expression = { kind: "logical", operator: "||", left: { kind: "binary", operator: node.operator === "===" || node.operator === "!==" ? "===" : "==", left, right }, right: both };
+                    return node.operator === "===" || node.operator === "==" ? equal : { kind: "unary", operator: "!", operand: equal };
+                }
                 return left && right && { kind: "binary", operator: node.operator, left, right };
             }
             case "logical": {
-                if (node.operator === "??") return undefined;
+                if (node.operator === "??") return expression({ kind: "conditional", test: { kind: "defined", value: node.left, missing: "nullish" }, consequent: node.left, alternate: node.right }, guards, test);
                 const left = expression(node.left, guards, test);
                 const right = expression(node.right, node.operator === "&&" ? union(guards, proves(node.left, true)) : union(guards, proves(node.left, false)), test);
                 return left && right && { kind: "logical", operator: node.operator, left, right };
@@ -207,6 +273,9 @@ export const toProgram = (statements: readonly Statement[], nameOf?: (local: num
                 return items && { kind: "math", name: node.name, arguments: items };
             }
             case "observe": return expression(node.value, guards, test);
+            case "defined": return definedness(node.value, node.missing, guards);
+            // Only a test tells what is missing from NaN, as which `undefined` counts in everything else.
+            case "nullish": return node.value === "undefined" ? { kind: "number", value: NaN } : undefined;
             case "lane": {
                 const value = expression(node.value, guards, false);
                 return value && { kind: "lane", intrinsic: node.intrinsic, lane: node.lane, value };

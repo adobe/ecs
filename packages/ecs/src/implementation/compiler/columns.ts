@@ -1,6 +1,7 @@
 // © 2026 Adobe. MIT License. See /LICENSE for details.
 import type { Path } from '../world/kernel.js';
 import type { Expression } from './ir.js';
+import type { Value } from './value.js';
 import { keyIndex, type Unit } from './unit.js';
 
 const column = (unit: Unit, identity: string, description: string): number => {
@@ -69,3 +70,11 @@ export const componentRead = (unit: Unit, value: { readonly component: string; r
     value.up === true ? upFieldRead(unit, value.component, [...value.path, ...path]) : fieldRead(unit, value.component, [...value.path, ...path]);
 
 export const entityRead = (unit: Unit): Expression => ({ kind: "column", column: column(unit, "entity", `{ kind: "entity" }`) });
+
+/** Whether the body reads or writes fields of a component's value at its path, of the row's or, through `up`, its parent's. */
+export const hasFields = (unit: Unit, value: Value): boolean => {
+    if (value.kind !== "component") return false;
+    const prefix = value.up === true ? `${value.component} ` : `field ${value.component} `;
+    const inside = `${JSON.stringify(value.path).slice(0, -1)}${value.path.length === 0 ? "" : ","}`;
+    return [...(value.up === true ? unit.upColumnIndex : unit.columnIndex).keys()].some(identity => identity.startsWith(`${prefix}${inside}`) && identity !== `${prefix}[]`);
+};

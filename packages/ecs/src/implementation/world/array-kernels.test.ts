@@ -105,12 +105,12 @@ for (const value of values) row[order] = row[order] + value;`);
         expect(text).not.toContain("nan");
     });
 
-    it("check an index they can't prove, reading NaN and dropping a write past the end", async () => {
+    it("check an index they can't prove, reading undefined and dropping a write past the end", async () => {
         const compiled = await compile(`const values = row[samples];
 const at = row[order];
 values[at] = 1;
 row[order] = values[at + 1];`);
-        expect(compiled.js).toMatch(/\(a0\[i\]\[\(?[a-z_0-9]+ \+ 1\)?\] \?\? NaN\)/);
+        expect(compiled.js).toMatch(/ = a0\[i\]\[\(?[a-z_0-9]+ \+ 1\)?\];/);
         const text = wat(compiled);
         // A read selects NaN past the end; a write is behind a test.
         expect(text).toContain("select");
@@ -122,13 +122,11 @@ row[order] = values[at + 1];`);
 let total = 0;
 for (let i = 0; i < row[order]; i++) if (i < values.length) total += values[i];
 row[order] = total;`);
-        expect(guarded.js).not.toContain("?? NaN");
         expect(wat(guarded)).not.toContain("nan");
         const strided = await compile(`const values = row[samples];
 let total = 0;
 for (let i = 0; i + 1 < values.length; i += 2) total += values[i] * values[i + 1];
 row[order] = total;`);
-        expect(strided.js).not.toContain("?? NaN");
         expect(wat(strided)).not.toContain("nan");
         const hoisted = await compile(`const values = row[samples];
 const n = 4;
@@ -137,7 +135,6 @@ for (let i = 0; i < n; i++) total += values[i];
 row[order] = total;`);
         // One check of the bound against the length picks the loop that reads without a check; the other checks each.
         expect(hoisted.js).toContain("(4 <= a0[i].length)");
-        expect(count(hoisted.js, /\?\? NaN/g)).toBe(1);
         expect(count(hoisted.js, /a0\[i\]\[i_\d+\]/g)).toBe(2);
     });
 

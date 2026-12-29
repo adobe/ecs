@@ -2,7 +2,7 @@
 import type { Node, ObjectExpression } from 'estree';
 import { bind } from './bind.js';
 import { changedColumns } from './columns.js';
-import { expression } from './expression.js';
+import { checkComparisons, expression } from './expression.js';
 import { fail } from './failure.js';
 import type { Link } from './link.js';
 import type { PackageCopies } from './package-copies.js';
@@ -43,7 +43,7 @@ const invariant = (expression: Expression, hoisted: ReadonlySet<number>): boolea
     switch (expression.kind) {
         case "number": case "boolean": case "string": case "nullish": case "args": case "resource": case "shared": return true;
         case "local": return hoisted.has(expression.local);
-        case "observe": case "lane": return same(expression.value);
+        case "observe": case "lane": case "defined": return same(expression.value);
         case "unary": return same(expression.operand);
         case "binary": case "logical": return same(expression.left) && same(expression.right);
         case "conditional": return same(expression.test) && same(expression.consequent) && same(expression.alternate);
@@ -160,6 +160,7 @@ export const compileKernel = (declaration: ObjectExpression, body: Node, module:
         } else {
             statement({ type: "ExpressionStatement", expression: body.body, start: body.body.start, end: body.body.end }, scope, rows);
         }
+        checkComparisons(unit);
         return { unit, prelude, rows };
     };
     // Which resources the body writes shows only once it's compiled, so a body that writes any is compiled again.
@@ -210,11 +211,13 @@ export const compileKernel = (declaration: ObjectExpression, body: Node, module:
         const declared = unit.signature.lookups[lookup];
         return new Set(declared === undefined ? [] : declared.read.flatMap((name, read) => declared.optionalComponents.includes(name) ? [read] : []));
     };
-    const program = optionalListed ? null : toProgram(statements, target === "gpu" ? local => localName(unit, local) : undefined, accumulators, unit.up, listed, optionalReads);
+    let untold = false;
+    const program = optionalListed ? null : toProgram(statements, target === "gpu" ? local => localName(unit, local) : undefined, accumulators, unit.up, listed, optionalReads, () => { untold = true; });
     if (target === "gpu") {
         if (lookups.length > 0) fail(declaration, "a GPU kernel can't use lookups yet");
         if (filtered) fail(declaration, "a GPU kernel can't use change filters yet");
         if (reduced.length > 0) fail(declaration, "a GPU kernel can't use reductions yet");
+        if (program === null && untold) fail(body, "a GPU kernel can't tell whether this body's values are missing where it tests that: test or give a fallback, with ??, where each is read, rather than after a local or a branch kept it");
         if (program === null) fail(body, "a GPU kernel can't issue commands or use values that aren't numbers or booleans");
         else if (loops(program.body)) fail(body, "a GPU kernel can't use lookups yet");
     }

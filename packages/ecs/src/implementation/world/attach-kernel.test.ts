@@ -7,7 +7,7 @@ it("rejects a kernel lookup of a string, which kernels don't read, where the ker
 });
 
 it("rejects a compiled kernel that doesn't match its schemas where the kernel is declared", async () => {
-    await expect(import("./kernel-path.test-helper.js")).rejects.toThrow(`"kernelPathTest/pair" has no scalar at [2]; destructure tuples and structs or index their fields.`);
+    await expect(import("./kernel-path.test-helper.js")).rejects.toThrow(`"kernelPathTest/pair" has no scalar at [2]; destructure tuples and structs or index their fields, and compare them field by field.`);
 });
 
 it("compiles an unflagged system whose body fits, and runs as written one whose kernel wouldn't match its schemas", async () => {

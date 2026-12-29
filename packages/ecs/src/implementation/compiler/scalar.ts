@@ -23,12 +23,18 @@ export const requireReadable = (node: Node, scope: Scope, component: string): vo
     scope.unit.used.read.add(component);
 };
 
+/** Fails for `up?.[key]`, `undefined` where there's no parent, but where a fallback replaces it. */
+export const requirePresent = (value: Value, node: Node): void => {
+    if (value.kind === "component" && value.optional === true) fail(node, "up is read only where it isn't null: test up === null first, or give up?.[key] a fallback with ??");
+};
+
 /** A value used as a number or boolean. A component of unknown shape is read as a scalar. */
 export const scalar = (value: Value, node: Node, scope: Scope): Expression => {
     switch (value.kind) {
         case "scalar": case "dynamic": case "found":
             return value.expression;
         case "component":
+            requirePresent(value, node);
             if (value.up === true) return componentRead(scope.unit, value);
             requireReadable(node, scope, value.component);
             return fieldRead(scope.unit, value.component, value.path);

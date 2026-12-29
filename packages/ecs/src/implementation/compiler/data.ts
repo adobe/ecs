@@ -20,11 +20,8 @@ export type Data =
  * element used, or a struct of the fields used. With none, it is one leaf.
  */
 const snapshotData = (unit: Scope["unit"], snapshot: Snapshot, path: Path): Data => {
-    const below = [...snapshot.leaves.keys()].flatMap((identity): Path[] => {
-        const leafPath: unknown = JSON.parse(identity);
-        if (!Array.isArray(leafPath) || leafPath.length <= path.length || !path.every((item, index) => leafPath[index] === item)) return [];
-        return [leafPath.filter((item): item is number | string => typeof item === "number" || typeof item === "string")];
-    });
+    const below = [...snapshot.named, ...[...snapshot.leaves.values()].map(leaf => leaf.path)]
+        .filter(leaf => leaf.length > path.length && path.every((item, index) => leaf[index] === item));
     const next = below.map(item => item[path.length]);
     if (next.length === 0) return { kind: "leaf", expression: local(snapshotLeaf(unit, snapshot, path)) };
     if (next.every(item => typeof item === "number")) {

@@ -10,6 +10,8 @@ export const arrayIdentity = (array: ArraySource): string => array.kind === "col
 import type { Out } from './out.js';
 
 export type Binary = Exclude<BinaryOperator, "in" | "instanceof">;
+/** What counts as a missing value: only `undefined`, as a default does, or `null` too, as `??` does. */
+export type Missing = "undefined" | "nullish";
 export type Unary = "-" | "+" | "!" | "~";
 
 const unaryOperators: ReadonlySet<string> = new Set(["-", "+", "!", "~"]);
@@ -58,6 +60,8 @@ export type Expression =
     | { readonly kind: "rowEntity"; readonly row: number; readonly lookup: number }
     /** Whether the row in `row` was found: `true` or `null` in JS, so it tests as a lookup's result does. */
     | { readonly kind: "rowFound"; readonly row: number; readonly lookup: number }
+    /** Whether a value isn't missing: the call's archetype, lookup, parent or caller may give none. */
+    | { readonly kind: "defined"; readonly value: Expression; readonly missing: Missing }
     // JS only:
     | { readonly kind: "nullish"; readonly value: "null" | "undefined" }
     | { readonly kind: "string"; readonly value: string }
@@ -118,7 +122,7 @@ export const references = (expression: Expression, matches: (node: Expression) =
         case "binary": case "logical": return references(expression.left, matches) || references(expression.right, matches);
         case "conditional": return [expression.test, expression.consequent, expression.alternate].some(item => references(item, matches));
         case "math": return expression.arguments.some(item => references(item, matches));
-        case "observe": case "lane": return references(expression.value, matches);
+        case "observe": case "lane": case "defined": return references(expression.value, matches);
         case "element": return references(expression.object, matches) || references(expression.index, matches);
         case "resourceElement": case "arrayElement": return references(expression.element, matches);
         case "array": return expression.items.some(item => references(item, matches));

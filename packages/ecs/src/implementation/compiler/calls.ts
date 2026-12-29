@@ -1,11 +1,12 @@
 // © 2026 Adobe. MIT License. See /LICENSE for details.
 import { isNamespaceMember } from './key.js';
 import type { SimpleCallExpression, Expression as SourceExpression, Node, SpreadElement, Statement as SourceStatement } from 'estree';
-import { mergeBranches } from './branches.js';
+import { choose, mayLack, presentTest } from './fallback.js';
 import { bind } from './bind.js';
 import { observe, set } from './booleans.js';
 import { access } from './access.js';
 import { dataValue, leavesOf, mapLeaves, materialize, toData } from './data.js';
+import { patternNames } from './estree.js';
 import { fail, within } from './failure.js';
 import { local, references, type Expression, type Statement } from './ir.js';
 import type { Program } from '../world/kernel.js';
@@ -30,9 +31,13 @@ const scalarArgument = (node: SourceExpression | SpreadElement, scope: Scope, ou
  * component stored in linear memory takes.
  */
 export const commandValue = (name: string, node: Node, scope: Scope, out: Out): Expression => {
-    const data = toData(scope.unit.expression(node, scope, out), node, scope);
+    const value = scope.unit.expression(node, scope, out);
+    const data = toData(value, node, scope);
     if (data.kind !== "leaf") scope.unit.structuredValues.add(name);
-    return temporary(scope, out, "value", observe(scope.unit, materialize(data)));
+    const made = materialize(data);
+    // A struct that may be missing is `undefined` then, not a struct of missing fields.
+    const present = data.kind !== "leaf" && mayLack(value) ? presentTest(value, "undefined", scope) : null;
+    return temporary(scope, out, "value", observe(scope.unit, present === null ? made : { kind: "conditional", test: present, consequent: made, alternate: undefinedValue }));
 };
 
 /** A value as a temporary, so command arguments are evaluated in source order before the command starts. */
@@ -227,9 +232,9 @@ export const helperBlock = (name: string, segments: readonly Segment[], node: No
             };
             const consequentOut: Out = [];
             const alternateOut: Out = [];
-            const consequent = toData(branch(statement.consequent, consequentOut), statement.consequent, scope);
-            const alternate = toData(branch(statement.alternate, alternateOut), statement, scope);
-            return mergeBranches(statement, test, consequent, consequentOut, alternate, alternateOut, scope, out);
+            const consequent = branch(statement.consequent, consequentOut);
+            const alternate = branch(statement.alternate, alternateOut);
+            return choose(statement, test, consequent, consequentOut, statement.consequent, alternate, alternateOut, statement, scope, out);
         }
         unit.statement(statement, scope, out);
     }
@@ -286,19 +291,21 @@ const inline = (helper: Extract<Value, { kind: "function" }>, node: SimpleCallEx
     if (unit.active.has(helper.identity)) return fail(node, `${helper.name} is recursive`);
     if (node.arguments.length > helper.params.length) return fail(node, `${helper.name} takes ${helper.params.length} arguments`);
     const values = node.arguments.map(item => unit.expression(argument(item), scope, out));
-    if (values.length < helper.params.length) return fail(node, `${helper.name} needs ${helper.params.length} arguments`);
+    const required = helper.params.reduce((count, param, index) => param.type === "AssignmentPattern" ? count : index + 1, 0);
+    if (values.length < required) return fail(node, `${helper.name} needs ${required} arguments`);
     unit.active.add(helper.identity);
     const body = (argumentOf: (index: number) => Value, bodyOut: Out): Value => {
         const compile = (): Value => {
             const inner = rootScope(unit, true, helper.module);
-            helper.params.forEach((param, index) => bind(param, argumentOf(index), "parameter", inner, bodyOut));
+            const unbound = new Set(helper.params.flatMap(patternNames));
+            helper.params.forEach((param, index) => bind(param, argumentOf(index), "parameter", inner, bodyOut, unbound));
             return helper.body.type === "BlockStatement"
                 ? helperBlock(helper.name, [{ statements: helper.body.body, scope: inner }], helper.body, bodyOut)
                 : unit.expression(helper.body, inner, bodyOut);
         };
         return helper.module === unit.module ? compile() : within(node, frameIn(helper.module, helper.name), compile);
     };
-    const argumentOf = (index: number): Value => values[index] ?? fail(node, `${helper.name} needs ${helper.params.length} arguments`);
+    const argumentOf = (index: number): Value => values[index] ?? none;
     const result = (unit.target === "gpu" && helper.intrinsic !== undefined ? intrinsicCall(helper, helper.intrinsic, values, node, scope, out, body) : null)
         ?? body(argumentOf, out);
     unit.active.delete(helper.identity);

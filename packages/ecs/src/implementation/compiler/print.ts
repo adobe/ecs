@@ -4,6 +4,7 @@ import type { ArraySource, Expression, Statement } from './ir.js';
 import { resolve, type Out } from './out.js';
 import { rowLabel } from './statement.js';
 import type { Unit } from './unit.js';
+import { alwaysTrue } from './missing.js';
 import { presence } from './columns.js';
 
 /** A number as JS source that reads back as the same f64. */
@@ -38,8 +39,9 @@ export const printExpression = (unit: Unit, expression: Expression, observed: bo
         case "boolean": return String(expression.value);
         case "column": {
             const column = expression.column;
-            // In the loop for archetypes without every optional component, theirs read undefined without a load.
-            if (unit.presentAs === false && unit.optionalColumns.has(column)) return "undefined";
+            // In the loop for archetypes without any optional component a test tells of, theirs read undefined without a load.
+            const component = unit.keys[unit.optionalColumns.get(column) ?? -1];
+            if (unit.presentAs === false && component !== undefined && unit.presences.has(component)) return "undefined";
             // An optional component's column is empty in an archetype without it, where it reads undefined. The entity
             // column is never boolean.
             const read = observed && unit.columnIndex.get("entity") !== column
@@ -58,17 +60,15 @@ export const printExpression = (unit: Unit, expression: Expression, observed: bo
         }
         case "resource": return `r${expression.index}${printPath(expression.path)}`;
         case "resourceElement": return `r${expression.index}[${print(expression.element)}]`;
-        // A checked read past the end is NaN, as WASM reads it; a proven one reads the element alone.
         case "arrayElement": {
             const leaf = structLeaf(unit, expression.array, expression.path);
             if (leaf !== null) {
-                // A checked leaf reads through its leaf, NaN past the end; a proven one, its view at the element's offset.
-                if (expression.checked) return `(al${leaf}.read(${printArray(expression.array)}, ${print(expression.element)}) ?? NaN)`;
+                // A checked leaf reads through its leaf, undefined past the end; a proven one, its view at the element's offset.
+                if (expression.checked) return `al${leaf}.read(${printArray(expression.array)}, ${print(expression.element)})`;
                 const read = `${printArray(expression.array)}.views[lw${leaf}][${print(expression.element)} * ls${leaf} + lo${leaf}]`;
                 return observed ? `(lb${leaf} ? ${read} !== 0 : ${read})` : read;
             }
-            const read = `${printArray(expression.array)}[${print(expression.element)}]`;
-            return expression.checked ? `(${read} ?? NaN)` : read;
+            return `${printArray(expression.array)}[${print(expression.element)}]`;
         }
         case "arrayLength": return `${printArray(expression.array)}.length`;
         case "args": return `args${printPath(expression.path)}`;
@@ -76,7 +76,8 @@ export const printExpression = (unit: Unit, expression: Expression, observed: bo
         case "local": return localName(unit, expression.local);
         case "unary": return `(${expression.operator}${print(expression.operand)})`;
         case "binary": case "logical": return `(${print(expression.left)} ${expression.operator} ${print(expression.right)})`;
-        case "conditional": return `(${print(expression.test)} ? ${print(expression.consequent)} : ${print(expression.alternate)})`;
+        case "defined": return isCertain(unit, expression) ? "true" : `(${print(expression.value)} ${expression.missing === "undefined" ? "!== undefined" : "!= null"})`;
+        case "conditional": return isCertain(unit, expression.test) ? print(expression.consequent) : `(${print(expression.test)} ? ${print(expression.consequent)} : ${print(expression.alternate)})`;
         case "math": return `Math.${expression.name}(${expression.arguments.map(print).join(", ")})`;
         case "observe": return printExpression(unit, expression.value, true);
         case "lane": return print(expression.value);
@@ -93,6 +94,10 @@ export const printExpression = (unit: Unit, expression: Expression, observed: bo
         case "record": return `{ ${expression.fields.map(([name, item]) => `${JSON.stringify(name)}: ${print(item)}`).join(", ")} }`;
     }
 };
+
+/** Whether a test, of a value's presence or of a local, always passes, whose other branch is left out. */
+const isCertain = (unit: Unit, test: Expression): boolean => (test.kind === "defined" || test.kind === "local")
+    && alwaysTrue(test, { valuesOf: local => unit.assignments.get(local), optional: column => unit.optionalColumns.has(column), leaves: false });
 
 type Labels = ReadonlyMap<number, "block" | "loop">;
 
@@ -128,6 +133,7 @@ const printStatement = (unit: Unit, statement: Statement, labels: Labels): strin
             return unit.stampedPerCall.has(statement.chunks) ? row : `${row}\nc${statement.blocks}[i >> ${blockShift}] = tick;\nc${statement.chunks}[i >> ${chunkShift}] = tick;`;
         }
         case "if": {
+            if (isCertain(unit, statement.test)) return `{\n${printStatements(unit, statement.consequent, labels)}\n}`;
             const alternate = printStatements(unit, statement.alternate, labels);
             return `if (${value(statement.test)}) {\n${printStatements(unit, statement.consequent, labels)}\n}${alternate === "" ? "" : ` else {\n${alternate}\n}`}`;
         }

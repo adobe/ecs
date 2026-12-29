@@ -407,10 +407,13 @@ export const simplifyProgram = (program: Program): Program => {
     let body = program.body;
     for (let pass = 0; pass < 8; pass++) {
         const sets = new Map<number, number>();
-        const reads = new Map<number, number>();
-        countUses(body, sets, reads);
+        countUses(body, sets, new Map());
         const single = new Set([...sets].filter(([local, count]) => count === 1 && !accumulators.has(local)).map(([local]) => local));
-        const folded = dropAssignments(foldStatements(mergeTails(hoistCommon(body, single)), new Map(), single), new Set([...sets.keys()].filter(local => !accumulators.has(local) && (reads.get(local) ?? 0) === 0)));
+        // Hoisting makes one arm's reads those of the other's local, which nothing may have read before.
+        const hoisted = mergeTails(hoistCommon(body, single));
+        const reads = new Map<number, number>();
+        countUses(hoisted, new Map(), reads);
+        const folded = dropAssignments(foldStatements(hoisted, new Map(), single), new Set([...sets.keys()].filter(local => !accumulators.has(local) && (reads.get(local) ?? 0) === 0)));
         const unchanged = same(folded, body);
         body = folded;
         if (unchanged) break;

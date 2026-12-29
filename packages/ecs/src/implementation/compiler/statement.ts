@@ -9,6 +9,7 @@ import { arrayIdentity, local, not, number, type ArraySource, type Expression as
 import type { Out } from './out.js';
 import { scalar } from './scalar.js';
 import { childScope, findLocal, proven, type Fact, type Scope } from './scope.js';
+import { snapshotLeaf } from './snapshot.js';
 import { fresh, label } from './unit.js';
 import { scalarValue } from './value.js';
 
@@ -136,7 +137,9 @@ const invariant = (node: Node, scope: Scope): IrExpression | null => {
     if (node.type === "Literal" && typeof node.value === "number") return number(node.value);
     if (node.type !== "Identifier") return null;
     const found = findLocal(scope, node.name);
-    return found !== undefined && !found.mutable && found.value.kind === "scalar" ? found.value.expression : null;
+    if (found === undefined || found.mutable) return null;
+    if (found.value.kind === "snapshot" && found.value.path.length === 0) return local(snapshotLeaf(scope.unit, found.value.snapshot, []));
+    return found.value.kind === "scalar" ? found.value.expression : null;
 };
 
 /** A counter's step, `i = i + k`, as `(i + k) | 0`, which WASM keeps in an i32; any other statement as it is. */

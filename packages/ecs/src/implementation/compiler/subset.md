@@ -9,7 +9,8 @@ row         = identifier | pattern            // parameters may be destructured
 statement   = declaration | (assignment | update | call) {"," (assignment | update | call)} | if | loop | break | continue
             | return | block | ";"
 declaration = ("const" | "let") pattern "=" expression { "," pattern "=" expression }
-pattern     = identifier | "[" pattern { "," pattern } "]" | "{" field [":" pattern] { "," ... } "}"
+pattern     = identifier | "[" item { "," item } "]" | "{" field [":" pattern] ["=" expression] { "," ... } "}"
+item        = pattern ["=" expression]        // a default, for a value that is undefined; not in an assignment's
 assignment  = target ("=" | "+=" | "-=" | "*=" | "/=" | "%=" | "**=" | "&=" | "|=" | "^=" | "<<=" | ">>=" | ">>>=") expression
 target      = let-local | pattern of let-locals | "row[" component "]"
 update      = ("++" | "--") target | target ("++" | "--")
@@ -51,8 +52,8 @@ call        = Math-function | helper | lookup | command | reducer
   members, `a[i] = a[j]`, it fails at registration. An array is replaced whole only by a map of itself,
   `row[k] = row[k].map((element, index) => ...)`, keeping its length: a loop storing each element in place, which fails
   where the callback reads another element of the array.
-  An index the compiler can't prove one of its elements is checked: a read past the end is NaN, a write dropped. A
-  kernel reading one has no optional components, and reads none through a lookup or `up`.
+  An index the compiler can't prove one of its elements is checked: a read past the end is `undefined`, which WASM and
+  the GPU hold as NaN, telling it apart where the body tests it (`??` below), and a write is dropped. A kernel reading one has no optional components, and reads none through a lookup or `up`.
 - **`context.resources[resource]`** reads a resource in `resources.read`, and `context.input` the system's input.
   Kernels don't write resources; they reduce into them.
 - **Declarations list exactly what the body uses.** Every component in `components.read`, `components.write` and a
@@ -63,6 +64,16 @@ call        = Math-function | helper | lookup | command | reducer
 - **Shapes are known at build time.** A local holding a component value takes its shape from the leaves the body uses
   or assigns. A tuple or struct component value written or contributed whole with none of its leaves used, as in `row[a] = row[b]`,
   fails at registration: destructure it or index its fields.
+- **`a ?? b`** gives `a`, or `b` where `a` is `null` or `undefined`, evaluating `b` only there. Tuples and structs are
+  chosen leaf by leaf: `row[local] ?? none` for an optional component, `lookup.name(entity)?.[component] ?? none`,
+  `up?.[component] ?? none` and `values[i] ?? none` for an array's element, with `none` a constant or another such
+  value of the same shape. `up?.[component]` is only read with a fallback. A local keeps whether what it holds is
+  missing. The JS kernel takes any value; WASM and the GPU, which hold a missing number as NaN, tell it where the
+  value is read or a local is bound to it, so a body testing one that a plain number's `let` or a branch with
+  statements kept, a typed array resource's element, or an input that may lack it, has no WASM, and fails the build as
+  a GPU kernel.
+- **`===` of two tuples or structs** fails the build, since JavaScript compares which objects they are: compare their
+  fields.
 
 ## Calls
 
@@ -71,18 +82,23 @@ call        = Math-function | helper | lookup | command | reducer
 - **Helpers:** functions and constants of any module the build resolves to a file, the kernel's own included, the
   package's math types among them. Each call is inlined in its own module's scope. A helper's body is in the same
   subset; it may `return` early inside `if`, and returns its value at its end, or nothing (`undefined`) where it only
-  issues commands. No recursion, no closures, no default or rest parameters, no spread.
+  issues commands. A parameter may have a default, `(value, factor = 2)`, or destructure with defaults,
+  `({ x, y = 0 } = origin)`: each is evaluated in the helper's own module, may read the parameters before it, and is
+  taken where the argument is missing or `undefined`, not `null`. An argument may be left out only for a parameter
+  with a default. No recursion, no closures, no rest parameters, no spread.
 - **Lookups:** `context.lookup.name(entity)` returns the other entity's values in that lookup's `read`, or `null`.
   A component in its `write` is assigned whole, `found[component] = value`, which stamps that row changed.
 - **Reductions:** `context.reduce[resource](value)` contributes a value to a resource in `reduce`; see `design.md`.
 - **Commands:** `context.commands.spawn(components)({ [component]: value, ... })`, `despawn(entity)`,
   `add(entity, component, value)` or `add(entity, components, { ... })`, and `remove(entity, component)` or
   `remove(entity, components)`, with component keys bound at module scope. A list of components is an array literal of
-  them, or a constant holding one (`as const`), in the module of the code issuing the command, the kernel's or a
-  helper's, or imported, also through re-exports and namespaces, its keys read in the scope of the module that
-  declares it; a component it lists that a command gives no value starts at its start. A list's values are a struct
-  keyed by its components, `{ [component]: value }`, written in the command or held by a local or returned by a helper,
-  each value evaluated where the struct is written; such a struct is only a command's value. A key the kernel's module
+  them, or a constant holding one (`as const`), itself or in a field of an object literal at any depth,
+  `Moving.components`, in the module of the code issuing the command, the kernel's or a helper's, or imported, also
+  through re-exports and namespaces, its keys read in the scope of the module that declares it. A list may spread
+  others its module can read, and an object literal other objects. A component it lists that a command gives no value
+  starts at its start. A list's values are a struct keyed by its components, `{ [component]: value }`, written in the
+  command or held by a local or returned by a helper, each value evaluated where the struct is written; such a struct
+  is only a command's value. A key the kernel's module
   doesn't import is imported by its compiled module from the module defining it, which must export it. A list the
   build can't read, such as one computed when its module runs, fails the build at the command. `add` and `remove` take a name as one key when its definition is `Symbol(...)`, as a
   list when it's a list, and otherwise fail the build with the reason; a name from a package external to the build,

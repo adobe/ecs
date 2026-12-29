@@ -110,9 +110,8 @@ export const access = (value: Value, key: Key, node: Node, scope: Scope, optiona
             if (lookup === undefined || key.kind !== "binding" || index < 0) return fail(node, up === null ? "a lookup result is indexed by a component in that lookup's read, or by changed with changed declared" : "up is indexed by a component in up.read");
             if (up !== null) {
                 // Read straight from the parent's columns, at the parent's row.
-                if (optional) return fail(node, "up is read only where it isn't null: test up === null first");
                 scope.unit.used.up.add(key.name);
-                return { kind: "component", component: key.name, path: [], up: true };
+                return { kind: "component", component: key.name, path: [], up: true, ...optional ? { optional } : {} };
             }
             else {
                 const used = scope.unit.used.lookups;

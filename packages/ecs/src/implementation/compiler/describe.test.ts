@@ -123,10 +123,9 @@ describe("a module's systems described", () => {
         expect(system.runs).toBe(`Its body as written, on the "world" thread`);
     });
 
-    it("says why a body reading an optional component has no WASM, and can't be a GPU kernel", () => {
+    it("shows the WASM of a body reading an optional component, and says why it can't be a GPU kernel", () => {
         const system = described("optional");
-        expect(system).toMatchObject({ js: { kind: "compiled" }, runs: "The JS kernel, on the kernel pool's workers" });
-        expect(reasonOf(system.wasm)).toBe("it uses ??, which WASM and the GPU have no null for");
+        expect(system).toMatchObject({ js: { kind: "compiled" }, wasm: { kind: "compiled" }, runs: expect.stringMatching(/^WASM on the kernel pool's workers/) });
         expect(reasonOf(system.wgsl)).toMatch(/^GPU kernels need `kernel: "gpu"`, and this body can't be one: a GPU kernel can't have optional components/);
     });
 

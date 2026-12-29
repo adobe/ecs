@@ -2,22 +2,19 @@
 import type { ConditionalExpression, Identifier, LogicalExpression, Node, ObjectExpression } from 'estree';
 import { access } from './access.js';
 import { observe, set } from './booleans.js';
-import { mergeBranches } from './branches.js';
 import { call, commandName, commandValue } from './calls.js';
 import { dataValue, leavesOf, mapLeaves, sameShape, toData, type Data } from './data.js';
 import { fail } from './failure.js';
+import { choose, isStruct, orElse, presentTest } from './fallback.js';
 import { isBinary, isUnary, local, not, number, type Expression } from './ir.js';
 import { memberKey } from './key.js';
 import { moduleValue } from './module-value.js';
 import type { Out } from './out.js';
 import { scalar } from './scalar.js';
-import { presence } from './columns.js';
 import { findLocal, rootScope, type Scope } from './scope.js';
-import { fresh } from './unit.js';
+import { fresh, type Unit } from './unit.js';
+import { hasFields } from './columns.js';
 import { scalarValue, type Value } from './value.js';
-
-const isTrivial = (expression: Expression): boolean =>
-    expression.kind === "local" || expression.kind === "number" || expression.kind === "boolean";
 
 const identifier = (node: Identifier, scope: Scope, out: Out): Value => {
     const local = findLocal(scope, node.name);
@@ -39,22 +36,22 @@ const conditional = (node: ConditionalExpression, scope: Scope, out: Out): Value
     const test = scalar(unit.expression(node.test, scope, out), node.test, scope);
     const consequentOut: Out = [];
     const alternateOut: Out = [];
-    const consequent = toData(unit.expression(node.consequent, scope, consequentOut), node.consequent, scope);
-    const alternate = toData(unit.expression(node.alternate, scope, alternateOut), node.alternate, scope);
-    return mergeBranches(node, test, consequent, consequentOut, alternate, alternateOut, scope, out);
+    const consequent = unit.expression(node.consequent, scope, consequentOut);
+    const alternate = unit.expression(node.alternate, scope, alternateOut);
+    return choose(node, test, consequent, consequentOut, node.consequent, alternate, alternateOut, node.alternate, scope, out);
 };
 
 /** `a && b`, `a || b`, `a ?? b`. A right side that emits statements runs only when needed. */
 const logical = (node: LogicalExpression, scope: Scope, out: Out): Value => {
     const unit = scope.unit;
+    if (node.operator === "??") return orElse(node, unit.expression(node.left, scope, out), "nullish", rightOut => unit.expression(node.right, scope, rightOut), scope, out);
     const left = scalar(unit.expression(node.left, scope, out), node.left, scope);
     const rightOut: Out = [];
     const right = scalar(unit.expression(node.right, scope, rightOut), node.right, scope);
     if (rightOut.length === 0) return scalarValue({ kind: "logical", operator: node.operator, left, right });
     const name = fresh(unit, "t");
     const current = local(name);
-    const condition: Expression = node.operator === "&&" ? current : node.operator === "||" ? not(current)
-        : { kind: "binary", operator: "==", left: current, right: { kind: "nullish", value: "null" } };
+    const condition = node.operator === "&&" ? current : not(current);
     out.push(set(unit, name, left, "let"), { kind: "if", test: condition, consequent: [...rightOut, set(unit, name, right, undefined)], alternate: [] });
     return scalarValue(current);
 };
@@ -66,19 +63,35 @@ const literal = (node: Extract<Node, { type: "Literal" }>): Value => {
     return fail(node, "only number, boolean and null literals are in the kernel subset");
 };
 
+const failComparison = (node: Node, operator: string): never =>
+    fail(node, `${operator} tells whether two tuples or structs are one object, not whether their values are equal: compare their fields`);
+
+/** Fails for a comparison of a component's value, or a local's, whose fields the body reads elsewhere, so it's a tuple or struct. */
+export const checkComparisons = (unit: Unit): void => {
+    for (const { node, operator, values } of unit.compared) if (values.some(value => isStruct(value) || hasFields(unit, value))) failComparison(node, operator);
+};
+
+/** Whether a member's object, or one its chain reads before it, is read with `?.`. */
+const inOptionalChain = (node: Node): boolean => node.type === "MemberExpression" && (node.optional || inOptionalChain(node.object));
+
+/** Whether a value is a tuple or struct, as its shape or an array of structs tells. */
+const isStructured = (value: Value): boolean => value.kind === "tuple" || value.kind === "struct" || (value.kind === "arrayItem" && value.path.length === 0);
+const isNullish = (value: Value): boolean => value.kind === "scalar" && value.expression.kind === "nullish";
+
 /**
- * `value === undefined` and its variants, `== null` included, for an optional component's whole value: whether the
- * call's archetype lacks it, or has it. Null for anything else.
+ * `value === undefined` and its variants, `== null` included, for a value that may be missing, by what tells it is:
+ * for an optional component, whether the call's archetype lacks it. Null for anything else.
  */
 const presenceTest = (operator: string, value: Value, other: Value, scope: Scope): Expression | null => {
     if (!["===", "!==", "==", "!="].includes(operator) || other.kind !== "scalar" || other.expression.kind !== "nullish") return null;
-    if (other.expression.value === "null" && (operator === "===" || operator === "!==")) return null;
-    const { unit } = scope;
-    const present = value.kind === "snapshot" && value.path.length === 0 ? value.snapshot.presence
-        : value.kind === "component" && value.up !== true && value.path.length === 0 && unit.signature.optional.has(value.component) ? presence(unit, value.component)
-        : null;
-    if (present === null) return null;
-    return operator === "!==" || operator === "!=" ? present : not(present);
+    const strict = operator === "===" || operator === "!==";
+    if (other.expression.value === "null" && strict) return null;
+    if (!isStructured(value) && !["component", "snapshot", "rowRead", "arrayItem"].includes(value.kind)) return null;
+    const test = presentTest(value, strict ? "undefined" : "nullish", scope);
+    // A component's value is read all the same, so registering the kernel finds one that isn't numbers, which may be null.
+    if (test === null && !isStructured(value)) return null;
+    const present: Expression = test ?? { kind: "boolean", value: true };
+    return operator === "!==" || operator === "!=" ? present : present.kind === "boolean" ? { kind: "boolean", value: !present.value } : not(present);
 };
 
 /**
@@ -134,6 +147,10 @@ export const expression = (node: Node, scope: Scope, out: Out): Value => {
             // An optional component tested for undefined is its archetype's presence, the same for every row of a call.
             const tested = presenceTest(operator, leftValue, rightValue, scope) ?? presenceTest(operator, rightValue, leftValue, scope);
             if (tested !== null) return scalarValue(tested);
+            if (["===", "!==", "==", "!="].includes(operator) && (isStructured(leftValue) || isStructured(rightValue)) && !isNullish(leftValue) && !isNullish(rightValue)) {
+                return failComparison(node, operator);
+            }
+            if (["===", "!==", "==", "!="].includes(operator)) scope.unit.compared.push({ node, operator, values: [leftValue, rightValue] });
             const left = scalar(leftValue, node.left, scope);
             const right = scalar(rightValue, node.right, scope);
             // Strict equality tells true from 1, so boolean reads are converted here.
@@ -148,7 +165,12 @@ export const expression = (node: Node, scope: Scope, out: Out): Value => {
             return conditional(node, scope, out);
         case "MemberExpression":
             if (node.object.type === "Super") return fail(node, "super is not in the kernel subset");
-            return access(expression(node.object, scope, out), memberKey(node, scope, out), node, scope, node.optional);
+        {
+            const object = expression(node.object, scope, out);
+            // `undefined?.x` is undefined, and so is what follows it in its chain.
+            if (isNullish(object) && inOptionalChain(node)) return scalarValue({ kind: "nullish", value: "undefined" });
+            return access(object, memberKey(node, scope, out), node, scope, node.optional);
+        }
         case "ChainExpression":
             return expression(node.expression, scope, out);
         case "CallExpression":

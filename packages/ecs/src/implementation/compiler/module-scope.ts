@@ -1,6 +1,6 @@
 // © 2026 Adobe. MIT License. See /LICENSE for details.
-import type { Directive, Expression, FunctionDeclaration, MaybeNamedFunctionDeclaration, ModuleDeclaration, Pattern, Program, Statement } from 'estree';
-import { patternNames } from './estree.js';
+import type { Directive, Expression, FunctionDeclaration, MaybeNamedFunctionDeclaration, ModuleDeclaration, Node, Pattern, Program, Statement } from 'estree';
+import { children, patternNames } from './estree.js';
 
 /**
  * A module-scope binding. Only `const` initializers and function declarations can be inlined into kernels, and imports
@@ -28,6 +28,8 @@ export type Module = {
     readonly bindings: ModuleScope;
     readonly exports: ReadonlyMap<string, Export>;
     readonly stars: readonly string[];
+    /** The names whose members the module assigns, deletes or defines anywhere, whose object literals don't tell what they hold. */
+    readonly changed: ReadonlySet<string>;
     /** The source line and column of an offset in the parsed code, both counted from 1. */
     readonly locate: (offset: number) => { readonly line: number; readonly column: number };
 };
@@ -137,5 +139,35 @@ export const locateIn = (code: string): Module["locate"] => {
     };
 };
 
+/** The name a member chain starts at, `A` of `A.b[c].d`, or null for one that starts at none. */
+const rootOf = (node: Node): string | null => node.type === "Identifier" ? node.name : node.type === "MemberExpression" ? rootOf(node.object) : null;
+
+/** The names whose members `node` changes: `A.b = c`, `A.b++`, `delete A.b`, a pattern's or loop's target, and `Object.assign(A, ...)` and the like. */
+const changedIn = (node: Node, changed: Set<string>): void => {
+    const target = (at: Node): void => {
+        const name = at.type === "MemberExpression" ? rootOf(at) : null;
+        if (name !== null) changed.add(name);
+        else if (at.type !== "Identifier" && at.type !== "MemberExpression") for (const child of children(at)) target(child);
+    };
+    switch (node.type) {
+        case "AssignmentExpression": case "ForOfStatement": case "ForInStatement": target(node.left); break;
+        case "UpdateExpression": target(node.argument); break;
+        case "UnaryExpression": if (node.operator === "delete") target(node.argument); break;
+        case "CallExpression": {
+            const [first] = node.arguments;
+            const name = first !== undefined && node.callee.type === "MemberExpression" && node.callee.object.type === "Identifier" && ["Object", "Reflect"].includes(node.callee.object.name)
+                && node.callee.property.type === "Identifier" && ["assign", "defineProperty", "defineProperties", "set", "deleteProperty"].includes(node.callee.property.name) ? rootOf(first) : null;
+            if (name !== null) changed.add(name);
+            break;
+        }
+        default: break;
+    }
+    for (const child of children(node)) changedIn(child, changed);
+};
+
 export const createModule = (file: string, program: Program, locate: Module["locate"]): Module =>
-    ({ file, bindings: moduleScope(program), ...exportsOf(program), locate });
+{
+    const changed = new Set<string>();
+    changedIn(program, changed);
+    return { file, bindings: moduleScope(program), ...exportsOf(program), changed, locate };
+};
