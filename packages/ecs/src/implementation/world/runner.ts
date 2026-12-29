@@ -39,6 +39,7 @@ import type { JoinedObserver } from './joined-observer.js';
 import { releaseDirectory, type Directory } from './directories.js';
 import type { GpuEngine } from './gpu.js';
 import { splitOf } from './split.js';
+import { StructArray } from './struct-arrays.js';
 import { acquireLookups, type IndexLookups, type IndexUse } from './indexes.js';
 import { createOrdered, type Ordered, type Passing } from './index-order.js';
 import { blockBase, type SortedTable } from './index-sorted.js';
@@ -73,6 +74,8 @@ const contendedBytes = 256 * 1024;
 const claimsPerWorker = 8;
 
 const noPartials = new Float64Array(0);
+/** A resource's value as a message takes it: an array of structs' layout holds functions, so only what WASM's scalars read of it. */
+const postable = (value: unknown): unknown => value instanceof StructArray ? { byteOffset: value.byteOffset, length: value.length } : value;
 const noIndexParameters: readonly number[] = [];
 const noAddresses: readonly number[] = [];
 
@@ -957,9 +960,10 @@ export const createRunner = (state: State, leaf: Leaf, since = 0): Runner => {
         }
         const size = aligned(Math.ceil(count / participants));
         const chunks: Chunk[] = [];
+        const posted = values.map(postable);
         for (let start = 0; start < count; start += size) {
             const message = {
-                kind: "run", kernel: index, archetype: archetype.id, start, end: Math.min(count, start + size), tick, lastRun: since, resources: values, args,
+                kind: "run", kernel: index, archetype: archetype.id, start, end: Math.min(count, start + size), tick, lastRun: since, resources: posted, args,
                 partials: partialCount === 0 ? -1 : partialAddress(takeSlots(1)), lookups: bound === null ? noIndexParameters : bound.lookupParameters(), indexes: indexParameters,
                 shared: bound === null ? noValues : bound.sharedOf(archetype),
             } as const;
@@ -1236,7 +1240,7 @@ export const createRunner = (state: State, leaf: Leaf, since = 0): Runner => {
                 chunks.push(nextChunk());
             }
             else {
-                if (archetype.count >= state.poolThreshold) state.poolWanted = true;
+                if (archetype.count >= state.poolThreshold && !kernel.local()) state.poolWanted = true;
                 runKernelLocally(kernel, archetype, from, values, args, tick);
             }
         }
@@ -1255,7 +1259,7 @@ export const createRunner = (state: State, leaf: Leaf, since = 0): Runner => {
     };
 
     const start = (input: unknown, offered: Workers | null, index: number, role: FusionRole | null = null): readonly Chunk[] => {
-        const workers = contended || !split ? null : offered;
+        const workers = contended || !split || kernel?.local() === true ? null : offered;
         ran = false;
         result = undefined;
         // A fused group runs while every member lives; its last member runs the archetypes every member matches.
@@ -1344,7 +1348,7 @@ export const createRunner = (state: State, leaf: Leaf, since = 0): Runner => {
                 return chunks;
             }
             if (up !== null) {
-                if (workers === null && kernel !== null) for (const archetype of matches) if (archetype.count >= state.poolThreshold) state.poolWanted = true;
+                if (workers === null && kernel !== null && !kernel.local()) for (const archetype of matches) if (archetype.count >= state.poolThreshold) state.poolWanted = true;
                 const parallel = runUp(since, values, args, tick, workers, index);
                 if (parallel !== null) chunks.push(parallel);
                 return chunks;
@@ -1380,7 +1384,7 @@ export const createRunner = (state: State, leaf: Leaf, since = 0): Runner => {
                     chunks.push(nextChunk());
                 }
                 else {
-                    if (archetype.count >= state.poolThreshold) state.poolWanted = true;
+                    if (archetype.count >= state.poolThreshold && !kernel.local()) state.poolWanted = true;
                     runKernelLocally(kernel, archetype, from, values, args, tick);
                 }
             }

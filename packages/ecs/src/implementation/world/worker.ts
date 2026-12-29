@@ -159,7 +159,7 @@ const viewArchetype = (record: number, version: number): ArchetypeViews => {
         const layout = layouts[component];
         const ticked = (flags & tickedFlag) !== 0;
         storages.set(component, {
-            views: layout.kind === "linear" && (flags & linearFlag) !== 0 ? viewsOf(memoryBuffer, words[base + storageColumn], capacity * layout.stride) : emptyViews,
+            views: (layout.kind === "linear" || layout.kind === "array") && (flags & linearFlag) !== 0 ? viewsOf(memoryBuffer, words[base + storageColumn], capacity * layout.stride) : emptyViews,
             added: ticked ? new Uint32Array(memoryBuffer, words[base + storageAdded], capacity) : noTicks,
             changed: ticked ? new Uint32Array(memoryBuffer, words[base + storageChanged], capacity) : noTicks,
             chunkAdded: ticked ? new Uint32Array(memoryBuffer, words[base + storageChunkAdded], words[base + storageChunks]) : noTicks,
@@ -278,6 +278,8 @@ const bind = (loaded: LoadedKernel, archetypeId: number, archetype: ArchetypeVie
         if (source.kind === "changed") return storage.changed;
         if (source.kind === "chunks") return storage.chunkChanged;
         if (source.kind === "blocks") return storage.blockChanged;
+        // Its records' handles, which only WASM reads: the world's thread runs JS kernels over arrays.
+        if (source.kind === "array") return storage.views.u32;
         const layout = layouts[source.id];
         if (layout.kind !== "linear") throw new Error(`Component ${source.id} isn't linear.`);
         return storage.views[layout.leaves[source.leaf].view];
@@ -453,7 +455,7 @@ const openWindow = (message: Extract<ToWorker, { kind: "window" }>): void => {
     const control = new Int32Array(buffer, message.control + message.worker * controlWords * 4, controlWords);
     const statuses = new Int32Array(buffer, message.statuses + message.worker * ringSize * 4, ringSize);
     const payloads = new Float64Array(buffer, message.payloads + message.worker * ringSize * taskWords * 8, ringSize * taskWords);
-    runWindow(control, statuses, payloads, message.epoch, base => {
+    runWindow(control, statuses, payloads, message.epoch, (count, error) => channel.post({ kind: "windowFailed", count, error: errorOf(error) }), base => {
         refreshMemory();
         const kernel = payloads[base];
         if (kernel === buildKernel) runBuildTask(payloads, base, buffer, message);

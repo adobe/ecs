@@ -457,6 +457,11 @@ The component rules (`rules/component.x.ts.md`) rest on these, WASM, one thread,
 
 ## Tried and not kept
 
+- **JS kernels over rows' arrays on pool workers,** each keeping a view of every row's array it ran: 2.2 ns a row over
+  100K rows of 16 f32s on seven workers, against 9.0 to 9.8 on the world's thread, but chunks rotate over workers, so
+  each held every row's views, for each kernel: over 100K rows of 4 structs, 6.4 MB, the process went from 369 MB to 671
+  with one kernel and 925 with three. They run on the world's thread; WASM reads records by address, with no views.
+  Worth revisiting with JS kernels generated to read whole-memory views at each record's address.
 - **A whole value written into a struct of an array, or a fused map's element, stored leaf by leaf through each leaf's
   own write,** three calls with an index check each for a `Vec3`: `struct array replace 10K` 204 ns a row and
   `struct array Vec3 write 10K` 196 ns. One generated writer per site and layout, checking the index once and storing

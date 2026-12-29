@@ -80,6 +80,11 @@ type Slot = {
     readonly pending: Map<number, Pending>;
     /** Set once the worker fails to load, crashes or exits; it gets no more tasks. */
     dead: Error | null;
+    /** By ring task's number, what it failed with, until the task's waiter takes it, and the waiters whose error is still to arrive. */
+    readonly failures: Map<number, Error>;
+    /** Failed ring tasks whose status a later task's may replace before their waiters read it. */
+    readonly failed: Set<number>;
+    readonly awaiting: Map<number, (error: Error) => void>;
 };
 
 type Block = { readonly offset: number; readonly bytes: number };
@@ -108,6 +113,8 @@ export const createPool = (ports: readonly WorkerPort[], arena: Memory): Pool =>
     /** Whether each worker was ever given a window or a run, and so may touch the control state. */
     const windowed = new Array<boolean>(size).fill(false);
     const sent = new Array<number>(size).fill(0);
+    /** By ring slot, the last of its tasks whose waiter read its status. */
+    const read = new Array<number>(size * ringSize).fill(0);
     /** Writes held back by a full ring, chained so they stay in order. */
     const waiting = new Array<number>(size).fill(0);
     const chains = Array.from({ length: size }, (): Promise<void> => Promise.resolve());
@@ -138,10 +145,19 @@ export const createPool = (ports: readonly WorkerPort[], arena: Memory): Pool =>
         slot.dead ??= error;
         for (const { settle } of slot.pending.values()) settle({ commands: emptyBuffer, error: slot.dead });
         slot.pending.clear();
+        for (const settle of slot.awaiting.values()) settle(slot.dead);
+        slot.awaiting.clear();
     };
     const slots: Slot[] = ports.map((port, worker) => {
-        const slot: Slot = { port, pending: new Map(), dead: null };
+        const slot: Slot = { port, pending: new Map(), dead: null, failures: new Map(), failed: new Set(), awaiting: new Map() };
         port.onMessage(message => {
+            if (message.kind === "windowFailed") {
+                const settle = slot.awaiting.get(message.count);
+                if (settle === undefined) slot.failures.set(message.count, errorOf(message.error));
+                else settle(errorOf(message.error));
+                slot.awaiting.delete(message.count);
+                return;
+            }
             const pending = slot.pending.get(message.task);
             slot.pending.delete(message.task);
             if (pending === undefined) return;
@@ -157,6 +173,14 @@ export const createPool = (ports: readonly WorkerPort[], arena: Memory): Pool =>
         port.post({ kind: "memory", memory, header: arena.header.byteOffset, control: control.byteOffset + worker * controlWords * 4 });
         return slot;
     });
+    /** What a worker's failed ring task threw, whose message may arrive after the failure shows. */
+    const failureOf = (slot: Slot, count: number): Promise<Error> => {
+        const failure = slot.failures.get(count);
+        slot.failures.delete(count);
+        return failure !== undefined ? Promise.resolve(failure)
+            : slot.dead !== null ? Promise.resolve(slot.dead)
+            : new Promise(settle => slot.awaiting.set(count, settle));
+    };
     const wake = (worker: number): void => {
         Atomics.add(control, worker * controlWords + signal, 1);
         Atomics.notify(control, worker * controlWords + signal);
@@ -207,6 +231,8 @@ export const createPool = (ports: readonly WorkerPort[], arena: Memory): Pool =>
             ensureOpen(worker);
             const current = Atomics.load(control, worker * controlWords + epoch);
             const base = (worker * ringSize + ring) * taskWords;
+            // The slot's last task is done, but its waiter may not have read its status, which this task's replaces.
+            if (count > ringSize && read[worker * ringSize + ring] < count - ringSize && Atomics.load(statuses, worker * ringSize + ring) === ringSize - count) slot.failed.add(count - ringSize);
             payloads.set([task.kernel, task.archetype, task.start, task.end, task.tick, task.lastRun, current, task.scalars.length, line, grain, self, participants], base);
             payloads.set(task.partials < 0 ? task.scalars : [...task.scalars, task.partials, task.partialBytes], base + taskFields);
             Atomics.store(control, worker * controlWords + posted, count);
@@ -230,9 +256,10 @@ export const createPool = (ports: readonly WorkerPort[], arena: Memory): Pool =>
             await written;
             await whenDone(worker, count);
             if (slot.dead !== null) return { commands: emptyBuffer, error: slot.dead };
-            // The worker records each task's number, negated if it failed, so a reused slot can't hide a failure.
-            const failed = Atomics.load(statuses, worker * ringSize + ring) === -count;
-            return failed ? { commands: emptyBuffer, error: new Error("A world worker's kernel failed.") } : { commands: emptyBuffer };
+            // The worker records each task's number, negated if it failed; `failed` holds it once the slot is reused.
+            const failed = Atomics.load(statuses, worker * ringSize + ring) === -count || (slot.failed.size > 0 && slot.failed.delete(count));
+            read[worker * ringSize + ring] = Math.max(read[worker * ringSize + ring], count);
+            return failed ? { commands: emptyBuffer, error: await failureOf(slot, count) } : { commands: emptyBuffer };
         })();
     };
 
@@ -296,7 +323,14 @@ export const createPool = (ports: readonly WorkerPort[], arena: Memory): Pool =>
             // Its command ring is in the control state, so `terminate` waits for it to leave, as for a window.
             windowed[worker] = true;
             slot.pending.set(task, { settle, tag: message.kind === "run" ? { tick: message.tick, archetype: message.archetype, start: message.start } : null });
-            slot.port.post({ ...message, task });
+            try {
+                slot.port.post({ ...message, task });
+            }
+            catch (error) {
+                // A value that can't be cloned fails its task alone.
+                slot.pending.delete(task);
+                settle({ commands: emptyBuffer, error: error instanceof Error ? error : new Error(String(error)) });
+            }
         }),
         terminate: async () => {
             close();

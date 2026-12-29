@@ -31,7 +31,7 @@ describe("a pool worker's window", () => {
         let ran = 0;
         try {
             Object.defineProperty(Atomics, "load", { value: playPool, configurable: true, writable: true });
-            runWindow(control, statuses, payloads, windowEpoch, () => { ran++; });
+            runWindow(control, statuses, payloads, windowEpoch, () => {}, () => { ran++; });
         }
         finally {
             if (original !== undefined) Object.defineProperty(Atomics, "load", original);

@@ -15,6 +15,34 @@ export const unloadable = async (): Promise<{ readonly message: string | undefin
     return { message: first.error?.message, same: second.error === first.error };
 };
 
+/** What each of two workers' ring tasks failed with, of a kernel neither loaded, twice over, and what a task after them gives. */
+export const failedTasks = async (): Promise<{ readonly failed: readonly (string | undefined)[]; readonly after: string | undefined }> => {
+    const pool = createPool(startWorkers(2), createMemory(true));
+    const task = { archetype: -1, start: 0, end: 2, tick: 0, lastRun: 0, scalars: [], partials: -1, partialBytes: 0 };
+    const failed = await Promise.all([1, 2].flatMap(() => pool.claimed(0, 2, { ...task, kernel: 7 }, 1)));
+    const [after] = await Promise.all(pool.claimed(0, 1, { ...task, kernel: idleKernel }, 1));
+    await pool.terminate();
+    return { failed: failed.map(result => result.error?.message), after: after?.error?.message };
+};
+
+/** What a task whose input can't be cloned fails with, and one after it. */
+export const unclonable = async (): Promise<readonly (string | undefined)[]> => {
+    const pool = createPool(startWorkers(1), createMemory(true));
+    const failed = await pool.request(0, { kind: "run", kernel: 0, archetype: 0, start: 0, end: 0, tick: 0, lastRun: 0, resources: [], args: () => {}, partials: -1, lookups: [], indexes: [], shared: [] });
+    const after = await pool.request(0, { kind: "kernels", kernels: [] });
+    await pool.terminate();
+    return [failed.error?.message, after.error?.message];
+};
+
+/** For more tasks at once than a worker's ring holds, every other one failing: whether each failed. */
+export const failedPastRing = async (): Promise<readonly boolean[]> => {
+    const pool = createPool(startWorkers(1), createMemory(true));
+    const task = { archetype: -1, start: 0, end: 1, tick: 0, lastRun: 0, scalars: [], partials: -1, partialBytes: 0 };
+    const results = await Promise.all(Array.from({ length: 2000 }, (_, i) => pool.claimed(0, 1, { ...task, kernel: i % 2 === 0 ? idleKernel : 7 }, 1)).flat());
+    await pool.terminate();
+    return results.map(result => result.error !== undefined);
+};
+
 /** Bytes the arena holds for pools of 1 to 4 workers, each with every window opened: before and after `terminate`. */
 export const released = async (): Promise<readonly (readonly [number, number])[]> => {
     const arena = createMemory(true);

@@ -90,6 +90,8 @@ export type WorkerError = { readonly name: string; readonly message: string; rea
 export type FromWorker =
     | { readonly kind: "done"; readonly task: number; readonly start: number; readonly end: number; readonly spill: Uint8Array | null }
     | { readonly kind: "failed"; readonly task: number; readonly start: number; readonly end: number; readonly spill: Uint8Array | null; readonly error: WorkerError }
+    /** What the ring task of number `count` failed with, posted before its completion shows in shared memory. */
+    | { readonly kind: "windowFailed"; readonly count: number; readonly error: WorkerError }
     | { readonly kind: "tables"; readonly task: number; readonly kernels: number };
 
 /**

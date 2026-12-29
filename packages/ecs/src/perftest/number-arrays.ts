@@ -145,8 +145,8 @@ const scaleBoxed = System.create({ kernel: false, components: { with: [boxed] } 
 });
 
 /** A seeded world, with a joined thread on this one when `shared`; its kernels in WASM unless `wasm` is false. */
-const seeded = async (shared = false, wasm = true): Promise<{ readonly world: World; readonly remote: World | null; readonly dispose: () => Promise<void> }> => {
-    const world = createWorld({ [workers]: 0 }, { wasm });
+const seeded = async (shared = false, wasm = true, count = rows, pooled = 0): Promise<{ readonly world: World; readonly remote: World | null; readonly dispose: () => Promise<void> }> => {
+    const world = createWorld({ [workers]: pooled }, { wasm });
     let remote: World | null = null;
     if (shared) {
         const channel = new MessageChannel();
@@ -154,7 +154,7 @@ const seeded = async (shared = false, wasm = true): Promise<{ readonly world: Wo
         remote = await join(channel.port2, { threads: [] });
         await sharing;
     }
-    await world.run(seed, { count: rows });
+    await world.run(seed, { count });
     return {
         world,
         remote,
@@ -180,6 +180,10 @@ const measure = async (system: System, name: string, shared: boolean, on: "world
     await dispose();
     return best;
 };
+
+/** Rows enough for every worker, and the workers. */
+const manyRows = 100_000;
+const threads = 7;
 
 export const numberArrayBenchmarks: readonly Benchmark[] = [
     {
@@ -271,6 +275,20 @@ export const numberArrayBenchmarks: readonly Benchmark[] = [
         typical: [1, 10_000],
         best: { bytes: 128, basis: "A row's 16 4-byte elements, read and written." },
         run: () => measure(scaleKernel, "array write in place kernel 10K js", false, "world", false),
+    },
+    {
+        name: "array write in place kernel 100K workers",
+        operation: "`array write in place kernel 10K` over 100K rows, claimed in pieces by seven workers.",
+        per: "rows",
+        n: manyRows,
+        typical: [1000, 100_000],
+        best: { bytes: 128, basis: "A row's 16 4-byte elements, read and written.", on: "threads" },
+        run: async () => {
+            const { world, dispose } = await seeded(false, true, manyRows, threads);
+            const best = await fastest(() => world.run(scaleKernel));
+            await dispose();
+            return best;
+        },
     },
     {
         name: "struct array leaf write 10K",

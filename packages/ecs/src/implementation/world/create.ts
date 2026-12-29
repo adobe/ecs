@@ -341,7 +341,10 @@ export const createWorld = (resources: InitialResources = {}, options: WorldOpti
 
     /** Whether an archetype a kernel matches has rows enough for workers, as kernels loading look before the pool starts. */
     const kernelsWarrant = (): boolean => {
-        for (const runner of registrar.kernels()) for (const archetype of runner.matched()) if (archetype.count >= state.poolThreshold) return true;
+        for (const runner of registrar.kernels()) {
+            if (runner.kernel?.local() === true) continue;
+            for (const archetype of runner.matched()) if (archetype.count >= state.poolThreshold) return true;
+        }
         return false;
     };
 

@@ -78,6 +78,11 @@ export type BoundKernel = {
     wasm: WasmKernel | null;
     /** The compiled module and the main thread's instance, once loaded. */
     readonly compiled: () => { readonly module: WebAssembly.Module; readonly run: WasmRun } | null;
+    /**
+     * Whether only the world's thread runs it, as its last load left it: as JS over rows' arrays or arrays of structs,
+     * where each worker would hold a view of every array. WASM reads them by address on any thread.
+     */
+    readonly local: () => boolean;
     /** Whether an archetype has every optional component, the only archetypes its WASM runs: JS runs the rest. */
     readonly allPresent: (archetype: Archetype) => boolean;
     /** For a WASM kernel with lookups: the entity table and directories, passed ahead of the scalars. */
@@ -292,6 +297,10 @@ export const bindKernel = (state: State, leaf: Leaf, description: KernelDescript
             : source === undefined || source.kind === "entity" ? undefined : state.layouts[source.id];
         return layout?.kind === "array" ? structLeafOf(layout.items, path) : fail("reads a leaf of an array that isn't one of structs; rebuild.");
     });
+    const viewing = arrayed || description.resources.some(key => {
+        const layout = state.layouts[idOf(state, key)];
+        return layout?.kind === "array" && layout.element === null;
+    });
     const noArrays: readonly (readonly unknown[] | undefined)[] = [];
     const arraysOf = (archetype: Archetype): readonly (readonly unknown[] | undefined)[] => arrayed
         ? sources.map(source => source.kind === "array" ? archetype.storageById[source.id]?.values : undefined)
@@ -407,6 +416,7 @@ export const bindKernel = (state: State, leaf: Leaf, description: KernelDescript
             return true;
         },
         compiled: () => compiled,
+        local: () => viewing && compiled === null,
         kernel: () => loaded ?? fail("its module isn't loaded."),
         stale: () => {
             if (loadedFor === null) return true;
