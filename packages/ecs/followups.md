@@ -167,6 +167,10 @@ correctness, then optimization. Remove an item once it's decided or done.
   reading a key of another module, or looking up through an index, whose key layout the world builds, gets its WASM
   and WGSL only at registration, and a system's thread comes only from its module's declarations. Reading them through
   the build's type converter would close both.
+- **An array destructured into a name a function holds is copied late:** `const { [items]: all } = row; keep(() => all[0]);`
+  in a system only reading it copies `all` each time the function runs, not before the run ends as
+  `const all = row[items]` does, so one called after the run reads the storage as it is then. The build would have to
+  give the pattern another name and declare `all` as its copy (`compiler/number-arrays.ts`, `followName`).
 
 ## Optimization
 

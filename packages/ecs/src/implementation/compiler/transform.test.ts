@@ -1150,12 +1150,16 @@ describe("index lookups in main-thread systems", () => {
         expect(calls).toEqual([["site", [2], "near", [1, 2]]]);
     });
 
+    test("rewrite a call inside another's key, which runs first", async () => {
+        const { calls } = await looked("lookup.near([lookup.near(1).length, 2]);");
+        expect(calls).toEqual([["site", [0], "near", [1]], ["site", [2], "near", [0, 2]]]);
+    });
+
     test.each([
         ["a lookup by entity", "lookup.other(1);", "near: { index: grid }, other: { read: [] }"],
         ["a spread", "const key = [[1, 2]]; lookup.near(...key);", "near: { index: grid }"],
         ["a lookup kept", "const near = lookup.near; near([1, 2]);", "near: { index: grid }"],
         ["redeclared lookups", "{ const lookup = {}; } lookup.near([1, 2]);", "near: { index: grid }"],
-        ["a call inside another's key", "lookup.near(lookup.near(1).length);", "near: { index: grid }"],
     ])("leave %s as written", async (_, body, lookup) => {
         const { calls } = await looked(body, "({ lookup })", lookup);
         expect(calls.some(call => Array.isArray(call) && call[0] === "call")).toBe(true);

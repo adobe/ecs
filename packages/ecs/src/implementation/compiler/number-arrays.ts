@@ -4,15 +4,13 @@ import { children, declaredIn, isFunction, patternNames } from './estree.js';
 import { fail } from './failure.js';
 import type { ModuleScope } from './module-scope.js';
 import type { ArrayKind } from './augmentations.js';
+import type { Rewrite, Slice } from './rewrites.js';
 
 // Arrays of numbers in system bodies (design.md, "An array's storage"): a body is given a view of an array's elements,
 // valid while it runs. The build follows each value it's given through its row or resources, and the `const`s and
 // parameters of the module's functions it's passed to: a use that keeps it inside the run reads the view itself; one
 // that may keep it past the run is an escape, given a copy, an array, where the body only reads the value, and failing
 // the build where the body may write its elements, as the view it holds is its storage.
-
-/** A replacement of the code from `start` to `end`, written from the code with the replacements inside it made. */
-export type Rewrite = { readonly start: number; readonly end: number; readonly text: (slice: (start: number, end: number) => string) => string };
 
 /** Where a body's arrays of numbers come from: its row, or its resources. */
 type Group = "row" | "resources";
@@ -80,14 +78,14 @@ const isName = (node: Node, parent: Node | undefined): boolean => {
 
 /**
  * Whether `member` is written: assigned, updated or deleted, where `ancestors` ends with its parent; a property's value
- * is written in a pattern, which `grandparent`, where given, says it is.
+ * is written in a pattern, which `grandparent` says it is, and read in an object.
  */
-const isWritten = (member: Node, parent: Node | undefined, grandparent?: Node): boolean =>
+const isWritten = (member: Node, parent: Node | undefined, grandparent: Node | undefined): boolean =>
     (parent?.type === "AssignmentExpression" && parent.left === member) || parent?.type === "UpdateExpression"
     || (parent?.type === "UnaryExpression" && parent.operator === "delete")
     || ((parent?.type === "ForOfStatement" || parent?.type === "ForInStatement") && parent.left === member)
     || parent?.type === "ArrayPattern" || parent?.type === "AssignmentPattern" || parent?.type === "RestElement"
-    || (parent?.type === "Property" && parent.value === member && (grandparent === undefined || grandparent.type === "ObjectPattern"));
+    || (parent?.type === "Property" && parent.value === member && grandparent?.type === "ObjectPattern");
 
 /** The name of the property a non-computed member reads; null for a computed one. */
 const propertyName = (member: Node): string | null =>
@@ -168,8 +166,8 @@ export const arrayUsesOf = (
     const contextName = context?.type === "Identifier" && isSteady(context.name) ? context.name : null;
     /** Names bound to the resources. */
     const resourceNames = new Set<string>();
-    /** Names bound to a value of an array, by its group and key, with the function declaring them. */
-    const aliases = new Map<string, { readonly group: Group; readonly key: string; readonly scope: Node }>();
+    /** Names bound to a value of an array, by its group and key, with the function declaring them, and the name as it declares it. */
+    const aliases = new Map<string, { readonly group: Group; readonly key: string; readonly scope: Node; readonly declaration: Node }>();
     /** Binds the names a pattern destructures by array keys, from a value of `group`. */
     const destructure = (pattern: Pattern, group: Group, scope: Node): void => {
         if (pattern.type !== "ObjectPattern") return;
@@ -178,8 +176,10 @@ export const arrayUsesOf = (
             const key = keyOf(property.key);
             if (key === null || !isArray(key)) continue;
             const value = property.value.type === "AssignmentPattern" ? property.value.left : property.value;
-            if (value.type === "Identifier" && isSteady(value.name)) aliases.set(value.name, { group, key, scope });
-            else escapes.push({ at: property, group, key, why: "it's destructured into something other than a name" });
+            if (value.type === "Identifier" && isSteady(value.name)) aliases.set(value.name, { group, key, scope, declaration: value });
+            // Its elements or its length, read as it's destructured, keep nothing of it.
+            else if (value.type === "ArrayPattern" || (value.type === "ObjectPattern" && value.properties.every(item => item.type === "Property" && !item.computed && item.key.type === "Identifier" && item.key.name === "length"))) continue;
+            else fail(property, `the build can't follow ${key}, an array, destructured this way: give it a name of its own that's never assigned or declared again, or read it as row[${key}]`);
         }
     };
     if (row !== undefined && row.type === "ObjectPattern") destructure(row, "row", body);
@@ -225,10 +225,10 @@ export const arrayUsesOf = (
     const fused = new Set<Node>();
 
     /** A replacement's text, given the slicing that applies the replacements inside it. */
-    type Text = (slice: (start: number, end: number) => string) => string;
+    type Text = (slice: Slice) => string;
 
-    /** What following a value found: whether it may write elements, and where it escapes, if it does. */
-    type Found = { written: boolean; escape: { readonly at: Node; readonly why: string } | null; readonly structs: boolean };
+    /** What following a value found: whether it may write elements, and each place it escapes. */
+    type Found = { written: boolean; readonly escapes: { readonly at: Node; readonly why: string }[]; readonly structs: boolean };
 
     /** By function and parameter position: what a call passing an array there does with it, once followed. */
     const callees = new Map<Node, Map<number, Found>>();
@@ -255,7 +255,8 @@ export const arrayUsesOf = (
         const known = readSites.get(key);
         if (known !== undefined) return known;
         const name = names.site(base);
-        const member = path.map(item => `[${JSON.stringify(item)}]`).join("");
+        // Past the end a leaf in storage reads as undefined, so a copy's does.
+        const member = path.map(item => `?.[${JSON.stringify(item)}]`).join("");
         sites.push(`function ${name}(v, i) { let l = ${name}.l; if (l === undefined || l.items !== v?.items) { if (typeof v?.leaf !== "function") return v[i]${member}; l = ${name}.l = v.leaf(${JSON.stringify(path)}); } return l.read(v, i); }`);
         readSites.set(key, name);
         return name;
@@ -283,18 +284,10 @@ export const arrayUsesOf = (
 
     /** Whether a node is an operand needing no parentheses. */
     const isAtomic = (node: Node): boolean => node.type === "Identifier" || node.type === "Literal" || node.type === "MemberExpression" || node.type === "CallExpression" || node.type === "ArrayExpression";
-    const operand = (part: Part, slice: (start: number, end: number) => string): string => part.atomic ? part.text(slice) : `(${part.text(slice)})`;
+    const operand = (part: Part, slice: Slice): string => part.atomic ? part.text(slice) : `(${part.text(slice)})`;
     /** A node's text, with what `substitutions` replaces inside it replaced. */
-    const textOf = (node: Node, substitutions: Substitutions): Text => slice => {
-        const inside = [...substitutions].filter(([at]) => at.start >= node.start && at.end <= node.end).sort(([a], [b]) => a.start - b.start);
-        let text = "";
-        let from = node.start;
-        for (const [at, { site, at: given }] of inside) {
-            text += (at.start > from ? slice(from, at.start) : "") + `${site}(${given})`;
-            from = at.end;
-        }
-        return text + (node.end > from ? slice(from, node.end) : "");
-    };
+    const textOf = (node: Node, substitutions: Substitutions): Text => slice => slice(node.start, node.end, [...substitutions].flatMap(([{ start, end }, { site, at }]) =>
+        start >= node.start && end <= node.end ? [{ start, end, text: () => `${site}(${at})` }] : []));
     const partOf = (node: Node, substitutions: Substitutions): Part => ({ text: textOf(node, substitutions), atomic: isAtomic(node) || substitutions.has(node) });
 
     /** A member of a struct of an array of structs at an index, `values[i].a.b`, named and indexed simply, as reading it each time reads the same. */
@@ -319,7 +312,7 @@ export const arrayUsesOf = (
     };
 
     /** Vectors' arithmetic, per number, by function name: what each number of the result is of each argument's. */
-    const vectorFunctions: ReadonlyMap<string, { readonly vectors: readonly boolean[]; readonly of: (parts: readonly Part[], slice: (start: number, end: number) => string) => string; readonly atomic: boolean }> = new Map([
+    const vectorFunctions: ReadonlyMap<string, { readonly vectors: readonly boolean[]; readonly of: (parts: readonly Part[], slice: Slice) => string; readonly atomic: boolean }> = new Map([
         ["add", { vectors: [true, true], of: ([a, b], slice) => `${a && operand(a, slice)} + ${b && operand(b, slice)}`, atomic: false }],
         ["subtract", { vectors: [true, true], of: ([a, b], slice) => `${a && operand(a, slice)} - ${b && operand(b, slice)}`, atomic: false }],
         ["multiply", { vectors: [true, true], of: ([a, b], slice) => `${a && operand(a, slice)} * ${b && operand(b, slice)}`, atomic: false }],
@@ -376,7 +369,9 @@ export const arrayUsesOf = (
     /** A whole value written at `base` of an element, as the leaves or parts its literals and vectors' arithmetic give. */
     const flatten = (node: Node, base: Path, substitutions: Substitutions): readonly Entry[] => {
         if (node.type === "ObjectExpression" && node.properties.every(property => property.type === "Property" && property.kind === "init" && !property.method
-            && (property.computed ? literalKey(property.key) !== null : property.key.type === "Identifier"))) {
+            && (property.computed ? literalKey(property.key) !== null : property.key.type === "Identifier")
+            // A shorthand property's array is written with its key, so it stays in its literal.
+            && !(property.shorthand && property.value.type === "Identifier" && (aliases.has(property.value.name) || constNames.has(property.value.name))))) {
             return node.properties.flatMap(property => {
                 if (property.type !== "Property") return [];
                 const key = property.computed ? literalKey(property.key) : property.key.type === "Identifier" ? property.key.name : null;
@@ -397,7 +392,7 @@ export const arrayUsesOf = (
      * alone; each site's leaf made once for the array's element layout, at its first call.
      */
     const structMember = (value: Node, element: Node & { readonly type: "MemberExpression" }, ancestors: readonly Node[], found: Found, rewrite: boolean): void => {
-        if (!rewrite) return void (found.escape ??= { at: value, why: "its members are read inside a function the build doesn't rewrite" });
+        if (!rewrite) return void found.escapes.push({ at: value, why: "its members are read inside a function the build doesn't rewrite" });
         const path: (string | number)[] = [];
         let top: Node = element;
         let depth = ancestors.length - 1;
@@ -407,7 +402,7 @@ export const arrayUsesOf = (
             if (!up.computed && up.property.type === "Identifier") path.push(up.property.name);
             else if (up.computed && up.property.type === "Literal" && (typeof up.property.value === "number" || typeof up.property.value === "string")) path.push(up.property.value);
             else {
-                if (isWritten(up, ancestors[depth - 2])) fail(up, "a member of a struct in an array is written by its name or a literal index");
+                if (isWritten(up, ancestors[depth - 2], ancestors[depth - 3])) fail(up, "a member of a struct in an array is written by its name or a literal index");
                 break;
             }
             top = up;
@@ -416,7 +411,7 @@ export const arrayUsesOf = (
         const parent = ancestors[depth - 1];
         const index = element.property;
         const siteOf = (base: string, write: boolean): string => write ? storeSite(path) : readSite(base, path);
-        const at = (slice: (start: number, end: number) => string): string => `${slice(value.start, value.end)}, ${slice(index.start, index.end)}`;
+        const at = (slice: Slice): string => `${slice(value.start, value.end)}, ${slice(index.start, index.end)}`;
         if (parent?.type === "AssignmentExpression" && parent.left === top) {
             found.written = true;
             // A tuple, a struct or Vec3's arithmetic written whole, in a statement: each leaf stored, with no value made.
@@ -516,8 +511,8 @@ export const arrayUsesOf = (
             const site = elementStoreSite([], entries.map(entry => entry.path));
             return slice => `${site}(${destination}, ${index}, ${entries.map(entry => entry.part.text(slice)).join(", ")});`;
         };
-        const assigned = (slice: (start: number, end: number) => string): string => `${slice(target.start, target.end)} = ${destination};`;
-        const fallback = (slice: (start: number, end: number) => string): string => `if (${source} === null || ${source} === undefined) ${slice(assignment.start, assignment.end)}; else`;
+        const assigned = (slice: Slice): string => `${slice(target.start, target.end)} = ${destination};`;
+        const fallback = (slice: Slice): string => `if (${source} === null || ${source} === undefined) ${slice(assignment.start, assignment.end)}; else`;
         const intoUsed = (): void => void sites.push(`function ${names.into}(s, n, inPlace) { if (inPlace && s.length === n) return s; return typeof s.leaf === "function" ? new s.constructor(new ArrayBuffer(n * s.items.stride), 0, n, s.items) : ArrayBuffer.isView(s) ? new s.constructor(n) : new Array(n); }`);
         if (right.type === "CallExpression" && right.callee.type === "MemberExpression" && !right.callee.computed && right.callee.property.type === "Identifier") {
             const [callback, ...others] = right.arguments.slice(-1);
@@ -597,19 +592,19 @@ export const arrayUsesOf = (
      * whether calls on it may be rewritten, as only the body's own can: a function's is shared by every caller.
      */
     const follow = (value: Node, ancestors: readonly Node[], found: Found, rewrite: boolean, seen: ReadonlySet<Node>): void => {
-        const escape = (at: Node, why: string): void => { found.escape ??= { at, why }; };
+        const escape = (at: Node, why: string): void => { found.escapes.push({ at, why }); };
         const parent = ancestors.at(-1);
         const grandparent = ancestors.at(-2);
         if (parent === undefined) return escape(value, "it's used in a way the build can't follow");
         if (parent.type === "MemberExpression" && parent.object === value) {
             if (parent.computed && found.structs) return structMember(value, parent, ancestors, found, rewrite);
             if (parent.computed) {
-                if (isWritten(parent, grandparent)) found.written = true;
+                if (isWritten(parent, grandparent, ancestors.at(-3))) found.written = true;
                 return;
             }
             const name = propertyName(parent);
             if (name === "length") {
-                if (isWritten(parent, grandparent)) fail(parent, "an array of numbers keeps its length in a system: assign it a whole new value instead");
+                if (isWritten(parent, grandparent, ancestors.at(-3))) fail(parent, "an array of numbers keeps its length in a system: assign it a whole new value instead");
                 return;
             }
             if (fused.has(grandparent ?? value)) return;
@@ -643,7 +638,7 @@ export const arrayUsesOf = (
             if (fresh.has(name)) {
                 if (!rewrite) return escape(value, `its ${name} gives a typed array inside a function the build doesn't rewrite`);
                 const { arguments: given } = grandparent;
-                const rest = (slice: (start: number, end: number) => string): string => given.length === 0 ? "" : `, ${slice(given[0].start, given[given.length - 1].end)}`;
+                const rest = (slice: Slice): string => given.map(argument => `, ${slice(argument.start, argument.end)}`).join("");
                 // A map's callback takes no array, so it's called in a loop of its own, much faster than an array's map of a typed array.
                 const mapped = name === "map" && given.length === 1 && given[0].type !== "SpreadElement";
                 rewrites.push({
@@ -684,7 +679,7 @@ export const arrayUsesOf = (
             if (count.get(name) !== 1 || scope.params.some(parameter => patternNames(parameter).includes(name))) return escape(value, `${name} is declared again`);
             if (found.structs) structNames.add(name);
             constNames.add(name);
-            return followName(name, scope, found, rewrite, seen, parent.id);
+            return followName(name, scope, found, rewrite, seen, parent.id, value);
         }
         if (parent.type === "CallExpression" && parent.callee !== value) {
             const position = parent.arguments.findIndex(argument => argument === value);
@@ -694,18 +689,21 @@ export const arrayUsesOf = (
             if (found.structs) return escape(value, "it's passed to a function, whose reads of its members the build doesn't rewrite");
             const result = followCallee(callee, position, seen);
             if (result.written) found.written = true;
-            if (result.escape !== null) return escape(value, `it's passed to ${parent.callee.type === "Identifier" ? parent.callee.name : "a function"}, where ${result.escape.why}`);
+            const [first] = result.escapes;
+            if (first !== undefined) return escape(value, `it's passed to ${parent.callee.type === "Identifier" ? parent.callee.name : "a function"}, where ${first.why}`);
             return;
         }
         return escape(value, "it may be kept past the system's run");
     };
 
-    /** Follows each reference to `name` that `scope` declares once, starting at `declaration`. */
-    const followName = (name: string, scope: Node, found: Found, rewrite: boolean, seen: ReadonlySet<Node>, declaration: Node | null): void => {
+    /**
+     * Follows each reference to `name` that `scope` declares once, at `declaration`. One in a function inside its scope,
+     * which may run after it, escapes where `held`, the value it's declared with, is, so it's copied before the run ends.
+     */
+    const followName = (name: string, scope: Node, found: Found, rewrite: boolean, seen: ReadonlySet<Node>, declaration: Node, held?: Node): void => {
         const visit = (node: Node, ancestors: Node[], inner: boolean): void => {
             if (node.type === "Identifier" && node !== declaration && node.name === name && !isName(node, ancestors.at(-1))) {
-                // A function inside its scope may run after it, holding the value.
-                if (inner) found.escape ??= { at: node, why: "a function inside the system holds it, which may run after it" };
+                if (inner) found.escapes.push({ at: held ?? node, why: "a function inside the system holds it, which may run after it" });
                 else follow(node, ancestors, found, rewrite, seen);
             }
             ancestors.push(node);
@@ -720,14 +718,14 @@ export const arrayUsesOf = (
     const followCallee = (callee: Node, position: number, seen: ReadonlySet<Node>): Found => {
         const known = callees.get(callee)?.get(position);
         if (known !== undefined) return known;
-        const found: Found = { written: false, escape: null, structs: false };
+        const found: Found = { written: false, escapes: [], structs: false };
         if (!isFunctionNode(callee) || seen.has(callee)) {
-            found.escape = { at: callee, why: "the build doesn't follow it" };
+            found.escapes.push({ at: callee, why: "the build doesn't follow it" });
             return found;
         }
         const parameter = callee.params[position];
         if (parameter?.type !== "Identifier") {
-            found.escape = { at: callee, why: "its parameter isn't a name" };
+            found.escapes.push({ at: callee, why: "its parameter isn't a name" });
             return found;
         }
         const names = new Map<string, number>();
@@ -740,7 +738,7 @@ export const arrayUsesOf = (
         };
         check(callee.body);
         if (names.has(parameter.name) || reassigned || callee.params.filter(other => other.type === "Identifier" && other.name === parameter.name).length > 1) {
-            found.escape = { at: callee, why: "its parameter is declared again or assigned" };
+            found.escapes.push({ at: callee, why: "its parameter is declared again or assigned" });
             return found;
         }
         const byPosition = callees.get(callee) ?? new Map<number, Found>();
@@ -750,7 +748,7 @@ export const arrayUsesOf = (
         const calleeParents = ancestorsIn(callee);
         const visit = (node: Node, inner: boolean): void => {
             if (node.type === "Identifier" && node !== parameter && node.name === parameter.name && !isName(node, calleeParents.get(node)?.at(-1))) {
-                if (inner) found.escape ??= { at: node, why: "a function inside it holds it, which may run after it" };
+                if (inner) found.escapes.push({ at: node, why: "a function inside it holds it, which may run after it" });
                 else follow(node, calleeParents.get(node) ?? [], found, false, within);
             }
             for (const child of children(node)) visit(child, inner || (isFunction(child) && !isImmediate(child, node)));
@@ -769,12 +767,12 @@ export const arrayUsesOf = (
 
     const record = (group: Group, key: string, found: Found): void => {
         if (found.written) uses[group].add(key);
-        if (found.escape !== null) escapes.push({ at: found.escape.at, group, key, why: found.escape.why });
+        for (const { at, why } of found.escapes) escapes.push({ at, group, key, why });
     };
     const visit = (node: Node): void => {
         const access = arrayAccess(node);
         if (access !== null) {
-            const found: Found = { written: false, escape: null, structs: kindOf(access.key) === "structs" };
+            const found: Found = { written: false, escapes: [], structs: kindOf(access.key) === "structs" };
             follow(node, parents.get(node) ?? [], found, true, new Set());
             record(access.group, access.key, found);
         }
@@ -782,8 +780,8 @@ export const arrayUsesOf = (
     };
     visit(body.body);
     for (const [name, alias] of aliases) {
-        const found: Found = { written: false, escape: null, structs: kindOf(alias.key) === "structs" };
-        followName(name, alias.scope, found, true, new Set(), null);
+        const found: Found = { written: false, escapes: [], structs: kindOf(alias.key) === "structs" };
+        followName(name, alias.scope, found, true, new Set(), alias.declaration);
         record(alias.group, alias.key, found);
     }
     return { ...uses, escapes, rewrites, maps, sites };
@@ -831,27 +829,14 @@ const functionOf = (module: ModuleScope, name: string): Node | undefined => {
  */
 export const escapeRewrites = (uses: ArrayUses, writes: (group: Group, key: string) => boolean, copy: string): readonly Rewrite[] => {
     const rewrites = [...uses.rewrites];
+    /** The ranges copied: one may escape twice, as `a ?? b` of two arrays, or a shorthand property, its key and its value. */
+    const copied = new Set<string>();
     for (const { at, group, key, why } of uses.escapes) {
         if (writes(group, key)) fail(at, `this system writes ${key}, an array of numbers its body holds as its storage, valid only while it runs, and ${why}: copy it with Array.from(...) to keep it`);
+        const range = `${at.start} ${at.end}`;
+        if (copied.has(range)) continue;
+        copied.add(range);
         rewrites.push({ start: at.start, end: at.end, text: slice => `${copy}(${slice(at.start, at.end)})` });
     }
     return rewrites;
-};
-
-/**
- * Applies the rewrites inside `start` to `end` of `code`, each outermost one once, with those inside it applied to its
- * text: of two with the same range, the later is outside the earlier, as an escape's copy wraps a member's read.
- */
-export const sliceWith = (code: string, rewrites: readonly Rewrite[]): ((start: number, end: number) => string) => {
-    /** Whether `inner` lies inside `outer`. */
-    const inside = (inner: Rewrite, outer: Rewrite): boolean => outer.start <= inner.start && inner.end <= outer.end
-        && (outer.start < inner.start || inner.end < outer.end || rewrites.indexOf(inner) < rewrites.indexOf(outer));
-    const sliceOf = (within: Rewrite | null) => (start: number, end: number): string => {
-        const candidates = rewrites.filter(rewrite => rewrite !== within && rewrite.start >= start && rewrite.end <= end && (within === null || inside(rewrite, within)));
-        const outer = candidates.filter(rewrite => !candidates.some(other => other !== rewrite && inside(rewrite, other)));
-        let text = code.slice(start, end);
-        for (const rewrite of [...outer].sort((a, b) => b.start - a.start)) text = text.slice(0, rewrite.start - start) + rewrite.text(sliceOf(rewrite)) + text.slice(rewrite.end - start);
-        return text;
-    };
-    return sliceOf(null);
 };

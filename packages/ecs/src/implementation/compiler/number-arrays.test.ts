@@ -59,7 +59,8 @@ describe("arrays of numbers in bodies", () => {
         expect(aliased).toContain("kept.push(copyArray$(w), w.length, w[0])");
         expect(aliased).toContain("for (const x of w)");
         const captured = await transform(system("(row) => { const w = row[weights]; kept.push(() => w[0]); }", "readonly: true, components: { with: [weights] }"));
-        expect(captured).toContain("copyArray$(w)");
+        // A function may run after the system, so what it holds is copied where it's declared.
+        expect(captured).toContain("const w = copyArray$(row[weights]); kept.push(() => w[0]);");
     });
 
     test("keep one passed to a module function that keeps it inside the run in place, and copy one passed to any other", async () => {

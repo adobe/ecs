@@ -59,7 +59,7 @@ const commandsOf = (parameter: Node | undefined): { readonly name: string; reado
 /**
  * The spawn and add sites in a main-thread system body whose values can pass positionally: `spawn(components)(values)`
  * and `add(entity, components, values)` on the commands of the body's own context parameter, at index `context`, with
- * an object literal of computed keys, each a module-scope constant. A body that redeclares the context or its commands anywhere is left alone, and so is a
+ * an object literal of computed keys, each a module-scope constant; those inside another's values follow it. A body that redeclares the context or its commands anywhere is left alone, and so is a
  * key it shadows.
  */
 export const spawnSites = (body: Node, module: ModuleScope, context: number, shadowed: ReadonlySet<string> = new Set()): { readonly commands: string; readonly sites: readonly SpawnSite[] } | null => {
@@ -107,7 +107,6 @@ export const spawnSites = (body: Node, module: ModuleScope, context: number, sha
                         keys,
                         values: values.properties.flatMap(property => property.type === "Property" ? [{ start: property.value.start, end: property.value.end }] : []),
                     });
-                    return;
                 }
             }
         }

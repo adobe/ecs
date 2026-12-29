@@ -83,8 +83,8 @@ const formOf = (argument: Expression): { readonly form: Form; readonly values: r
 /**
  * The index lookup calls in a main-thread body, whose context is its parameter at `context`: `context.lookup.name(key)`,
  * `lookup.name(key)` and `name(key)` as the parameter's pattern binds them, for lookups the declaration declares with
- * `index` in an object literal. A body that redeclares the names it reaches them by is left alone, and so is a call
- * with a spread argument or more than `maximumArguments` values, or one inside another's arguments.
+ * `index` in an object literal, those inside another's arguments after it. A body that redeclares the names it reaches
+ * them by is left alone, and so is a call with a spread argument or more than `maximumArguments` values.
  */
 export const lookupSites = (body: Node, declaration: ObjectExpression, context: number): readonly LookupSite[] => {
     if (body.type !== "ArrowFunctionExpression" && body.type !== "FunctionExpression") return [];
@@ -111,7 +111,6 @@ export const lookupSites = (body: Node, declaration: ObjectExpression, context: 
             const values = forms.flatMap(form => form.values);
             if (values.length <= maximumArguments) {
                 sites.push({ start: node.start, end: node.end, callee: { start: node.callee.start, end: node.callee.end }, shape: forms.map(form => form.form), values });
-                return;
             }
         }
         for (const child of children(node)) visit(child);
