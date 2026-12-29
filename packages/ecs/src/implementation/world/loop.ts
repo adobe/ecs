@@ -56,6 +56,9 @@ export const defaultMaxSteps = 4;
 /** Milliseconds between beats of a frame cadence where the platform has no animation frames. */
 const frameMilliseconds = 1000 / 60;
 
+/** The least a timer waits after a beat that ran no tick, so timers that fire early don't repeat without time passing. */
+const retryMilliseconds = 1;
+
 /** Animation frames where the platform has them, and a timer at 60 per second otherwise. */
 export const platformFrame = (callback: (time: number) => void): (() => void) => {
     if (typeof globalThis.requestAnimationFrame === "function") {
@@ -145,7 +148,7 @@ export const createLoop = (host: LoopHost): Loop => {
     let ticks = 0;
     /** The previous tick's time, for a frame cadence's delta. */
     let previous: number | null = null;
-    /** Under a fixed cadence, the time ticks have reached; null while quiet, so a quiet loop builds no debt. */
+    /** Under a fixed cadence, the time ticks have reached; null while quiet, on frames or with nothing to tick, which build no debt. */
     let reached: number | null = null;
     /** The wake time a tick already ran for, so a wake no system asks for again doesn't tick every beat. */
     let served = Infinity;
@@ -162,24 +165,29 @@ export const createLoop = (host: LoopHost): Loop => {
             clock.delta = previous === null ? 0 : time - previous;
             clock.tick = ticks++;
             previous = time;
+            reached = null;
+            runArrived = false;
             if (wake <= time) served = wake;
             await host.tick(first, clock);
             return;
         }
         const { step } = cadence;
         const maxSteps = cadence.maxSteps ?? defaultMaxSteps;
-        reached ??= time - step;
-        const behind = Math.floor((time - reached) / step);
+        // Null starts the phase at this beat, with one tick; a step of 0 has no phase to keep, so every beat does.
+        const start = step === 0 ? null : reached;
+        const behind = start === null ? 1 : Math.floor((time - start) / step);
+        // A timer fired early, or the step grew: the run and the wake stay due for the next beat.
+        if (behind < 1) return;
         const count = Math.min(behind, maxSteps);
-        const start = reached;
         // Steps past `maxSteps` are dropped, keeping the cadence's phase.
-        reached += Math.max(behind, 0) * step;
+        reached = start === null ? time : start + behind * step;
+        runArrived = false;
         if (wake <= time) served = wake;
         for (let i = 1; i <= count; i++) {
             // Each tick runs what's added as it starts: systems removed since the last one aren't in it.
             const current = ticking;
             if (stopped || current === null) return;
-            clock.now = start + i * step;
+            clock.now = start === null ? time : start + i * step;
             clock.delta = step;
             clock.tick = ticks++;
             previous = clock.now;
@@ -190,13 +198,14 @@ export const createLoop = (host: LoopHost): Loop => {
     const beat = async (time: number): Promise<void> => {
         cancel = null;
         waiting = false;
+        if (ticking === null) reached = null;
         if (stopped || ticking === null) return;
         const settings = host.settings();
         if (!isDue(settings, time)) {
-            schedule();
+            schedule(retryMilliseconds);
             return;
         }
-        runArrived = false;
+        const before = ticks;
         running = true;
         try {
             await runTicks(settings, time, ticking);
@@ -204,13 +213,17 @@ export const createLoop = (host: LoopHost): Loop => {
         finally {
             running = false;
         }
-        schedule();
+        schedule(ticks === before ? retryMilliseconds : 0);
     };
 
     const onBeat = (time: number): void => { void beat(time); };
 
-    /** Schedules the next beat, or a timer until the next wake time, or nothing while the loop is quiet. */
-    const schedule = (): void => {
+    /**
+     * Schedules the next beat, or a timer until the next wake time, or nothing while the loop is quiet. A timer waits
+     * `least` milliseconds or more.
+     */
+    const schedule = (least = 0): void => {
+        if (ticking === null) reached = null;
         if (stopped || ticking === null || running || cancel !== null) return;
         const settings = host.settings();
         const { cadence } = settings;
@@ -218,7 +231,7 @@ export const createLoop = (host: LoopHost): Loop => {
         if (settings.always || runArrived) {
             if (cadence.kind === "frame") cancel = host.frame(onBeat);
             else {
-                const delay = reached === null ? 0 : Math.max(0, reached + cadence.step - now);
+                const delay = reached === null ? least : Math.max(least, reached + cadence.step - now);
                 cancel = host.timer(() => onBeat(host.now()), delay);
             }
             return;
@@ -232,7 +245,7 @@ export const createLoop = (host: LoopHost): Loop => {
             waiting = false;
             if (cadence.kind === "frame") cancel = host.frame(onBeat);
             else onBeat(host.now());
-        }, Math.max(0, settings.wake - now));
+        }, Math.max(least, settings.wake - now));
     };
 
     return {

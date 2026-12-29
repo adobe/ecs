@@ -137,6 +137,10 @@ correctness, then optimization. Remove an item once it's decided or done.
   sides, at the sync the thread joined at.
 - **A system that hasn't run for `2 ** 29` ticks or more may find rows changed that didn't.** Clamping raises ticks
   older than that, and such a system's `lastRun`, as Bevy does; it never misses a change. Recommended: accept.
+- **Under a fixed cadence, a tick whose `clock.now` is before a wake can mark it served.** `served` is set once the
+  beat's time reaches the wake, but the beat's ticks are at whole steps before that: with a step of 10 and a wake of
+  10.5, a beat at 11 ticks at 10. A system testing `clock.now >= deadline` isn't due yet, asks for the same wake again
+  and never gets it. To decide: what `served` compares with, the beat's time or the last tick's `clock.now`.
 - **The guide sometimes runs a chapter it's leaving once more.** On CI's runners, about one run in three, going from
   Resources back to Systems framed Resources' run again before Systems' new one (`app.page.test.ts`, "runs a chapter
   shown again once"); it doesn't reproduce locally, even with the page throttled 12 times. The frame is replaced only
