@@ -3,6 +3,7 @@ import { blockShift, chunkShift, type Program } from './kernel.js';
 import type { Reduction } from '../../interface/resource/reduction.js';
 import { arrayConstructorNames, bytesOf, isNarrow, isSigned, type View } from '../../interface/registry/layout.js';
 import type { TypedArrays } from '../../interface/schema/schema.js';
+import { expressionKey } from './expression-key.js';
 import { forwardLocals } from './forward-locals.js';
 import { withoutIntrinsics } from './intrinsics.js';
 import { entityWords } from './entities.js';
@@ -271,7 +272,7 @@ export const generateWasmOrReason = (
     const scalarIndex = new Map<string, number>();
     const imports: string[] = [];
     const scalarOf = (scalar: WasmScalar): number => {
-        const key = JSON.stringify(scalar);
+        const key = expressionKey(scalar);
         let index = scalarIndex.get(key);
         if (index === undefined) {
             if (scalarTypes(scalar) === null) throw unsupported("it reads a resource or input value that isn't a number or boolean");
@@ -3641,7 +3642,7 @@ export const generateWasmOrReason = (
             return;
         }
         if (hoisted.has(expression) || rowIndependent(expression)) {
-            invariantVector(`f32 ${JSON.stringify(expression)}`, () => {
+            invariantVector(`f32 ${expressionKey(expression)}`, () => {
                 emit(expression);
                 code.push(op.f32DemoteF64, ...simd(vop.f32Splat));
             });
@@ -3714,7 +3715,7 @@ export const generateWasmOrReason = (
             return;
         }
         if (hoisted.has(expression) || rowIndependent(expression)) {
-            invariantVector(`i32 ${JSON.stringify(expression)}`, () => {
+            invariantVector(`i32 ${expressionKey(expression)}`, () => {
                 emitInteger(expression);
                 code.push(...simd(vop.i32Splat));
             });
@@ -3912,7 +3913,7 @@ export const generateWasmOrReason = (
     const maskVector = (expression: Expression): void => {
         work.spent++;
         if (hoisted.has(expression) || rowIndependent(expression)) {
-            invariantVector(`mask ${JSON.stringify(expression)}`, () => {
+            invariantVector(`mask ${expressionKey(expression)}`, () => {
                 emitCondition(expression);
                 code.push(...simd(vop.i32Splat), ...simd(vop.i32Neg));
             });
@@ -4625,7 +4626,7 @@ export const generateWasmOrReason = (
                 const result = lanes.map(lane => lane === undefined ? undefined : part(lane));
                 return defined.every(({ i }) => result[i] !== undefined) ? result : null;
             };
-            if (defined.every(({ lane }) => JSON.stringify(lane) === JSON.stringify(first))) return { kind: "splat", expression: first };
+            if (defined.every(({ lane }) => expressionKey(lane) === expressionKey(first))) return { kind: "splat", expression: first };
             if (defined.every(({ lane }) => lane.kind === "number")) return { kind: "constant", values: lanes.map(lane => lane?.kind === "number" ? lane.value : 0) };
             if (first.kind === "local") {
                 const pack = packOfLocal.get(first.local);
@@ -4995,7 +4996,7 @@ export const generateWasmOrReason = (
     const prepareSpreads = (expression: VectorExpression): void => {
         switch (expression.kind) {
             case "splat":
-                if (!rowIndependent(expression.expression) && !spreads.has(JSON.stringify(expression.expression))) spreads.set(JSON.stringify(expression.expression), rowsOf(expression.expression));
+                if (!rowIndependent(expression.expression) && !spreads.has(expressionKey(expression.expression))) spreads.set(expressionKey(expression.expression), rowsOf(expression.expression));
                 return;
             case "binary": prepareSpreads(expression.left); return prepareSpreads(expression.right);
             case "negate": return prepareSpreads(expression.operand);
@@ -5020,7 +5021,7 @@ export const generateWasmOrReason = (
                 return;
             case "constant": code.push(...vectorConstant([0, 1, 2, 3].map(lane => expression.values[((laneBytes * vector + leafBytes * lane) % stride) / leafBytes] ?? 0))); return;
             case "splat": {
-                const rows = spreads.get(JSON.stringify(expression.expression));
+                const rows = spreads.get(expressionKey(expression.expression));
                 if (rows === undefined) return emitSplat(expression.expression);
                 return spread(rows, vector, stride);
             }

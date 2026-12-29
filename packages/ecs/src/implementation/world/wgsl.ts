@@ -1,4 +1,5 @@
 // © 2026 Adobe. MIT License. See /LICENSE for details.
+import { expressionKey } from './expression-key.js';
 import { isNarrow, type View } from '../../interface/registry/layout.js';
 import { laneCount } from './intrinsics.js';
 import type { Program } from './kernel.js';
@@ -220,7 +221,7 @@ export const generateWgsl = (
     const scalars: WasmScalar[] = [];
     const scalarIndex = new Map<string, number>();
     const scalarOf = (scalar: WasmScalar): number => {
-        const key = JSON.stringify(scalar);
+        const key = expressionKey(scalar);
         let index = scalarIndex.get(key);
         if (index === undefined) {
             if (scalarTypes(scalar) === null) return fail("a resource or argument value isn't a number or boolean");
