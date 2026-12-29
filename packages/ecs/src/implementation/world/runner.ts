@@ -13,6 +13,7 @@ import { bindKernel, type BoundKernel } from './kernels.js';
 import type { Pool, TaskResult } from './pool.js';
 import { maximumScalars, type KernelSetup } from './protocol.js';
 import type { Segment } from './command-ring.js';
+import { beginRun, countRows, createCost, startsWorkers, timedRows, workersWorth, type Cost } from './costs.js';
 import { createBuffer, createKernelCommands, emptyBuffer, stage, type CommandBuffer } from './buffer.js';
 import { createBatch, positionalSpawner, type SpawnBatch } from './staging.js';
 import { createBlock, indexOf, locate, endBlock, entityArchetype, entityRow, reserveFrom } from './entities.js';
@@ -56,7 +57,7 @@ export type ChunkResult = { readonly commands: CommandBuffer; readonly segment?:
 export type Chunk = ChunkResult | Promise<ChunkResult> | Promise<readonly ChunkResult[]>;
 
 /**
- * Where kernels may run. Archetypes with fewer than `minimumChunk` rows run on the main thread.
+ * Where kernels may run. Archetypes with fewer than `minimumChunk` rows run on the main thread, unless they cost enough (`costs.ts`).
  * `next` rotates the first worker of each split, so small archetypes don't all queue on one worker.
  */
 export type Workers = { readonly pool: Pool; readonly minimumChunk: number; next: number };
@@ -855,7 +856,7 @@ export const createRunner = (state: State, leaf: Leaf, since = 0): Runner => {
     };
 
     /** Posts listed rows to workers as claimed pieces of a WASM kernel, which takes `up`'s addresses after the lookups. */
-    const postUp = (workers: Workers, index: number, run: Run, values: readonly unknown[], args: unknown, tick: number): Promise<TaskResult>[] => {
+    const postUp = (workers: Workers, index: number, run: Run, values: readonly unknown[], args: unknown, tick: number, participants: number, cost: Cost | null): Promise<TaskResult>[] => {
         if (kernel === null || kernel.wasm === null) return [];
         const parentColumns = run.parent < 0 ? noColumns : kernel.upColumnsOf(state.archetypes[run.parent]);
         const scalars = [
@@ -867,11 +868,11 @@ export const createRunner = (state: State, leaf: Leaf, since = 0): Runner => {
         ];
         const count = run.end - run.start;
         const { pool } = workers;
-        const participants = Math.min(pool.size, Math.ceil(count / minimumFor(workers)));
+        const timed = timedOn(cost, count);
         const first = workers.next;
         workers.next = (first + participants) % pool.size;
         const grain = Math.ceil(count / (participants * claimsPerWorker) / chunkAlignment) * chunkAlignment;
-        return pool.claimed(first, participants, { kernel: index, archetype: matches[run.owner].id, start: run.start, end: run.end, tick, lastRun: -1, scalars, partials: -1, partialBytes: 0 }, grain);
+        return pool.claimed(first, participants, { kernel: index, archetype: matches[run.owner].id, start: run.start, end: run.end, tick, lastRun: -1, scalars, partials: -1, partialBytes: 0 }, grain, timed);
     };
 
     /**
@@ -886,9 +887,26 @@ export const createRunner = (state: State, leaf: Leaf, since = 0): Runner => {
         const pass = since < 0 ? up.wholePass(up.levels(matches)) : up.filtered(matches, addedIds, changedIds, since);
         if (pass === null) return null;
         const { next, clear } = pass;
-        const runLocally = (run: Run): void => runUpRows(matches[run.owner], run.parent, run.rows, run.parents, run.start, run.end, values, args, tick, slot);
-        const parallel = workers !== null && kernel !== null && kernel.wasm !== null && kernel.compiled() !== null && partialCount === 0
+        const splits = kernel !== null && kernel.wasm !== null && kernel.compiled() !== null && partialCount === 0
             && kernel.lookupParameters().length + indexParameters.length + 3 + (kernel.description.upColumns?.length ?? 0) + kernel.wasm.scalars.length <= maximumScalars;
+        const parallel = workers !== null && splits;
+        // Depths of one archetype add up to one measure of its rows.
+        const measures = splits && measured();
+        if (measures) {
+            for (const archetype of matches) {
+                const cost = costOf(costs, archetype);
+                if (cost !== null && workers === null && startsWorkers(cost)) state.poolWorth = true;
+            }
+        }
+        const costOfRun = (run: Run): Cost | null => measures ? costs[matches[run.owner].id] ?? null : null;
+        const runLocally = (run: Run): void => {
+            const count = run.end - run.start;
+            const cost = costOfRun(run);
+            const timed = cost !== null && cost.timed && count >= timedRows;
+            const begun = timed ? state.now() : 0;
+            runUpRows(matches[run.owner], run.parent, run.rows, run.parents, run.start, run.end, values, args, tick, slot);
+            if (timed) addTime(cost, begun, count);
+        };
         if (!parallel || workers === null) {
             try {
                 for (let runs = next(); runs !== null; runs = next()) for (const run of runs) runLocally(run);
@@ -904,7 +922,9 @@ export const createRunner = (state: State, leaf: Leaf, since = 0): Runner => {
                 for (let runs = next(); runs !== null; runs = next()) {
                     const pending: Promise<TaskResult>[] = [];
                     for (const run of runs) {
-                        if (run.end - run.start >= minimumFor(workers)) pending.push(...postUp(workers, index, run, values, args, tick));
+                        const cost = costOfRun(run);
+                        const participants = participantsFor(workers, run.end - run.start, cost);
+                        if (participants > 0) pending.push(...postUp(workers, index, run, values, args, tick, participants, cost));
                         else runLocally(run);
                     }
                     // A depth run on the main thread alone needs no wait.
@@ -932,17 +952,89 @@ export const createRunner = (state: State, leaf: Leaf, since = 0): Runner => {
     /** Rows below which an archetype runs on the main thread. Shared-memory dispatch is cheap enough that half the size pays off. */
     const minimumFor = (workers: Workers): number => isFast(kernel) ? workers.minimumChunk / 2 : workers.minimumChunk;
 
+    /** By archetype id, what its rows cost this kernel, and what they cost the fused group it's the last member of. */
+    const costs: (Cost | undefined)[] = [];
+    const groupCosts: (Cost | undefined)[] = [];
     /**
-     * Splits an archetype's rows across workers, at least `minimumChunk` rows each. WASM kernels claim pieces, from
-     * home ranges and then from each other, so cores of different speeds finish together; others take even shares.
+     * Whether what its rows cost may split them: only as WASM through shared memory, which can't fail partway, and not
+     * where results would then depend on it, as a fold does on its pieces, and writes rows make to one place on which
+     * is last.
      */
-    const postChunks = (workers: Workers, index: number, archetype: Archetype, since: number, values: readonly unknown[], args: unknown, tick: number): Chunk[] => {
+    const splitsByCost = placement === "cpu" && split && arrayWrites.length === 0 && partialCount === 0;
+    const measured = (): boolean => state.timing && splitsByCost && isFast(kernel);
+    /** An archetype's cost as a run over it starts, or null where only its number of rows splits it. */
+    const costOf = (of: (Cost | undefined)[], archetype: Archetype): Cost | null => {
+        if (archetype.count < timedRows || !measured() || kernel?.allPresent(archetype) !== true) return null;
+        const cost = of[archetype.id] ??= createCost();
+        beginRun(cost, state.workers);
+        return cost;
+    };
+    /** Where workers running `count` rows add their time, or null for a run that isn't timed. */
+    const timedOn = (cost: Cost | null, count: number): Cost | null => {
+        if (cost === null || !cost.timed) return null;
+        countRows(cost, count);
+        return cost;
+    };
+    const addTime = (cost: Cost, begun: number, rows: number): void => {
+        cost.spent += state.now() - begun;
+        countRows(cost, rows);
+    };
+
+    /** How many workers run `count` rows: as many as their number or their cost is worth, or 0 to run them here. */
+    const participantsFor = (workers: Workers, count: number, cost: Cost | null): number => {
+        const minimum = minimumFor(workers);
+        const byRows = count >= minimum ? Math.ceil(count / minimum) : 0;
+        const byCost = cost === null || workers.pool.size < 2 || workers.pool.damaged() ? 0 : Math.min(workersWorth(cost, count), Math.ceil(count / chunkAlignment));
+        return Math.min(workers.pool.size, Math.max(byRows, byCost));
+    };
+
+    /** Runs an archetype's rows here, timed when its cost says so, and wants the pool when they're enough for workers. */
+    const runHere = (bound: BoundKernel, archetype: Archetype, since: number, values: readonly unknown[], args: unknown, tick: number, cost: Cost | null): void => {
+        if (archetype.count >= state.poolThreshold && !bound.local()) state.poolWanted = true;
+        if (cost === null || !cost.timed) return runKernelLocally(bound, archetype, since, values, args, tick);
+        const begun = state.now();
+        runKernelLocally(bound, archetype, since, values, args, tick);
+        addTime(cost, begun, archetype.count);
+    };
+
+    /**
+     * Runs an archetype's rows, split across workers or here. The cost is found first, for every archetype, so a run
+     * folds in what the last one measured wherever it goes.
+     */
+    const runArchetype = (bound: BoundKernel, archetype: Archetype, since: number, values: readonly unknown[], args: unknown, tick: number, workers: Workers | null, index: number, chunks: Chunk[]): void => {
+        const { count } = archetype;
+        const few = count < state.poolThreshold && (workers === null || count < workers.minimumChunk / 2);
+        // Most runs over few rows: where no pool could run them, and of a kernel known to cost far too little to split.
+        if (few) {
+            if (!state.timing) return runKernelLocally(bound, archetype, since, values, args, tick);
+            const known = costs[archetype.id];
+            if (known !== undefined && known.wait > 0 && known.rows === 0) {
+                known.wait--;
+                return runKernelLocally(bound, archetype, since, values, args, tick);
+            }
+        }
+        const found = costOf(costs, archetype);
+        if (workers === null) {
+            if (found !== null && startsWorkers(found)) state.poolWorth = true;
+            return runHere(bound, archetype, since, values, args, tick, found);
+        }
+        const participants = few && found === null ? 0 : participantsFor(workers, count, found);
+        if (participants === 0) return runHere(bound, archetype, since, values, args, tick, found);
+        chunks.push(...postChunks(workers, index, archetype, since, values, args, tick, participants, found));
+        chunks.push(nextChunk());
+    };
+
+    /**
+     * Splits an archetype's rows across `participants` workers. WASM kernels claim pieces, from home ranges and then
+     * from each other, so cores of different speeds finish together; others take even shares.
+     */
+    const postChunks = (workers: Workers, index: number, archetype: Archetype, since: number, values: readonly unknown[], args: unknown, tick: number, participants: number, cost: Cost | null): Chunk[] => {
         const { count } = archetype;
         const { pool } = workers;
         const bound = kernel;
         const scalars = bound !== null && bound.wasm !== null ? [...bound.lookupParameters(), ...indexParameters, ...scalarValues(bound.wasm.scalars, values, args, bound.sharedOf(archetype))] : [];
         const fast = isFast(bound) && bound !== null && bound.allPresent(archetype);
-        const participants = Math.min(pool.size, Math.ceil(count / minimumFor(workers)));
+        const timed = timedOn(cost, count);
         const aligned = (rows: number): number => Math.ceil(rows / chunkAlignment) * chunkAlignment;
         // WASM chunks go through shared memory. The main thread doesn't take one: measured, it finishes later than an
         // idle worker.
@@ -956,7 +1048,7 @@ export const createRunner = (state: State, leaf: Leaf, since = 0): Runner => {
             const grain = aligned(Math.ceil(count / (participants * claimsPerWorker)));
             // One slot per piece, so the fold's order is the pieces', whichever worker runs each.
             const firstSlot = partialCount === 0 ? 0 : takeSlots(Math.ceil(count / grain));
-            return pool.claimed(first, participants, { kernel: index, archetype: archetype.id, start: 0, end: count, tick, lastRun: since, scalars, partials: partialAddress(firstSlot), partialBytes: partialCount * 8 }, grain);
+            return pool.claimed(first, participants, { kernel: index, archetype: archetype.id, start: 0, end: count, tick, lastRun: since, scalars, partials: partialAddress(firstSlot), partialBytes: partialCount * 8 }, grain, timed);
         }
         const size = aligned(Math.ceil(count / participants));
         const chunks: Chunk[] = [];
@@ -1235,27 +1327,37 @@ export const createRunner = (state: State, leaf: Leaf, since = 0): Runner => {
             // Only resource and index filters, none of which changed since this archetype's point: no row passes.
             if (pointed && from >= 0 && addedIds.length + changedIds.length === 0) continue;
             if (kernel === null) runBody(archetype, from);
-            else if (workers !== null && archetype.count >= minimumFor(workers)) {
-                chunks.push(...postChunks(workers, index, archetype, from, values, args, tick));
-                chunks.push(nextChunk());
-            }
-            else {
-                if (archetype.count >= state.poolThreshold && !kernel.local()) state.poolWanted = true;
-                runKernelLocally(kernel, archetype, from, values, args, tick);
-            }
+            else runArchetype(kernel, archetype, from, values, args, tick, workers, index, chunks);
         }
     };
 
     /** Posts a fused group's pass over an archetype to workers, as claimed pieces of its fused kernel. */
-    const postGroup = (workers: Workers, group: FusedGroup, archetype: Archetype, values: readonly unknown[], tick: number): Promise<TaskResult>[] => {
+    const postGroup = (workers: Workers, group: FusedGroup, archetype: Archetype, values: readonly unknown[], tick: number, participants: number, cost: Cost | null): Promise<TaskResult>[] => {
         const { count } = archetype;
         const { pool } = workers;
-        const participants = Math.min(pool.size, Math.ceil(count / minimumFor(workers)));
+        const timed = timedOn(cost, count);
         const full = participants === pool.size;
         const first = full ? 0 : workers.next;
         if (!full) workers.next = (first + participants) % pool.size;
         const grain = Math.ceil(Math.ceil(count / (participants * claimsPerWorker)) / chunkAlignment) * chunkAlignment;
-        return pool.claimed(first, participants, { kernel: group.index, archetype: archetype.id, start: 0, end: count, tick, lastRun: -1, scalars: groupScalars(group, values), partials: -1, partialBytes: 0 }, grain);
+        return pool.claimed(first, participants, { kernel: group.index, archetype: archetype.id, start: 0, end: count, tick, lastRun: -1, scalars: groupScalars(group, values), partials: -1, partialBytes: 0 }, grain, timed);
+    };
+
+    /** Runs a fused group's pass over an archetype, as its last member, as `runArchetype` runs one kernel's. */
+    const runGrouped = (bound: BoundKernel, group: FusedGroup, archetype: Archetype, values: readonly unknown[], args: unknown, tick: number, workers: Workers | null, chunks: Chunk[]): void => {
+        const cost = costOf(groupCosts, archetype);
+        const participants = workers !== null && groupOnWorkers(group) && groupHeld(group) ? participantsFor(workers, archetype.count, cost) : 0;
+        if (workers !== null && participants > 0) {
+            chunks.push(...postGroup(workers, group, archetype, values, tick, participants, cost));
+            chunks.push(nextChunk());
+            return;
+        }
+        if (archetype.count >= state.poolThreshold) state.poolWanted = true;
+        if (workers === null && cost !== null && startsWorkers(cost)) state.poolWorth = true;
+        const timed = cost !== null && cost.timed;
+        const begun = timed ? state.now() : 0;
+        runGroup(group, archetype, values, tick, ownRun(bound, values, args, tick));
+        if (timed) addTime(cost, begun, archetype.count);
     };
 
     const start = (input: unknown, offered: Workers | null, index: number, role: FusionRole | null = null): readonly Chunk[] => {
@@ -1370,23 +1472,9 @@ export const createRunner = (state: State, leaf: Leaf, since = 0): Runner => {
                 if (kernel === null) runBody(archetype, from);
                 else if (group !== null && groupCovers(group, archetype)) {
                     if (!lastMember) continue;
-                    if (workers !== null && archetype.count >= minimumFor(workers) && groupOnWorkers(group) && groupHeld(group)) {
-                        chunks.push(...postGroup(workers, group, archetype, values, tick));
-                        chunks.push(nextChunk());
-                    }
-                    else {
-                        if (archetype.count >= state.poolThreshold) state.poolWanted = true;
-                        runGroup(group, archetype, values, tick, ownRun(kernel, values, args, tick));
-                    }
+                    runGrouped(kernel, group, archetype, values, args, tick, workers, chunks);
                 }
-                else if (workers !== null && archetype.count >= minimumFor(workers)) {
-                    chunks.push(...postChunks(workers, index, archetype, from, values, args, tick));
-                    chunks.push(nextChunk());
-                }
-                else {
-                    if (archetype.count >= state.poolThreshold && !kernel.local()) state.poolWanted = true;
-                    runKernelLocally(kernel, archetype, from, values, args, tick);
-                }
+                else runArchetype(kernel, archetype, from, values, args, tick, workers, index, chunks);
             }
             if (group !== null && lastMember) group.held.fill(null);
             return chunks;

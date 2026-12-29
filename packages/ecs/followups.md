@@ -205,6 +205,8 @@ correctness, then optimization. Remove an item once it's decided or done.
 - Index step 5 items.
 - Starting the pool for large index builds.
 - `order` on workers.
+- Splitting by cost kernels that reduce, over few rows that cost much: pieces fixed by the number of rows,
+  run as the same pieces on the world's thread, would keep a fold the same wherever it runs.
 - Chromium timer clamps.
 - The `transfer` cost: compare its changes by `transfer small bitmaps`, since moving large bitmaps varies twofold
   in the browser.

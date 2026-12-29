@@ -245,6 +245,12 @@ export type State = {
      */
     poolThreshold: number;
     poolWanted: boolean;
+    /** Whether a kernel's cost makes starting the pool worth it, which starts beside the runs that follow. */
+    poolWorth: boolean;
+    /** Whether kernels are timed, so ones whose rows cost much are split however few they are: while workers run, or could. */
+    timing: boolean;
+    /** The clock kernels are timed by, in milliseconds. */
+    now: () => number;
     /** The sync point's plan, kept from planning to applying. */
     readonly plan: Plan;
     /** A sync point between planning and applying: its queued buffers, reservations and tick. */
@@ -422,6 +428,9 @@ export const createState = (shared?: boolean, wasm = true, simd = true, gpu = fa
         refusedFusions: new Set(),
         poolThreshold: Infinity,
         poolWanted: false,
+        poolWorth: false,
+        timing: false,
+        now: () => performance.now(),
         plan: createPlan(),
         syncing: null,
         carried: null,

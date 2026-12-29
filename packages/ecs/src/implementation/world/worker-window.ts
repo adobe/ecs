@@ -1,5 +1,5 @@
 // © 2026 Adobe. MIT License. See /LICENSE for details.
-import { done, epoch, posted, ringSize, signal, taskWords } from './protocol.js';
+import { done, epoch, longestSpent, posted, ringSize, signal, statusWords, taskWords, timedTask } from './protocol.js';
 
 /**
  * A pool worker's window (`pool.ts`): runs the tasks of its ring, each by `runTask` with its payload's base, which
@@ -18,6 +18,8 @@ export const runWindow = (control: Int32Array, statuses: Int32Array, payloads: F
             // A task from a later window waits until this worker has handled the messages sent before it.
             if (payloads[base + 6] !== windowEpoch) return;
             let status = next + 1;
+            const timed = payloads[base + 7] >= timedTask;
+            const begun = timed ? performance.now() : 0;
             try {
                 runTask(base);
             }
@@ -25,7 +27,8 @@ export const runWindow = (control: Int32Array, statuses: Int32Array, payloads: F
                 reportFailure(status, error);
                 status = -status;
             }
-            Atomics.store(statuses, ring, status);
+            if (timed) statuses[ring * statusWords + 1] = Math.min(longestSpent, (performance.now() - begun) * 1e6);
+            Atomics.store(statuses, ring * statusWords, status);
             next++;
             Atomics.store(control, done, next);
             Atomics.notify(control, done);

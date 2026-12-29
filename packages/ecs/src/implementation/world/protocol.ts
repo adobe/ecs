@@ -106,6 +106,11 @@ export const idleKernel = -1;
 export const taskWords = 32;
 export const taskFields = 12;
 export const maximumScalars = taskWords - taskFields;
+/** Added to a task's scalar count when the worker is to time it: reading the clock twice would slow every small task. */
+export const timedTask = 64;
+/** Int32 words a worker writes per task of its ring once it ran: its number, negated if it failed, and for a timed task the nanoseconds it took, at most `longestSpent`. */
+export const statusWords = 2;
+export const longestSpent = 0x7fffffff;
 /**
  * Int32 words per 128-byte cache line, the largest in use (Apple silicon). Words that different threads write each get
  * a line of their own, so a store by one doesn't invalidate the line another is polling.

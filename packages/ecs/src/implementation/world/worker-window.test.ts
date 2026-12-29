@@ -1,12 +1,12 @@
 // © 2026 Adobe. MIT License. See /LICENSE for details.
 import { describe, expect, it } from "vitest";
-import { controlWords, done, epoch, posted, ringSize, taskWords } from "./protocol.js";
+import { controlWords, done, epoch, posted, ringSize, statusWords, taskWords } from "./protocol.js";
 import { runWindow } from "./worker-window.js";
 
 describe("a pool worker's window", () => {
     it("runs a task the pool posted just before closing it, after the worker last looked for tasks", () => {
         const control = new Int32Array(new SharedArrayBuffer(controlWords * 4));
-        const statuses = new Int32Array(new SharedArrayBuffer(ringSize * 4));
+        const statuses = new Int32Array(new SharedArrayBuffer(ringSize * statusWords * 4));
         const payloads = new Float64Array(new SharedArrayBuffer(ringSize * taskWords * 8));
         const windowEpoch = 2;
         control[epoch] = windowEpoch;

@@ -8,7 +8,7 @@ import { blockShift, chunkShift, type Kernel, type KernelCommands, type KernelMo
 import { isRecorded, layoutOf, viewsOf, type Layout, type TypedArray, type Views } from '../../interface/registry/layout.js';
 import { absentColumn, emptyViews } from './arrays.js';
 import { claimPiece } from './claims.js';
-import { controlWords, idleKernel, lineWords, ringBase, ringCapacity, ringCursor, ringNeeded, ringSize, taskFields, taskWords, type FromWorker, type KernelSetup, type LookupSetup, type ToWorker, type WorkerError } from './protocol.js';
+import { controlWords, idleKernel, lineWords, ringBase, ringCapacity, ringCursor, ringNeeded, ringSize, statusWords, taskFields, taskWords, timedTask, type FromWorker, type KernelSetup, type LookupSetup, type ToWorker, type WorkerError } from './protocol.js';
 import { runWindow } from './worker-window.js';
 import { beginCommand, createRingWriter, encoderOf, endSegment, noExtent, objectStart, putComponent, putStart, putValue, startSegment, type Encoder, type Extent } from './command-ring.js';
 import { addCommand } from './buffer.js';
@@ -453,7 +453,7 @@ const openWindow = (message: Extract<ToWorker, { kind: "window" }>): void => {
     const buffer = required(memory, "memory").buffer;
     // The pool's control state never moves, so these views last the window.
     const control = new Int32Array(buffer, message.control + message.worker * controlWords * 4, controlWords);
-    const statuses = new Int32Array(buffer, message.statuses + message.worker * ringSize * 4, ringSize);
+    const statuses = new Int32Array(buffer, message.statuses + message.worker * ringSize * statusWords * 4, ringSize * statusWords);
     const payloads = new Float64Array(buffer, message.payloads + message.worker * ringSize * taskWords * 8, ringSize * taskWords);
     runWindow(control, statuses, payloads, message.epoch, (count, error) => channel.post({ kind: "windowFailed", count, error: errorOf(error) }), base => {
         refreshMemory();
@@ -464,7 +464,7 @@ const openWindow = (message: Extract<ToWorker, { kind: "window" }>): void => {
             if (loaded === undefined) throw new Error("Worker can't run this task.");
             const line = payloads[base + 8];
             const participants = payloads[base + 11];
-            const scalarCount = payloads[base + 7];
+            const scalarCount = payloads[base + 7] % timedTask;
             const partials = loaded.setup.reduces ? payloads[base + taskFields + scalarCount] : -1;
             const partialBytes = loaded.setup.reduces ? payloads[base + taskFields + scalarCount + 1] : 0;
             runWasm(loaded, payloads[base + 1], payloads[base + 2], payloads[base + 3], payloads[base + 4], payloads[base + 5],

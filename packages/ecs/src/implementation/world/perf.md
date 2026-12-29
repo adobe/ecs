@@ -322,6 +322,23 @@ Step figures marked (vitest) are from the node vitest lane: read them as relativ
 
 **Claimed splits.** Workers claim pieces of a WASM kernel's rows from a shared counter instead of taking even shares, so the slowest core no longer sets the finish time: on the default pool, move 0.055 → 0.030 ms, follow 0.15 → 0.075 ms, chain 0.16 → 0.115 ms, sparse changed 0.30 → ~0.22 ms.
 
+**Splits by cost** (`costs.ts`). A WASM kernel over too few rows to split by their number is split once its rows were measured to cost 0.8 ms a run, over `sqrt(cost / 0.2 ms)` workers, and one split by its number takes more workers the same way. M4 Max, 15 workers, 400 sines a row, node, medians of seven processes alternating with those of `2baa7c7` (range), then chromium's faster of two:
+
+| | node before | node after | chromium |
+|---|---|---|---|
+| `heavy 1K workers` | 9.24 ms (9.05–9.30) | 1.26 (1.25–1.27) | 8.47 → 1.45 ms |
+| `heavy 8K workers` | 74.6 (74.2–75.3) | 6.33 (6.29–6.46) | 68.2 → 5.78 |
+| `heavy 16K workers` | 76.1 (75.6–80.6) | 12.7 (12.6–12.9) | 70.4 → 11.7 |
+| `heavy 60K workers` | 77.4 (73.8–78.4) | 50.4 (49.4–51.3) | 67.4 → 42.8 |
+| `heavy up 8K workers` | 74.3 (73.9–75.0) | 12.6 (12.6–12.7) | 68.3 → 11.7 |
+
+- `light 2K`, `8K` and `60K workers`, `move`, `chain`, `reduce`, `run 50 idle`, `up` and the other pool benchmarks stay within noise, as do runs of a kernel over 100 and 1,000 rows, 310–480 ns, whose clock is read in one run of 33.
+- The constants come from frames 8 ms apart, where workers sleep and cores clock down between runs. There each worker woken adds up to 40 µs, against about 4 back to back, and a kernel measured at 0.5 ms gains nothing from two workers, while one at 0.8 to 0.9 ms takes 0.7. Medians there, node, three processes each: 500 rows of 32 sines 1.12 → 0.73 ms, 1,000 of 32 2.1 → 1.1, 500 of 256 4.9 → 2.7, 1,000 of 400 10.6 → 2.7, 8,000 of 400 75 → 7.7; 20,000 and 60,000 rows of 4 sines unchanged.
+- **On a busy machine the tail grows:** 1,000 rows of 32 sines 8 ms apart beside 16 busy threads take a median of 1.76 → 1.17 ms but a 90th percentile of 2.1 → 8–11, since a run waits for its last worker, which may wait for a core.
+- **Starting the pool:** a run that waited for it took about 57 ms. A kernel's cost starts it only from 1.6 ms a run, once runs in a row would have saved 100 ms, so 10 runs at 15 ms and about 145 at 2; the workers start beside the runs that follow, one of which then takes about 10 ms more, making them and later loading their kernels. 4,000 rows of 5 sines, 0.3 to 0.4 ms warm but 1 to 3 at frames, start none in 400 frames.
+- **Coarse clocks:** costs average over 8 ms of work or 16 runs. In 20,000 simulated runs at the threshold, varying by 30%, a kernel changes sides about once by a 0.1 ms clock and up to 24 times by a 1 ms one, against about 100 and 2,300 deciding by each run.
+- Only WASM kernels, which can't fail partway: a JS kernel that throws leaves the commands of the rows before it, which would then depend on the split. Reductions and kernels writing a resource's elements depend on it too. They're all split by their number of rows alone.
+
 **Affinity claims.** Each worker owns a home range of a split's pieces, the same one every run, takes them from the front, and steals from the back of the fullest other range once its own is empty. Pieces stay on the same worker from one tier to the next 75% of the time instead of 13% (no better than chance), so tier N+1 finds its rows in the cache tier N warmed: chain 6×1M on workers 0.79–0.87 → 0.275 ms, per tier 230 → 170 µs in traced medians; move 1M on workers 0.020 → 0.015 ms. Control words, claim words and status slots each take whole 128-byte cache lines, so a store by one thread doesn't invalidate the line another polls.
 
 **Staged spawns.** A main-thread `commands.spawn` writes its values into a private batch per component set, in the target archetype's layout, and the sync point block-copies each batch into its archetype before the plan, placing entities and stamping ticks with the sync tick. The issuer's tuples are read while fresh and die young, and the plan, shape match and per-component writes at the sync point go away: create 1M 300 → 153 ms, churn 29 → 21 ms. The plugin rewrites each `commands.spawn({ ... })` with literal keys in a main-thread system into a per-site function taking one parameter per value, so no value object is built, nothing is looked up by key, and each value goes through a writer specialized once per shape to its column's layout, called only from that site: create 1M 153 → 88 ms, flat 181 → 70 ms, with no code generated at runtime. adobe/data's ecs2 inserts the flat particles at about 57 ns each, immediately and without deferral, after building each value object. Spawns of objects built beforehand read values by key in a loop, about 3× slower.
@@ -458,6 +475,9 @@ The component rules (`rules/component.x.ts.md`) rest on these, WASM, one thread,
 
 ## Tried and not kept
 
+- **A lower minimum chunk, instead of measuring cost:** at 256 rows, a light kernel over 2,000 to 8,000 rows went from about 0.01 ms to 0.35–0.44.
+- **Timing every task on workers,** two clock reads each: chromium's `wake` 4.9 → 7.0 ms, 0.2 µs a round trip, and `up depth 1000 workers` 1.8 → 2.1 ms. Tasks are timed only in runs that are. A task's time in a 33rd word of its payload took `move workers` in node from 13.1 to 13.8 µs, a line more for each worker to pass back; it's beside the task's status instead, whose line the world's thread reads anyway.
+- **Splitting by cost over more workers,** each taken to add 0.08 ms rather than 0.2: back to back `heavy 1K workers` took 0.95 ms rather than 1.26, but 8 ms apart a kernel of 20,000 rows of 4 sines took about 1.9 ms, against 1.75 before and 1.6 at 0.2.
 - **JS kernels over rows' arrays on pool workers,** each keeping a view of every row's array it ran: 2.2 ns a row over
   100K rows of 16 f32s on seven workers, against 9.0 to 9.8 on the world's thread, but chunks rotate over workers, so
   each held every row's views, for each kernel: over 100K rows of 4 structs, 6.4 MB, the process went from 369 MB to 671
