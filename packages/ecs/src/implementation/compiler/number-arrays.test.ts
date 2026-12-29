@@ -77,6 +77,107 @@ describe("arrays of numbers in bodies", () => {
         expect(await transform(system("(row) => { const w = row[weights]; w[0] = 1; return w; }"))).toContain("failure: this system writes weights");
     });
 
+    const every = "components: { with: [weights, bodies, order] }, resources: { write: [spectrum] }";
+    /** A system writing its arrays, then running `body`. */
+    const writing = (body: string): string => system(`(row, { resources }) => { row[weights][0] = 1; row[bodies][0].mass = 1; resources[spectrum][0] = 1; ${body} }`, every);
+
+    test.each([
+        ["of an array", "kept.push(Array.from(row[weights]));"],
+        ["of one through a const", "const w = row[weights]; kept.push(Array.from(w));"],
+        ["of a resource's", "kept.push(Array.from(resources[spectrum]));"],
+        ["with a callback", "kept.push(Array.from(row[weights], (x, i) => x * i));"],
+        ["with a callback reading the array", "const w = row[weights]; kept.push(Array.from(w, x => x + w[0]));"],
+        ["with a callback by name", "kept.push(Array.from(row[weights], String));"],
+        ["of an array of structs", "const b = row[bodies]; kept.push(Array.from(b), Array.from(row[bodies], x => x.mass));"],
+        ["written back", "row[weights] = Array.from(row[weights], x => x * 2); row[bodies] = Array.from(row[bodies]);"],
+    ])("take Array.from %s as reading its elements, a copy in itself", async (_, body) => {
+        const code = await transform(writing(body));
+        expect(code).toContain("mutate: [weights, bodies]");
+        expect(bodyOf(code)).toContain(body);
+        expect(await transform(system(`(row, { resources }) => { ${body.includes("] =") ? "" : body} }`, `readonly: true, ${every.replace("write:", "read:")}`))).not.toMatch(/failure|copyArray\$\((row|resources|w|b)/);
+    });
+
+    test("take Array.from as any function where Array isn't the global", async () => {
+        const copying = "kept.push(Array.from(row[weights]));";
+        const failure = "it's passed to a function the build can't follow";
+        for (const [before, body] of [
+            ["", `const Array = { from: x => x }; ${copying}`], ["", `{ let Array = null; } ${copying}`], ["const Array = { from: x => x };\n", copying],
+            ["import Array from \"other\";\n", copying], ["class Array {}\n", copying],
+        ] as const) expect(await transform(`${before}${writing(body)}`)).toContain(failure);
+        expect(await transform(system(`(row, context, Array) => { row[weights][0] = 1; ${copying} }`))).toContain(failure);
+        expect(await transform(`const make = Array => System.create({ kernel: false, components: { with: [weights] } }, row => { row[weights][0] = 1; ${copying} });\n`)).toContain(failure);
+        // In a module's function, what that function binds counts.
+        expect(await transform(`function keep(values, Array) { kept.push(Array.from(values)); }\n${writing("keep(row[weights], null);")}`)).toContain(failure);
+        expect(await transform(`function keep(values) { kept.push(Array.from(values)); }\n${writing("keep(row[weights]);")}`)).not.toContain("failure");
+        // Its other arguments, and its other methods, may keep an array.
+        expect(await transform(writing("kept.push(Array.from([1], () => 1, row[weights]));"))).toContain(failure);
+        expect(await transform(writing("kept.push(Array.of(row[weights]));"))).toContain(failure);
+    });
+
+    test("copy one an async or generator callback holds, which runs on after the call it's passed to returns", async () => {
+        const calls = ["Array.from(w, async x => x + w[0])", "w.map(async x => x + w[0])", "Array.from(w, function* (x) { yield x + w[0]; })", "w.map(function* (x) { yield x + w[0]; })", "w.forEach(async x => { kept.push(x + w[0]); })"];
+        for (const call of calls) {
+            expect(await transform(system(`(row) => { const w = row[weights]; kept.push(${call}); }`, "readonly: true, components: { with: [weights] }"))).toContain("const w = copyArray$(row[weights]);");
+            expect(await transform(writing(`const w = row[weights]; kept.push(${call});`))).toContain("failure: this system writes weights, an array of numbers its body holds as its storage, valid only while it runs, and a function inside the system holds it");
+        }
+        expect(await transform(`function each(values) { values.forEach(async () => { kept.push(values[0]); }); }\n${writing("each(row[weights]);")}`)).toContain("a function inside it holds it");
+    });
+
+    test("name the global Array in what the build writes only where something declares another", async () => {
+        const body = "(row) => { kept.push(row[weights], row[weights].filter(x => x > 1), row[weights].map(x => x)); }";
+        const reads = "readonly: true, components: { with: [weights] }";
+        expect(await transform(system(body, reads))).not.toContain("globalThis.Array");
+        expect(await transform(`class Array {}\n${system("(row) => { row[weights].sort(); }")}`)).toContain("globalThis.Array.prototype.sort.call(row[weights])");
+        for (const code of [await transform(`class Array {}\n${system(body, reads)}`), await transform(system(body.replace("{ ", "{ const Array = null; "), reads))]) {
+            expect(code).toContain("globalThis.Array.prototype.filter.call(row[weights], x => x > 1)");
+            expect(code).not.toMatch(/(?<!globalThis\.)\bArray(\.|\()/);
+        }
+    });
+
+    const copyIt = "copy it with Array.from(...) to keep it";
+    test.each([
+        ["kept.push(row[weights]);", copyIt, "kept.push(Array.from(row[weights]));"],
+        ["kept.push(row[bodies]);", copyIt, "kept.push(Array.from(row[bodies]));"],
+        ["return resources[spectrum];", copyIt, "return Array.from(resources[spectrum]);"],
+        ["const w = row[weights]; kept.push(() => w[0]);", copyIt, "const w = Array.from(row[weights]); kept.push(() => w[0]);"],
+        ["const b = row[bodies]; kept.push(() => b[0].mass);", copyIt, "const b = Array.from(row[bodies]); kept.push(() => b[0].mass);"],
+        ["kept.push(row[weights].entries());", copyIt, "kept.push(Array.from(row[weights]).entries());"],
+        ["row[weights].map((x, i, all) => all);", copyIt, "Array.from(row[weights]).map((x, i, all) => all);"],
+        ["keep(row[weights]);", copyIt, "keep(Array.from(row[weights]));"],
+        ["keep(row[bodies]);", copyIt, "keep(Array.from(row[bodies]));"],
+        ["slice(row[weights]);", copyIt, "slice(Array.from(row[weights]));"],
+        ["sort(row[weights]);", "give its sort a comparison", "sortBy(row[weights]);"],
+        ["kept.push(row[weights].concat([1]));", "spread it into an array first", "kept.push([...row[weights]].concat([1]));"],
+        ["row[weights].push(1);", "assign it a whole new value instead", "row[weights] = [...row[weights], 1];"],
+        ["row[bodies].pop();", "assign it a whole new value instead", "row[bodies] = Array.from(row[bodies]).slice(0, -1);"],
+        ["row[weights].length = 0;", "assign it a whole new value instead", "row[weights] = [];"],
+        ["row[bodies].sort((a, b) => a.mass - b.mass);", "assign it a sorted copy", "row[bodies] = Array.from(row[bodies]).sort((a, b) => a.mass - b.mass);"],
+        ["const { [weights]: { slice: s } } = row;", "or read it as row[weights]", "const w = row[weights]; kept.push(w[0]);"],
+        ["let i = 0; row[bodies][i++].mass += 1;", "`values[i].a = values[i].a + …`", "let i = 0; row[bodies][i].mass = row[bodies][i].mass + 1; i++;"],
+        ["let i = 0; row[bodies][i++].mass++;", "`values[i].a = values[i].a + 1`", "let i = 0; row[bodies][i].mass = row[bodies][i].mass + 1; i++;"],
+    ])("the failure of `%s` says %s, which works", async (wrong, advice, right) => {
+        const functions = `function keep(values) { kept.push(values); }
+function slice(values) { return values.slice(1); }
+function sort(values) { values.sort(); }
+function sortBy(values) { values.sort((a, b) => a - b); }
+`;
+        const failed = await transform(`${functions}${writing(wrong)}`);
+        expect(failed).toMatch(/^failure: /);
+        expect(failed).toContain(advice);
+        if (wrong.includes("bodies") && advice === copyIt) expect(failed).toContain("this system writes bodies, an array of structs its body holds");
+        const code = await transform(`${functions}${writing(right)}`);
+        expect(code).not.toContain("failure");
+        parse(code);
+    });
+
+    test("a kernel required to compile fails for Array.from, and one tried runs as written", async () => {
+        const body = "row => { row[weights][0] = Array.from(row[weights]).length; }";
+        expect(await transform(`export const s = System.create({ kernel: true, components: { with: [weights] } }, ${body});\n`)).toMatch(/^failure: /);
+        const tried = await transform(`export const s = System.create({ components: { with: [weights] } }, ${body});\n`);
+        expect(tried).toContain("Array.from(row[weights]).length");
+        expect(tried).not.toContain("attachKernel$");
+    });
+
     test("give what a call making a new array gives as an array", async () => {
         const mapped = await transform(system("(row) => { kept.push(row[weights].map(x => x * 2), row[weights].slice(1)); }", "readonly: true, components: { with: [weights] }"));
         expect(mapped).toContain("kept.push(mapArray$(row[weights], x => x * 2), Array.prototype.slice.call(row[weights], 1))");

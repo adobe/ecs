@@ -59,5 +59,7 @@ wrote is uploaded before the draw, and what a GPU kernel wrote is already there.
 A view is valid only while its system runs. The build follows each one through the body, its `const`s and the
 functions of its module it's passed to; where one may be kept past the run, by a closure, a return, an outer array or
 a function the build can't see, a system that only reads it [keeps a copy](arrays.ts#L85-L87), an array, and in a
-system that writes it, the build fails, since what it holds is the storage itself: copy it with `Array.from` to keep
-it. Outside systems, as in tables, a value is always an array, of plain objects for structs.
+system that writes it, the build fails, since what it holds is the storage itself: copy it with `Array.from(values)` or
+`[...values]` to keep it, an array of its numbers, or of plain objects for structs. `Array.from(values, f)` keeps what
+`f` makes of each element and its index. Outside systems, as in tables, a value is always an array, of plain objects
+for structs.

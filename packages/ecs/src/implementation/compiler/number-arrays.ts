@@ -28,11 +28,13 @@ export type ArrayUses = {
     readonly sites: readonly string[];
 };
 
-/** The function a module's rewrites call to map a typed array into an array, by its name. */
-export const mapFunction = (name: string): string =>
-    `function ${name}(values, f) { const length = values.length; const mapped = new Array(length); for (let i = 0; i < length; i++) mapped[i] = f(values[i], i); return mapped; }`;
+/** The function a module's rewrites call to map a typed array into an array, by its name; `array` names the global `Array`. */
+export const mapFunction = (name: string, array: string): string =>
+    `function ${name}(values, f) { const length = values.length; const mapped = new ${array}(length); for (let i = 0; i < length; i++) mapped[i] = f(values[i], i); return mapped; }`;
 
-type Escape = { readonly at: Node; readonly group: Group; readonly key: string; readonly why: string };
+/** Where a value may be kept, why, and what to do instead where a copy wouldn't do what the body means. */
+type Escaped = { readonly at: Node; readonly why: string; readonly instead?: string };
+type Escape = Escaped & { readonly group: Group; readonly key: string; readonly structs: boolean };
 
 /** Calls that change an array's length, or that a typed array doesn't have. */
 const lengthChanging: ReadonlySet<string> = new Set(["push", "pop", "shift", "unshift", "splice"]);
@@ -125,11 +127,13 @@ export const arrayUsesOf = (
     body: Node, positions: { readonly row: number; readonly context: number }, module: ModuleScope, kindOf: (key: string) => ArrayKind | undefined,
     /**
      * The names of the module's functions the rewrites call: mapping, copying, each site's of a struct's member, and
-     * filling a whole value's storage; and how many numbers a vector namespace's values hold, by its local name.
+     * filling a whole value's storage; how many numbers a vector namespace's values hold, by its local name; the
+     * names declared around the body; and what the code written names the global `Array` by.
      */
     names: {
         readonly map: string; readonly copy: string; readonly site: (base: string) => string;
         readonly into: string; readonly copyInto: string; readonly vector: (name: string) => number | undefined;
+        readonly around: ReadonlySet<string>; readonly array: string;
     },
 ): ArrayUses => {
     const isArray = (key: string): boolean => kindOf(key) !== undefined;
@@ -218,6 +222,21 @@ export const arrayUsesOf = (
     collect(body.body, body);
     const parents = ancestorsIn(body);
 
+    /** By function, whether `Array` is the global in it: nothing it, the module or what's around the body declares. */
+    const globalArrays = new Map<Node, boolean>();
+    /** Whether `node`, in the function `root`, is a call of the global `Array.from`, which reads what it's given and passes its callback an element and an index. */
+    const isArrayFrom = (node: Node | undefined, root: Node | undefined): node is Node & { readonly type: "CallExpression" } => {
+        if (root === undefined || node?.type !== "CallExpression" || propertyName(node.callee) !== "from" || node.callee.type !== "MemberExpression"
+            || node.callee.object.type !== "Identifier" || node.callee.object.name !== "Array") return false;
+        let global = globalArrays.get(root);
+        if (global === undefined) {
+            global = !module.has("Array") && !(root === body && names.around.has("Array"));
+            declaredIn(root, name => { if (name === "Array") global = false; });
+            globalArrays.set(root, global);
+        }
+        return global;
+    };
+
     /** Names of `const`s holding an array of structs, and of any array. */
     const structNames = new Set<string>();
     const constNames = new Set<string>();
@@ -228,7 +247,7 @@ export const arrayUsesOf = (
     type Text = (slice: Slice) => string;
 
     /** What following a value found: whether it may write elements, and each place it escapes. */
-    type Found = { written: boolean; readonly escapes: { readonly at: Node; readonly why: string }[]; readonly structs: boolean };
+    type Found = { written: boolean; readonly escapes: Escaped[]; readonly structs: boolean };
 
     /** By function and parameter position: what a call passing an array there does with it, once followed. */
     const callees = new Map<Node, Map<number, Found>>();
@@ -512,10 +531,10 @@ export const arrayUsesOf = (
             return slice => `${site}(${destination}, ${index}, ${entries.map(entry => entry.part.text(slice)).join(", ")});`;
         };
         const assigned = (slice: Slice): string => `${slice(target.start, target.end)} = ${destination};`;
-        const intoUsed = (): void => void sites.push(`function ${names.into}(s, n, inPlace) { if (s === null || s === undefined) return []; if (inPlace && s.length === n) return s; return typeof s.leaf === "function" ? new s.constructor(new ArrayBuffer(n * s.items.stride), 0, n, s.items) : ArrayBuffer.isView(s) ? new s.constructor(n) : new Array(n); }`);
+        const intoUsed = (): void => void sites.push(`function ${names.into}(s, n, inPlace) { if (s === null || s === undefined) return []; if (inPlace && s.length === n) return s; return typeof s.leaf === "function" ? new s.constructor(new ArrayBuffer(n * s.items.stride), 0, n, s.items) : ArrayBuffer.isView(s) ? new s.constructor(n) : new ${names.array}(n); }`);
         if (right.type === "CallExpression" && right.callee.type === "MemberExpression" && !right.callee.computed && right.callee.property.type === "Identifier") {
             const [callback, ...others] = right.arguments.slice(-1);
-            const fn = callback !== undefined && isFunctionNode(callback) && !("async" in callback && callback.async === true) && !("generator" in callback && callback.generator === true) ? callback : null;
+            const fn = callback !== undefined && isFunctionNode(callback) && isSynchronous(callback) ? callback : null;
             if (fn === null || others.length > 0 || fn.params.length > 2 || !fn.params.every(parameter => parameter.type === "Identifier")) return;
             const result = returned(fn);
             if (result === null) return;
@@ -541,8 +560,7 @@ export const arrayUsesOf = (
             }
             // `Array.from({ length }, f)`: an index each turn, its unused element `undefined`.
             const [shape] = right.arguments;
-            if (object.type === "Identifier" && object.name === "Array" && !isModuleName("Array") && !declared.has("Array") && right.callee.property.name === "from"
-                && right.arguments.length === 2 && shape?.type === "ObjectExpression" && shape.properties.length === 1) {
+            if (isArrayFrom(right, body) && right.arguments.length === 2 && shape?.type === "ObjectExpression" && shape.properties.length === 1) {
                 const [property] = shape.properties;
                 if (property?.type !== "Property" || property.computed || property.key.type !== "Identifier" || property.key.name !== "length" || property.kind !== "init") return;
                 if (element !== undefined && mentions(fn.body, new Set([element]))) return;
@@ -609,7 +627,7 @@ export const arrayUsesOf = (
             if (fused.has(grandparent ?? value)) return;
             if (found.structs && name !== null && grandparent?.type === "CallExpression" && grandparent.callee === parent) {
                 if (lengthChanging.has(name)) fail(parent, `an array keeps its length in a system, so it has no ${name}: assign it a whole new value instead`);
-                if (inPlace.has(name)) fail(parent, `an array of structs is written element by element, by index, so its ${name} isn't called in a system`);
+                if (inPlace.has(name)) fail(parent, `an array of structs is written element by element, by index, so its ${name} isn't called in a system: assign it ${name === "sort" ? "a sorted copy" : "a changed copy"}, made with Array.from(...)`);
                 // Any other method is an array's, of a copy of its elements.
                 if (!rewrite) return escape(value, `it calls its ${name} inside a function the build doesn't rewrite`);
                 rewrites.push({ start: value.start, end: value.end, text: slice => `${names.copy}(${slice(value.start, value.end)})` });
@@ -622,8 +640,8 @@ export const arrayUsesOf = (
                 found.written = true;
                 // A typed array sorts numerically without a comparison, an array by text.
                 if (name === "sort" && grandparent.arguments.length === 0) {
-                    if (!rewrite) return escape(value, "it's sorted without a comparison inside a function the build doesn't rewrite");
-                    rewrites.push({ start: grandparent.start, end: grandparent.end, text: slice => `Array.prototype.sort.call(${slice(value.start, value.end)})` });
+                    if (!rewrite) return void found.escapes.push({ at: value, why: "it's sorted without a comparison inside a function the build doesn't rewrite", instead: "give its sort a comparison" });
+                    rewrites.push({ start: grandparent.start, end: grandparent.end, text: slice => `${names.array}.prototype.sort.call(${slice(value.start, value.end)})` });
                 }
                 return;
             }
@@ -643,7 +661,7 @@ export const arrayUsesOf = (
                 rewrites.push({
                     start: grandparent.start,
                     end: grandparent.end,
-                    text: slice => mapped ? `${names.map}(${slice(value.start, value.end)}${rest(slice)})` : `Array.prototype.${name}.call(${slice(value.start, value.end)}${rest(slice)})`,
+                    text: slice => mapped ? `${names.map}(${slice(value.start, value.end)}${rest(slice)})` : `${names.array}.prototype.${name}.call(${slice(value.start, value.end)}${rest(slice)})`,
                 });
                 maps = maps || mapped;
                 return;
@@ -682,6 +700,8 @@ export const arrayUsesOf = (
         }
         if (parent.type === "CallExpression" && parent.callee !== value) {
             const position = parent.arguments.findIndex(argument => argument === value);
+            // Each element is read once, a struct's as a copy: what `Array.from` gives is a copy in itself.
+            if (position === 0 && isArrayFrom(parent, ancestors[0])) return;
             const callee = parent.callee.type === "Identifier" && isModuleName(parent.callee.name) ? functionOf(module, parent.callee.name) : undefined;
             if (callee === undefined || position < 0) return escape(value, "it's passed to a function the build can't follow");
             // A function's own code isn't rewritten, so it would read an array of structs' members as written.
@@ -689,11 +709,14 @@ export const arrayUsesOf = (
             const result = followCallee(callee, position, seen);
             if (result.written) found.written = true;
             const [first] = result.escapes;
-            if (first !== undefined) return escape(value, `it's passed to ${parent.callee.type === "Identifier" ? parent.callee.name : "a function"}, where ${first.why}`);
+            if (first !== undefined) found.escapes.push({ ...first, at: value, why: `it's passed to ${parent.callee.type === "Identifier" ? parent.callee.name : "a function"}, where ${first.why}` });
             return;
         }
         return escape(value, "it may be kept past the system's run");
     };
+
+    /** Whether `fn`, a child of `parent` in the function `root`, is called only before the call it's passed to returns. */
+    const isPassing = (fn: Node, parent: Node, root: Node | undefined): boolean => isImmediate(fn, parent) || (isArrayFrom(parent, root) && parent.arguments[1] === fn && isSynchronous(fn));
 
     /**
      * Follows each reference to `name` that `scope` declares once, at `declaration`. One in a function inside its scope,
@@ -706,7 +729,7 @@ export const arrayUsesOf = (
                 else follow(node, ancestors, found, rewrite, seen);
             }
             ancestors.push(node);
-            for (const child of children(node)) visit(child, ancestors, inner || (isFunction(child) && !isImmediate(child, node)));
+            for (const child of children(node)) visit(child, ancestors, inner || (isFunction(child) && !isPassing(child, node, ancestors[0])));
             ancestors.pop();
         };
         const body = isFunctionNode(scope) ? scope.body : scope;
@@ -750,7 +773,7 @@ export const arrayUsesOf = (
                 if (inner) found.escapes.push({ at: node, why: "a function inside it holds it, which may run after it" });
                 else follow(node, calleeParents.get(node) ?? [], found, false, within);
             }
-            for (const child of children(node)) visit(child, inner || (isFunction(child) && !isImmediate(child, node)));
+            for (const child of children(node)) visit(child, inner || (isFunction(child) && !isPassing(child, node, callee)));
         };
         visit(callee.body, false);
         return found;
@@ -766,7 +789,7 @@ export const arrayUsesOf = (
 
     const record = (group: Group, key: string, found: Found): void => {
         if (found.written) uses[group].add(key);
-        for (const { at, why } of found.escapes) escapes.push({ at, group, key, why });
+        for (const escaped of found.escapes) escapes.push({ ...escaped, group, key, structs: found.structs });
     };
     const visit = (node: Node): void => {
         const access = arrayAccess(node);
@@ -786,9 +809,12 @@ export const arrayUsesOf = (
     return { ...uses, escapes, rewrites, maps, sites };
 };
 
+/** Whether a function has run once a call of it returns: an async one or a generator may run on after. */
+const isSynchronous = (fn: Node): boolean => !("async" in fn && fn.async === true) && !("generator" in fn && fn.generator === true);
+
 /** Whether `fn`, a child of `parent`, is a callback an array's method calls before it returns, holding nothing after. */
 const isImmediate = (fn: Node, parent: Node): boolean => {
-    if (parent.type !== "CallExpression" || parent.callee === fn) return false;
+    if (parent.type !== "CallExpression" || parent.callee === fn || !isSynchronous(fn)) return false;
     const name = propertyName(parent.callee);
     return name !== null && (reading.has(name) || fresh.has(name) || name === "sort");
 };
@@ -830,8 +856,8 @@ export const escapeRewrites = (uses: ArrayUses, writes: (group: Group, key: stri
     const rewrites = [...uses.rewrites];
     /** The ranges copied: one may escape twice, as `a ?? b` of two arrays, or a shorthand property, its key and its value. */
     const copied = new Set<string>();
-    for (const { at, group, key, why } of uses.escapes) {
-        if (writes(group, key)) fail(at, `this system writes ${key}, an array of numbers its body holds as its storage, valid only while it runs, and ${why}: copy it with Array.from(...) to keep it`);
+    for (const { at, group, key, why, structs, instead } of uses.escapes) {
+        if (writes(group, key)) fail(at, `this system writes ${key}, an array of ${structs ? "structs" : "numbers"} its body holds as its storage, valid only while it runs, and ${why}: ${instead ?? "copy it with Array.from(...) to keep it"}`);
         const range = `${at.start} ${at.end}`;
         if (copied.has(range)) continue;
         copied.add(range);

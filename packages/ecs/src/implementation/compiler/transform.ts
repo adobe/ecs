@@ -300,6 +300,9 @@ export const transformKernels = async (
         const binding = module.bindings.get(name);
         return binding?.kind === "import" && specifiers.has(binding.specifier) ? vectorSizes.get(binding.imported) : undefined;
     };
+    /** What compiled code names the global `Array` by: another name where the module declares one of its own anywhere. */
+    let array = module.bindings.has("Array") ? "globalThis.Array" : "Array";
+    declaredIn(program, name => { if (name === "Array") array = "globalThis.Array"; });
     /** The functions of the sites of structs' members in arrays, and how many there are. */
     const arraySites: string[] = [];
     let sites = 0;
@@ -341,9 +344,9 @@ export const transformKernels = async (
      * What a body uses with the arrays of numbers it's given: elements it writes, as changes inside their values, and
      * the rewrites keeping them inside its run. A system reading only, and every sync system, writes none.
      */
-    const arraysIn = (used: Used, created: Created, declared: ObjectExpression, body: Node, positions: { readonly row: number; readonly context: number }): Used => {
+    const arraysIn = (used: Used, created: Created, declared: ObjectExpression, body: Node, positions: { readonly row: number; readonly context: number }, around: ReadonlySet<string>): Used => {
         if (arrayKeys.size === 0) return used;
-        const uses = arrayUsesOf(body, positions, module.bindings, arrayKind, { map: mapName, copy: copyName, site: base => `${base}${sites++}`, into: intoName, copyInto: copyIntoName, vector });
+        const uses = arrayUsesOf(body, positions, module.bindings, arrayKind, { map: mapName, copy: copyName, site: base => `${base}${sites++}`, into: intoName, copyInto: copyIntoName, vector, around, array });
         const reading = created !== "system" || declaresTrue(declared, "readonly");
         const written = [...uses.row, ...uses.resources];
         if (reading && written.length > 0) fail(body, `this system only reads, so it doesn't write the elements of ${written[0]}`);
@@ -402,7 +405,7 @@ export const transformKernels = async (
                 fail(used.lookupChanged.at, `this changes something inside ${used.lookupChanged.key}, which a lookup writes only whole: assign it a new value instead`);
             }
             // A kernel's body is kept for where it runs as written, so it's rewritten as any other.
-            const withArrays = arraysIn(used, created, declared, body, positions);
+            const withArrays = arraysIn(used, created, declared, body, positions, given === body ? shadowedBy(outermost) : new Set());
             accessing = true;
             const access = accessText(withArrays, where, whereReads.has(node) ? whereReads.get(node) ?? null : undefined);
             if (kernel !== undefined) {
@@ -535,9 +538,9 @@ export const transformKernels = async (
     const giving = accessing ? [`function ${accessName}(made, uses) { const key = Symbol.for(${JSON.stringify(accessName$)}); const map = globalThis[key] || (globalThis[key] = new WeakMap()); if (!map.has(made)) map.set(made, uses); return made; }`] : [];
     const indexed = indexing ? [archetypeFunction(archetypeName)] : [];
     const copying = [
-        ...copies ? [`function ${copyName}(value) { return ArrayBuffer.isView(value) ? Array.from(value) : typeof value?.toArray === "function" ? value.toArray() : value; }`] : [],
+        ...copies ? [`function ${copyName}(value) { return ArrayBuffer.isView(value) ? ${array}.from(value) : typeof value?.toArray === "function" ? value.toArray() : value; }`] : [],
         ...new Set(arraySites),
-        ...mapping ? [mapFunction(mapName)] : [],
+        ...mapping ? [mapFunction(mapName, array)] : [],
     ];
     return { code: [result, ...late, ...marking, ...giving, ...indexed, ...copying].join("\n"), kernels, dependencies: [...dependencies], warnings };
 };
@@ -553,7 +556,7 @@ const computedKeys = (node: Node, found: Map<string, Node>): void => {
 };
 
 /** Names for rewrites that are read for what they find, never written into the module. */
-const unwritten = { map: "", copy: "", site: (base: string): string => base, into: "", copyInto: "", vector: (): undefined => undefined };
+const unwritten = { map: "", copy: "", site: (base: string): string => base, into: "", copyInto: "", vector: (): undefined => undefined, around: new Set<string>(), array: "" };
 
 /** How many numbers each of the package's vector namespaces' values hold. */
 const vectorSizes: ReadonlyMap<string, number> = new Map([["Vec2", 2], ["Vec3", 3], ["Vec4", 4]]);
