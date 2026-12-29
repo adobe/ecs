@@ -18,7 +18,7 @@ const guide = filesIn("src/guide", ".ts").filter(file => /\/src\/guide\/\d+-[^/]
 const files = new Map([`${root}/package.json`, ...filesIn("src", ".ts"), ...filesIn("dist", ".js")].map(file => [file, readFileSync(file, "utf8")]));
 
 /** Code with its imports' specifiers and its kernels' urls left out, which name files where each build serves them. */
-const normalized = (code: string): string => code.replace(/ from "[^"]*"/g, ` from "*"`).replace(/^url: "[^"]*",$/gm, "url: *,");
+const normalized = (code: string): string => code.replace(/ from "[^"]*"/g, ` from "*"`).replace(/ url: "[^"]*", program: /g, " url: *, program: ");
 
 let server: ViteDevServer;
 let compiler: MemoryCompiler;
@@ -39,7 +39,7 @@ const served = async (file: string): Promise<{ readonly code: string; readonly k
     try {
         const result = await server.transformRequest(file.slice(root.length));
         if (result === null) return { failure: "nothing served" };
-        const urls = [...result.code.matchAll(/^url: "([^"]*)",$/gm)].map(([, url]) => url ?? "");
+        const urls = [...result.code.matchAll(/ url: "([^"]*)", program: /g)].map(([, url]) => url ?? "");
         const kernels = await Promise.all(urls.map(async url => (await server.transformRequest(url))?.code ?? ""));
         return { code: result.code, kernels };
     } catch (error) {

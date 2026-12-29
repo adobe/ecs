@@ -512,8 +512,7 @@ export const arrayUsesOf = (
             return slice => `${site}(${destination}, ${index}, ${entries.map(entry => entry.part.text(slice)).join(", ")});`;
         };
         const assigned = (slice: Slice): string => `${slice(target.start, target.end)} = ${destination};`;
-        const fallback = (slice: Slice): string => `if (${source} === null || ${source} === undefined) ${slice(assignment.start, assignment.end)}; else`;
-        const intoUsed = (): void => void sites.push(`function ${names.into}(s, n, inPlace) { if (inPlace && s.length === n) return s; return typeof s.leaf === "function" ? new s.constructor(new ArrayBuffer(n * s.items.stride), 0, n, s.items) : ArrayBuffer.isView(s) ? new s.constructor(n) : new Array(n); }`);
+        const intoUsed = (): void => void sites.push(`function ${names.into}(s, n, inPlace) { if (s === null || s === undefined) return []; if (inPlace && s.length === n) return s; return typeof s.leaf === "function" ? new s.constructor(new ArrayBuffer(n * s.items.stride), 0, n, s.items) : ArrayBuffer.isView(s) ? new s.constructor(n) : new Array(n); }`);
         if (right.type === "CallExpression" && right.callee.type === "MemberExpression" && !right.callee.computed && right.callee.property.type === "Identifier") {
             const [callback, ...others] = right.arguments.slice(-1);
             const fn = callback !== undefined && isFunctionNode(callback) && !("async" in callback && callback.async === true) && !("generator" in callback && callback.generator === true) ? callback : null;
@@ -553,8 +552,8 @@ export const arrayUsesOf = (
                 const inPlace = !mentions(fn.body, arrays) && !mentions(property.value, arrays);
                 return void rewrites.push({
                     start: statement.start, end: statement.end,
-                    text: slice => `{ const ${source} = ${slice(target.start, target.end)}; ${fallback(slice)} { const ${length} = ${slice(property.value.start, property.value.end)}; `
-                        + `const ${destination} = ${names.into}(${source}, ${length}, ${inPlace}); for (let ${at} = 0; ${at} < ${length}; ${at}++) { ${own}${stored(slice)} } ${assigned(slice)} } }`,
+                    text: slice => `{ const ${source} = ${slice(target.start, target.end)}; const ${length} = ${slice(property.value.start, property.value.end)}; `
+                        + `const ${destination} = ${names.into}(${source}, ${length}, ${inPlace}); for (let ${at} = 0; ${at} < ${length}; ${at}++) { ${own}${stored(slice)} } ${assigned(slice)} }`,
                 });
             }
             return;
@@ -581,8 +580,8 @@ export const arrayUsesOf = (
                 const held = parts.flatMap(part => part.spread === null ? [] : [`const ${part.spread} = ${slice(part.node.start, part.node.end)}; `]).join("");
                 const filled = parts.map(part => part.spread !== null ? `${count} = ${names.copyInto}(${destination}, ${count}, ${part.spread});`
                     : spreads.length === 0 ? part.stored?.(slice) ?? "" : `${part.stored?.(slice) ?? ""} ${count}++;`).join(" ");
-                return `{ const ${source} = ${slice(target.start, target.end)}; ${fallback(slice)} { ${held}const ${destination} = ${names.into}(${source}, ${lengthOf}, ${inPlace}); `
-                    + `${spreads.length === 0 ? "" : `let ${count} = 0; `}${filled} ${assigned(slice)} } }`;
+                return `{ const ${source} = ${slice(target.start, target.end)}; ${held}const ${destination} = ${names.into}(${source}, ${lengthOf}, ${inPlace}); `
+                    + `${spreads.length === 0 ? "" : `let ${count} = 0; `}${filled} ${assigned(slice)} }`;
             },
         });
     };

@@ -136,6 +136,62 @@ describe("rewrites nested in a body", () => {
         }
     });
 
+    test("a module keeps its lines, its hashbang and its directives, with what it adds before the comments of its first statement", async () => {
+        const source = `#!/usr/bin/env node\n"use strict";\n// A comment.\nimport { System } from "ecs";\nconst order = Symbol();\nexport const s = System.create(({ commands }) => {\n    commands.spawn([order])({ [order]: 1 });\n});\nconsole.log("last");\n`;
+        const result = await transformKernels(source, "/test.js", parse, async specifier => specifier === "ecs" ? ownCopy : null, () => "");
+        const code = result !== null && "code" in result ? result.code : "";
+        parseAst(code);
+        const lines = code.split("\n");
+        const written = source.split("\n");
+        expect(lines.slice(0, 2)).toEqual(written.slice(0, 2));
+        expect(lines[2]).toMatch(/^import \{ prepareSpawn as prepareSpawn\$ \} from "[^"]+"; const spawn\$1 = .*; \/\/ A comment\.$/);
+        expect(lines[3]).toBe(written[3]);
+        expect(lines[4]).toBe(written[4]);
+        expect(lines[6]).toContain("spawn$1(commands");
+        expect(lines[8]).toBe(`console.log("last");`);
+    });
+
+    /** The line each of `markers` is on in `code`. */
+    const linesOf = (code: string, markers: readonly string[]): readonly number[] => markers.map(marker => code.slice(0, code.indexOf(marker)).split("\n").length);
+
+    test.each([
+        ["a spawn", "commands.spawn([\n    order,\n])({\n    [order]: 1,\n});"],
+        ["an add", "commands.add(\n    1,\n    [order],\n    { [order]: 1 },\n);"],
+        ["a lookup returned", "if (kept.length > 0) return lookup.at(\n    1,\n).length;"],
+        ["a spawn in an array's call, without semicolons", "const made = row[weights].map(\n    x => commands.spawn([order])({\n        [order]: x,\n    }),\n)\nkept.push(made)"],
+        ["a list, in a template", "kept.push(`${commands.remove(1, [\n    order,\n])}`);"],
+        ["a whole array's literal", "row[weights] = [\n    1,\n    2,\n];"],
+        ["a whole array's Array.from", "row[bodies] = Array.from({\n    length: 2,\n}, (_, i) => ({\n    mass: i,\n    size: 1,\n}));"],
+        ["a whole array's map", "row[bodies] = row[bodies].map(b => ({\n    mass: b.mass,\n    size: 1,\n}));"],
+        ["a struct written whole", "row[bodies][0] = {\n    mass: 1,\n    size: 2,\n};"],
+    ])("%s over several lines moves none after it", async (_, body) => {
+        const statements = `export const s = System.create(${declaration}, (row, { commands, lookup, resources }) => {\n${body}\nkept.push("after");\n});\nconsole.log("last");\n`;
+        const markers = [`kept.push("after")`, `console.log("last")`];
+        expect(linesOf(await compileModule(statements), markers)).toEqual(linesOf(header + statements, markers));
+    });
+
+    test("a kernel's description moves no line after it", async () => {
+        const statements = `export const k = System.create({ kernel: true, components: { with: [order] } }, row => {\n    row[order] = 1;\n});\nconsole.log("last");\n`;
+        const code = await compileModule(statements);
+        expect(code).toContain("attachKernel$(");
+        expect(linesOf(code, [`console.log("last")`])).toEqual(linesOf(header + statements, [`console.log("last")`]));
+    });
+
+    test("what a module's bodies call goes before the comments of its first statement, after its directives", async () => {
+        const compiled = async (before: string): Promise<string> => {
+            const source = `${before}export function f() {}\nimport { System } from "ecs";\nconst order = Symbol();\nexport const s = System.create(({ commands }) => { commands.spawn([order])({ [order]: 1 }); });\n`;
+            const result = await transformKernels(source, "/test.js", parse, async specifier => specifier === "ecs" ? ownCopy : null, () => "");
+            const code = result !== null && "code" in result ? result.code : "";
+            parseAst(code);
+            expect(linesOf(code, ["export function f"])).toEqual(linesOf(source, ["export function f"]));
+            return code.replace(/import \{ prepareSpawn .*?\(\(\) => \[order\]\)\); /, "<added>");
+        };
+        expect(await compiled("/* @__NO_SIDE_EFFECTS__ */ ")).toMatch(/^<added>\/\* @__NO_SIDE_EFFECTS__ \*\/ export function f/);
+        expect(await compiled("#!/usr/bin/env node\n// One.\n/* @__NO_SIDE_EFFECTS__ */\n")).toMatch(/^#!\/usr\/bin\/env node\n<added>\/\/ One\.\n\/\* @__NO_SIDE_EFFECTS__ \*\/\nexport function f/);
+        expect(await compiled(`"use strict"; // Strict.\n`)).toMatch(/^"use strict"; <added>\/\/ Strict\.\nexport/);
+        expect(await compiled(`"use strict" // Strict.\n`)).toMatch(/^"use strict" ; <added>\/\/ Strict\.\nexport/);
+    });
+
     test("a failure inside others names its place in the code as written", async () => {
         expect(await compileModule(`export const s = System.create(${declaration}, (row, { lookup }) => { row[weights].filter(x => lookup.at(row[weights].push(x)).length > 0); });`))
             .toMatch(/^failure at row\[weights\]\.push\(x\)/);

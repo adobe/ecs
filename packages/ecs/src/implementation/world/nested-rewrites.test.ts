@@ -11,6 +11,8 @@ const parts = Symbol();
 const copied = Symbol();
 const total = Symbol();
 const owner = Symbol();
+const loose = Symbol();
+const looseParts = Symbol();
 
 type Part = { readonly id: U16; readonly mass: F32 };
 
@@ -20,6 +22,8 @@ declare module "@adobe/ecs" {
         [flag]: { type: true };
         [items]: { type: readonly U16[] };
         [parts]: { type: readonly Part[] };
+        [loose]: { type: readonly U16[] | null };
+        [looseParts]: { type: readonly Part[] | null };
         [copied]: { type: U16 };
         [total]: { type: number };
         [owner]: { type: Entity };
@@ -114,6 +118,23 @@ const holdLists = System.create({ readonly: true, components: { with: [items] },
         lookup.flagged([1, 3, 4].map(value => lookup.again(value).length).filter(length => length === 3).length).length,
     );
 });
+/** Fills an array that's null, whole, from a literal, a spread and `Array.from`. */
+const fillNull = System.create({ components: { with: [loose, looseParts] } }, (row, _context, input: { readonly how: number }) => {
+    if (input.how === 0) {
+        row[loose] = [1, 2];
+        row[looseParts] = [{ id: 1, mass: 2 }];
+    }
+    else if (input.how === 1) {
+        row[loose] = [...[3], 4];
+        row[looseParts] = [...[{ id: 3, mass: 4 }], { id: 5, mass: 6 }];
+    }
+    else {
+        row[loose] = Array.from({ length: 2 }, (_, i) => i + 5);
+        row[looseParts] = Array.from({ length: 1 }, (_, i) => ({ id: i, mass: 7 }));
+    }
+});
+const spawnNull = System.create({}, ({ commands }) => { commands.spawn([loose, looseParts])({ [loose]: null, [looseParts]: null }); });
+const readNull = System.create({ readonly: true, components: { with: [loose, looseParts] } }, row => { found.push(row[loose], row[looseParts]); });
 const sequence = System.create({}, ({ commands }) => {
     let turns = 0;
     commands.spawn([copied])({ [copied]: (turns++, turns + 6) });
@@ -197,6 +218,17 @@ describe("calls the build rewrites inside others it rewrites", () => {
         await world.run(holdLists);
         // Each list held is the site's last, of three; what's read of each as it's found is its own.
         expect(found).toEqual([1, [3, 3, 3], 2]);
+    });
+
+    it("fill an array that's null", async () => {
+        for (const [how, expected] of [[[1, 2], [{ id: 1, mass: 2 }]], [[3, 4], [{ id: 3, mass: 4 }, { id: 5, mass: 6 }]], [[5, 6], [{ id: 0, mass: 7 }]]].entries()) {
+            await using world = createWorld({ [workers]: 0 });
+            await world.run(spawnNull);
+            await world.run(fillNull, { how });
+            found.length = 0;
+            await world.run(readNull);
+            expect(found).toEqual(expected);
+        }
     });
 
     it("replace arrays whole from lookups", async () => {

@@ -85,33 +85,44 @@ export const positionsOf = (created: Created, declaration: ObjectExpression): { 
 };
 
 /**
+ * A site's function, `name`, taking `parameters` and running `statements`, in which `p` is `value`, prepared once and
+ * read in module scope, so no binding the function declares can capture a key in it (`hygiene.test.ts`). It's a `const`
+ * before the module's first statement, so there before any of them runs a system. A `hoisted` one is a function
+ * preparing `value` at its first call, for a system a function declaration makes, which a module importing this one in
+ * a cycle may call before this one's first statement; that costs a check a call, so no other site is.
+ */
+const siteFunction = (name: string, value: string, parameters: readonly string[], statements: string, hoisted: boolean): string => hoisted
+    ? `var ${name}$site; function ${name}$made() { return ${value}; } function ${name}(${parameters.join(", ")}) { const p = ${name}$site ??= ${name}$made(); ${statements} }`
+    : `const ${name} = (p => (${parameters.join(", ")}) => { ${statements} })(${value});`;
+
+/** A name for each value a site passes. */
+const valueNames = (count: number): readonly string[] => Array.from({ length: count }, (_, k) => `v${k}`);
+
+/**
  * A spawn site's function: the components, then one parameter per value, so values pass without an object to a
  * spawner generated for the site's key order and the list's shape (`PreparedSpawn` in `world/prepared-spawn.ts`).
- * The keys are read in module scope, as the prepared spawn's argument, so no binding the function declares can capture
- * one (`hygiene.test.ts`).
  */
-const spawnFunction = (name: string, prepare: string, keys: readonly string[]): string => {
-    const values = keys.map((_, k) => `v${k}`).join(", ");
-    return [
-        `const ${name} = (p => (c, l${keys.length > 0 ? `, ${values}` : ""}) => {`,
-        "const s = p.begin(c, l);",
-        `return s === null ? p.fallback(c, l, [${values}]) : s(${values});`,
-        `})(${prepare}(() => [${keys.join(", ")}]));`,
-    ].join("\n");
+const spawnFunction = (name: string, prepare: string, keys: readonly string[], hoisted: boolean): string => {
+    const values = valueNames(keys.length);
+    return siteFunction(name, `${prepare}(() => [${keys.join(", ")}])`, ["c", "l", ...values],
+        `const s = p.begin(c, l); return s === null ? p.fallback(c, l, [${values.join(", ")}]) : s(${values.join(", ")});`, hoisted);
 };
 
 /**
  * An add site's function: the entity, the components, then one parameter per value, each appended straight to the
- * commands' buffer (`PreparedAdd` in `world/prepared-spawn.ts`). Its keys are read in module scope, as a spawn site's are.
+ * commands' buffer (`PreparedAdd` in `world/prepared-spawn.ts`).
  */
-const addFunction = (name: string, prepare: string, keys: readonly string[]): string => {
-    const values = keys.map((_, k) => `v${k}`);
-    return [
-        `const ${name} = (p => (c, e, l${values.map(value => `, ${value}`).join("")}) => {`,
-        `if (p.begin(c, e, l)) { ${values.map((value, k) => `p.value(${k}, ${value}); `).join("")}p.end(); }`,
-        `else p.fallback(c, e, l, [${values.join(", ")}]);`,
-        `})(${prepare}(() => [${keys.join(", ")}]));`,
-    ].join("\n");
+const addFunction = (name: string, prepare: string, keys: readonly string[], hoisted: boolean): string => {
+    const values = valueNames(keys.length);
+    return siteFunction(name, `${prepare}(() => [${keys.join(", ")}])`, ["c", "e", "l", ...values],
+        `if (p.begin(c, e, l)) { ${values.map((value, k) => `p.value(${k}, ${value}); `).join("")}p.end(); } else p.fallback(c, e, l, [${values.join(", ")}]);`, hoisted);
+};
+
+/** A lookup site's function: the lookup, then one parameter per value of its key (`world/prepared-lookup.ts`). */
+const lookupFunction = (name: string, prepare: string, shape: string, count: number, hoisted: boolean): string => {
+    const value = `${prepare}(${shape}).find`;
+    const parameters = ["l", ...valueNames(count)];
+    return hoisted ? siteFunction(name, value, parameters, `return p(${parameters.join(", ")});`, hoisted) : `const ${name} = ${value};`;
 };
 
 /**
@@ -308,8 +319,11 @@ export const transformKernels = async (
     const kernels: string[] = [];
     /** Each compiled kernel's description, by its call, and whether its declaration required it. */
     const compiled = new Map<Node, { readonly description: string; readonly required: boolean; readonly used: Used }>();
-    /** Module-scope declarations of prepared spawns, appended after everything they name is declared. */
-    const prepared: string[] = [];
+    /** What bodies prepare once, declared before the module's first statement, so there for a top-level `await` running them. */
+    const early: string[] = [];
+    /** What's usable before its statement runs, appended to the module: functions, and variables bodies give their values. */
+    const late: string[] = [];
+    let prepared = 0;
     let adding = false;
     let spawning = false;
     /** The names `outermost`, the outermost function around a node, declares anywhere: any may shadow a module's key there. */
@@ -409,30 +423,33 @@ export const transformKernels = async (
             rewrites.push(wrapping(first, `${accessName}(`, `, ${access})`));
             // Names declared around the body may shadow a module's keys, so only the module's own are hoisted.
             const shadowed = shadowedBy(outermost);
+            // Only a function declaration's system may be made before the module's first statement runs.
+            const hoisted = outermost?.type === "FunctionDeclaration";
+            const declare = (text: string): void => void (hoisted ? late : early).push(text);
             // Lists of keys its commands take are made once, with an index, rather than on every call.
             for (const site of listSites(body, module.bindings, positions.context, shadowed)) {
-                const name = `${listName}${prepared.length}`;
-                prepared.push(`var ${name};`);
+                const name = `${listName}${prepared++}`;
+                late.push(`var ${name};`);
                 indexing = true;
                 rewrites.push({ start: site.start, end: site.end, text: () => `(${name} ??= ${archetypeName}([${site.names.join(", ")}]))` });
             }
             // Literal declarations its commands despawn by are made once too, so each is read once.
             for (const site of despawnSites(body, module.bindings, positions.context, shadowed)) {
-                const name = `${listName}${prepared.length}`;
-                prepared.push(`var ${name};`);
+                const name = `${listName}${prepared++}`;
+                late.push(`var ${name};`);
                 rewrites.push(wrapping(site, `(${name} ??= `, ")"));
             }
             // Index lookups pass their key positionally, through a list of their own (`world/prepared-lookup.ts`).
             for (const site of declaration?.type !== "ObjectExpression" ? [] : lookupSites(body, declaration, positions.context)) {
-                const name = `${lookupName}${prepared.length}`;
-                prepared.push(`const ${name} = ${prepareLookupName}(${JSON.stringify(site.shape)}).find;`);
+                const name = `${lookupName}${prepared++}`;
+                declare(lookupFunction(name, prepareLookupName, JSON.stringify(site.shape), site.values.length, hoisted));
                 looking = true;
                 rewrites.push({ start: site.start, end: site.end, text: slice => `${name}(${[site.callee, ...site.values].map(value => slice(value.start, value.end)).join(", ")})` });
             }
             const spawns = spawnSites(body, module.bindings, positions.context, shadowed);
             for (const site of spawns?.sites ?? []) {
-                const name = `${spawnName}${prepared.length}`;
-                prepared.push(site.kind === "spawn" ? spawnFunction(name, prepare, site.keys) : addFunction(name, prepareAddName, site.keys));
+                const name = `${spawnName}${prepared++}`;
+                declare(site.kind === "spawn" ? spawnFunction(name, prepare, site.keys, hoisted) : addFunction(name, prepareAddName, site.keys, hoisted));
                 if (site.kind === "add") adding = true;
                 else spawning = true;
                 const values = [...site.entity === null ? [] : [site.entity], site.components, ...site.values];
@@ -495,7 +512,6 @@ export const transformKernels = async (
         return { failure, dependencies: [...dependencies] };
     }
     if (rewrites.length === 0) return null;
-    const result = rewritten(code, withWholeNodes(program, rewrites));
     const imports = [
         ...kernels.length > 0 ? [`import { attachKernel as ${attach} } from ${JSON.stringify(copy.attachKernel)};`] : [],
         ...spawning ? [`import { prepareSpawn as ${prepare} } from ${JSON.stringify(copy.preparedSpawn)};`] : [],
@@ -503,6 +519,17 @@ export const transformKernels = async (
         ...[...keyImports.values()].map(item => `import { ${item.imported} as ${item.local} } from ${JSON.stringify(specifierOf(file, item.file))};`),
         ...looking ? [`import { prepareLookup as ${prepareLookupName} } from ${JSON.stringify(copy.preparedLookup)};`] : [],
     ];
+    // On a line of the module's, so none moves: after a hashbang and directives, which come first, and before the first
+    // statement's comments, which may be about it, and the module's own imports, so what a body calls has run before any
+    // module importing this one in a cycle.
+    const directive = program.body.filter(statement => "directive" in statement && typeof statement.directive === "string").at(-1);
+    const after = directive?.end ?? /^#!.*/.exec(code)?.[0].length ?? 0;
+    const from = after + code.slice(after).search(/\S/);
+    const added = [...imports, ...early].map(text => `${text} `).join("");
+    // A directive without a semicolon ends at its line's end, which a comment may come before.
+    const ending = added !== "" && directive !== undefined && !code.slice(directive.start, directive.end).endsWith(";") ? "; " : "";
+    const made = rewritten(code, withWholeNodes(program, rewrites));
+    const result = made.slice(0, from) + ending + added + made.slice(from);
     const marking = terminals ? [`function ${terminal}(body) { const set = Symbol.for(${JSON.stringify(terminalBodiesName)}); (globalThis[set] || (globalThis[set] = new WeakSet())).add(body); return body; }`] : [];
     // An internal factory may have given its declaration what its body uses first, which stands.
     const giving = accessing ? [`function ${accessName}(made, uses) { const key = Symbol.for(${JSON.stringify(accessName$)}); const map = globalThis[key] || (globalThis[key] = new WeakMap()); if (!map.has(made)) map.set(made, uses); return made; }`] : [];
@@ -512,7 +539,7 @@ export const transformKernels = async (
         ...new Set(arraySites),
         ...mapping ? [mapFunction(mapName)] : [],
     ];
-    return { code: [...imports, result, ...prepared, ...marking, ...giving, ...indexed, ...copying].join("\n"), kernels, dependencies: [...dependencies], warnings };
+    return { code: [result, ...late, ...marking, ...giving, ...indexed, ...copying].join("\n"), kernels, dependencies: [...dependencies], warnings };
 };
 
 /** The keys, as written, a node indexes or destructures by: identifiers and namespace members in computed positions. */

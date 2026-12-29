@@ -302,7 +302,8 @@ export const compileKernel = (declaration: ObjectExpression, body: Node, module:
                 return `{ resource: ${resource}, operator: ${JSON.stringify(operator)}, path: ${JSON.stringify(entry.path)} }`;
             }).join(", ")}],`,
             "}",
-        ].join("\n"),
+            // On one line, so the module it's written into keeps its lines.
+        ].join(" "),
         // Per-registration constants live in the closure. Each column's element index `i * s + o` is strength-reduced to
         // an induction variable in the loop update, which `continue rows` still runs.
         create: [

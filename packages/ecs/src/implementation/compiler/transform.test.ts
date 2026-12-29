@@ -59,6 +59,9 @@ const host = (files: { readonly [file: string]: string }, reduced: Reductions = 
 const transform = (source: string, files: { readonly [file: string]: string } = {}, reduced: Reductions = reductions, automatic = true) => transformKernels(`${header}${source}`, "/test.js", parse,
     async specifier => specifier === "ecs" ? ownCopy : null, index => JSON.stringify(`kernel:${index}`), createLinker(host(files, reduced), parse), automatic);
 
+/** A module's import statements, which evaluating it in a function leaves out. */
+const importStatements = /\bimport [^;"]* from "[^"]*";/g;
+
 type Compiled = KernelDescription & KernelModule;
 
 /**
@@ -68,7 +71,7 @@ type Compiled = KernelDescription & KernelModule;
 const compile = async (source: string, files: { readonly [file: string]: string } = {}, imported: { readonly [name: string]: unknown } = {}, reduced: Reductions = reductions): Promise<Compiled> => {
     const result = await transform(source, files, reduced);
     if (result === null || "failure" in result) throw new Error(result === null ? "no kernel" : result.failure.message);
-    const module = result.code.split("\n").filter(line => !line.startsWith("import ")).join("\n");
+    const module = result.code.replace(importStatements, "");
     const evaluate = new Function("System", "Query", "attachKernel$", "Archetype", ...Object.keys(imported), `${module}\nreturn kernel;`);
     const description: KernelDescription = evaluate({ create: (declaration: unknown, body: unknown) => ({ declaration, body }) }, { create: (declaration: unknown) => declaration }, (_: unknown, attached: unknown) => attached, { create: (list: unknown) => list }, ...Object.values(imported));
     const index = Number(description.url.slice("kernel:".length));
@@ -1128,7 +1131,7 @@ describe("index lookups in main-thread systems", () => {
         const source = `const grid = "grid";\nconst system = System.create({ lookup: { ${lookup} } }, ${parameters} => { ${body} });`;
         const result = await transform(source);
         if (result !== null && "failure" in result) return { code: result.failure.message, calls: [] };
-        const module = (result?.code ?? `${header}${source}`).split("\n").filter(line => !line.startsWith("import ")).join("\n");
+        const module = (result?.code ?? `${header}${source}`).replace(importStatements, "");
         const calls: unknown[] = [];
         const prepare = (shape: unknown) => ({ find: (lookup: unknown, ...values: unknown[]) => { calls.push(["site", shape, Reflect.apply(String, undefined, [lookup]), values]); return { length: 0 }; } });
         const system = new Function("System", "prepareLookup$", `${module}\nreturn system;`)({ create: (declaration: unknown, run: unknown) => ({ declaration, run }) }, prepare);
@@ -1172,7 +1175,7 @@ describe("commands in main-thread systems", () => {
         const source = `const system = System.create(${declaration}, ${parameters} => { ${body} });`;
         const result = await transform(source);
         if (result !== null && "failure" in result) return { code: result.failure.message, calls: [] };
-        const module = (result?.code ?? `${header}${source}`).split("\n").filter(line => !line.startsWith("import ")).join("\n");
+        const module = (result?.code ?? `${header}${source}`).replace(importStatements, "");
         const calls: unknown[] = [];
         const prepare = (keys: () => readonly unknown[]) => ({
             begin: (_: unknown, components: unknown) => (...values: unknown[]) => { calls.push(["prepared", components, keys(), values]); return 0; },

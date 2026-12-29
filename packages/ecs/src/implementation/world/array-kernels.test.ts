@@ -59,13 +59,13 @@ const compile = async (body: string, components = "samples, order"): Promise<{ r
             },
         }, parse));
     if (result === null || "failure" in result) throw new Error(result === null ? "no kernel" : result.failure.message);
-    const found = /\nprogram: (.*),\nreducedShapes/.exec(result.code);
+    const found = / program: (.*?), reducedShapes: /.exec(result.code);
     if (found === null) throw new Error("no program");
     // The description prints its program as JSON.
     const program = JSON.parse(found[1] ?? "null") as Program;
     // Its columns as the world gives them: `samples`' handles, `order`'s f64s, and tick columns.
-    const kinds = [.../\ncolumns: \[(.*)\],\n/.exec(result.code)?.[1]?.matchAll(/kind: "(\w+)"/g) ?? []].map(match => match[1]);
-    const arrays = [.../\ncolumns: \[(.*)\],\n/.exec(result.code)?.[1]?.matchAll(/kind: "array", component: (\w+)/g) ?? []].map(match => match[1]);
+    const kinds = [.../ columns: \[(.*?)\], shapes: /.exec(result.code)?.[1]?.matchAll(/kind: "(\w+)"/g) ?? []].map(match => match[1]);
+    const arrays = [.../ columns: \[(.*?)\], shapes: /.exec(result.code)?.[1]?.matchAll(/kind: "array", component: (\w+)/g) ?? []].map(match => match[1]);
     let array = 0;
     const columns = kinds.map((kind): WasmColumn => kind === "array" ? (arrays[array++] === "bodies"
         ? { view: "u32", stride: 4, offset: 0, boolean: false, component: 0, items: bodyItems }

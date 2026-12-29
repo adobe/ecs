@@ -595,7 +595,7 @@ export const spawner = System.create({ kernel: false, components: { with: [score
     });
     try {
         const code = (await server.transformRequest(module))?.code ?? "";
-        const imported = [...code.matchAll(/^import .* from "([^"]+)";$/gm)].map(match => match[1] ?? "");
+        const imported = [...code.matchAll(/\bimport [^;"]* from "([^"]+)";/g)].map(match => match[1] ?? "");
         // The server serves files under its root by their path from it: here, the project's copy.
         expect(imported.filter(path => path.includes("/implementation/world/"))).toEqual([
             "/node_modules/@adobe/ecs/dist/implementation/world/attach-kernel.js",
@@ -688,4 +688,76 @@ export const run = async () => {
     const built: { copies: number; run: () => Promise<readonly number[]> } = await import(/* @vite-ignore */ pathToFileURL(join(outDir, main?.fileName ?? "")).href);
     expect(built.copies).toBe(2);
     expect(await built.run()).toEqual([2, 20]);
+}, 120_000);
+
+test("a build's systems run before their modules have: by a top-level await in one, and by a module it imports in a cycle", async () => {
+    const project = join(directory, "awaiting");
+    await installCopy(project);
+    writeFileSync(join(project, "package.json"), JSON.stringify({ name: "awaiting-app", type: "module" }));
+    const declarations = `declare module "@adobe/ecs" {
+    interface Components { [age]: { type: F32 }; [parts]: { type: readonly F32[] }; [seen]: { type: F32 } }
+    interface Resources { [total]: { type: F32; default: 0 } }
+}
+`;
+    const awaiting = join(project, "awaiting.ts");
+    // Its declarations are below what runs its systems, as its own statements, and its helpers, may be.
+    writeFileSync(awaiting, `import { Index, System, World, workers, type F32 } from "@adobe/ecs";
+const age = Symbol(), parts = Symbol(), seen = Symbol(), total = Symbol();
+const byAge = Index.create({ key: [age] });
+export const read: unknown[] = [];
+const spawn = System.create({}, ({ commands }) => { commands.spawn([age, parts])({ [age]: 1, [parts]: [1, 2] }); commands.spawn([age])({ [age]: 5 }); });
+const add = System.create({ lookup: { at: { index: byAge } } }, ({ commands, lookup }) => { commands.add(lookup.at(1).at(0).entity, [seen], { [seen]: lookup.at(1).length + 6 }); });
+const grow = System.create({ kernel: true, components: { with: [age] } }, row => { row[age] = row[age] * 2; });
+const sum = System.create({ kernel: false, components: { with: [age] } }, (row, { resources }) => { resources[total] = resources[total] + row[age]; });
+const report = System.create({ readonly: true, components: { with: [age, parts, seen] } }, (row, { resources }) => { read.push(row[age], row[seen], row[parts].map(part => part * 3), row[parts], resources[total]); });
+const drop = System.create({}, ({ commands }) => { commands.despawnWhere({ with: [seen] }); });
+const count = System.create({ readonly: true, lookup: { at: { index: byAge } } }, ({ lookup }) => { read.push(lookup.at(2).length, lookup.at(10).length); });
+const world = World.create({ [workers]: 0 });
+for (const system of [spawn, add, grow, sum, report, drop, count]) await world.run(system);
+await world.dispose();
+${declarations}`);
+    writeFileSync(join(project, "keys.ts"), `import { Index, type F32 } from "@adobe/ecs";
+export const age = Symbol(), parts = Symbol(), seen = Symbol(), total = Symbol();
+export const byAge = Index.create({ key: [age] });
+export const read: number[] = [];
+${declarations}`);
+    // The function making the systems is usable before its module's statements run, as functions are.
+    writeFileSync(join(project, "systems.ts"), `import { System } from "@adobe/ecs";
+import { age, byAge, read, seen } from "./keys.ts";
+import "./runner.ts";
+export { read };
+export function systems() {
+    return [
+        System.create({}, ({ commands }) => { commands.spawn([age])({ [age]: 3 }); }),
+        System.create({ lookup: { at: { index: byAge } } }, ({ commands, lookup }) => { commands.add(lookup.at(3).at(0).entity, [seen], { [seen]: 4 }); }),
+        System.create({ readonly: true, components: { with: [age, seen] } }, row => { read.push(row[age], row[seen]); }),
+    ];
+}
+`);
+    writeFileSync(join(project, "runner.ts"), `import { World, workers } from "@adobe/ecs";
+import { systems } from "./systems.ts";
+const world = World.create({ [workers]: 0 });
+for (const system of systems()) await world.run(system);
+await world.dispose();
+`);
+    const expected: readonly (readonly [string, readonly unknown[]])[] = [["awaiting.ts", [2, 7, [3, 6], [1, 2], 12, 0, 1]], ["systems.ts", [3, 4]]];
+    for (const [entry, read] of expected) {
+        const outDir = join(project, `dist-${entry}`);
+        await build({
+            configFile: false, logLevel: "silent", root: project, plugins: [plugin()],
+            build: { outDir, target: "esnext", minify: false, lib: { entry: join(project, entry), formats: ["es"], fileName: () => "main.js" } },
+        });
+        const built: { readonly read: readonly unknown[] } = await import(/* @vite-ignore */ pathToFileURL(join(outDir, "main.js")).href);
+        expect([entry, built.read]).toEqual([entry, read]);
+    }
+    // Served, each module runs as it is, rather than bundled with the package.
+    const server = await createServer({
+        configFile: false, logLevel: "silent", root: project, plugins: [plugin()],
+        appType: "custom", server: { middlewareMode: true, hmr: false, watch: null }, optimizeDeps: { noDiscovery: true }, ssr: { noExternal: true },
+    });
+    try {
+        for (const [entry, read] of expected) expect([entry, (await server.ssrLoadModule(join(project, entry))).read]).toEqual([entry, read]);
+    } finally {
+        await server.close();
+    }
 }, 120_000);

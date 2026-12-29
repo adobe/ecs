@@ -46,6 +46,9 @@ export const withWholeNodes = (program: Node, rewrites: readonly Rewrite[]): rea
 const outermostFirst = (rewrites: readonly Rewrite[]): readonly Rewrite[] => rewrites.map((rewrite, order) => ({ rewrite, order }))
     .sort((a, b) => a.rewrite.start - b.rewrite.start || b.rewrite.end - a.rewrite.end || b.order - a.order).map(({ rewrite }) => rewrite);
 
+/** How many lines a text ends. */
+const linesIn = (text: string): number => text.split("\n").length - 1;
+
 /** Slices `code` with those of `ordered` from `first` on, for the text of `within`, whose own they follow. */
 const slicing = (code: string, ordered: readonly Rewrite[], first: number, within: Rewrite | null): Slice => (start, end, added = []) => {
     if (within !== null && (start < within.start || end > within.end)) throw new Error(`internal: a rewrite of ${within.start}–${within.end} reads ${start}–${end}`);
@@ -58,7 +61,9 @@ const slicing = (code: string, ordered: readonly Rewrite[], first: number, withi
         // Before the slice, or inside a rewrite made; or around the slice, taken apart by the rewrite reading it.
         if (rewrite.end <= at || (rewrite.start <= start && rewrite.end >= end && (rewrite.start < start || rewrite.end > end))) continue;
         if (rewrite.start < at || rewrite.end > end) throw new Error(`internal: rewrites cross at ${rewrite.start}–${rewrite.end}`);
-        text += code.slice(at, rewrite.start) + rewrite.text(slicing(code, ordered, i + 1, rewrite));
+        const written = rewrite.text(slicing(code, ordered, i + 1, rewrite));
+        // The lines it dropped follow it, so none after it moves: a line's end after a whole node parses as a space does.
+        text += code.slice(at, rewrite.start) + written + "\n".repeat(Math.max(0, linesIn(code.slice(rewrite.start, rewrite.end)) - linesIn(written)));
         at = rewrite.end;
     }
     return text + code.slice(at, end);

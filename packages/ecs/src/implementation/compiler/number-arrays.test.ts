@@ -151,9 +151,7 @@ describe("whole values and tuples of arrays in bodies", () => {
         expect(literal).toMatch(/elementStore\$\d+\(d\$\d+, 0, 1, 2, 3, 4, true\);/);
         expect(literal).toMatch(/elementStore\$\d+\(d\$\d+, 1, 5, 6, 7, 8, false\);/);
         const from = bodyOf(await transform(system("(row) => { row[bodies] = Array.from({ length: 3 }, (_, i) => ({ position: [i, 0, 0], mass: 1, resting: false })); }", writing)));
-        // Array.from runs as written only where there's no array to fill, a `null` one.
-        expect(from).toMatch(/if \(s\$\d+ === null \|\| s\$\d+ === undefined\) row\[bodies\] = Array\.from/);
-        expect(from.match(/Array\.from/g)?.length).toBe(1);
+        expect(from).not.toContain("Array.from");
         expect(from).toMatch(/elementStore\$\d+\(d\$\d+, i\$\d+, i, 0, 0, 1, false\)/);
         const spread = bodyOf(await transform(system("(row) => { row[bodies] = [...row[bodies], { position: [1, 2, 3], mass: 4, resting: true }]; }", writing)));
         expect(spread).toMatch(/copyInto\$\(d\$\d+, \d+|copyInto\$\(d\$\d+, k\$\d+/);
