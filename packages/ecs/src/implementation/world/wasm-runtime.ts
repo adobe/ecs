@@ -1,5 +1,6 @@
 // © 2026 Adobe. MIT License. See /LICENSE for details.
 import type { LinearLayout, View } from '../../interface/registry/layout.js';
+import type { ProgramCommand } from './kernel.js';
 
 /** What a value is, for strict equality: JS `true === 1` is false, but both are 1 here. */
 export type Type = "number" | "boolean" | "mixed";
@@ -123,6 +124,41 @@ const operations: { readonly [name: string]: (a: number, b: number) => number } 
     power: (a, b) => a ** b,
 };
 
+/**
+ * A kernel's WASM appends each command it issues to a block its caller gives it, `commandBytes` each: the entity and the
+ * number an add gives, f64s, then the command's index in its program, an i32. It hands the block back, by the bytes
+ * used, through the import `takeCommands`, whenever it's full and once its rows are done, so the caller issues them in
+ * order as its JS kernel would, and none is ever dropped.
+ */
+export const commandBytes = 24;
+export const commandBlockBytes = 1024 * commandBytes;
+export const takeCommands = "takeCommands";
+export type TakeCommands = (bytes: number) => number;
+/** f64s from one command of a block to the next. */
+export const commandStride = commandBytes / 8;
+
+/**
+ * Issues commands `from` up to `to` of a block, all `command`: `block[k * commandStride]` is each's entity, and the word
+ * after it the number it gives.
+ */
+export type IssueCommands = (command: ProgramCommand, block: Float64Array, from: number, to: number) => void;
+
+/** Takes the commands in the block at `address` of `buffer`, giving `issue` each stretch of one command, in order. */
+export const commandTaker = (buffer: ArrayBufferLike, address: number, commands: readonly ProgramCommand[], issue: IssueCommands): TakeCommands => {
+    const block = new Float64Array(buffer, address, commandBlockBytes / 8);
+    const indexes = new Int32Array(buffer, address, commandBlockBytes / 4);
+    const indexAt = (command: number): number => indexes[(command * commandStride + 2) * 2];
+    return bytes => {
+        const count = bytes / commandBytes;
+        for (let from = 0, to = 0; from < count; from = to) {
+            const index = indexAt(from);
+            for (to = from + 1; to < count && indexAt(to) === index;) to++;
+            issue(commands[index], block, from, to);
+        }
+        return 0;
+    };
+};
+
 /** No shared values: a call of a kernel reading none, or before its archetype is known. */
 export const noSharedValues: readonly unknown[] = [];
 
@@ -143,8 +179,8 @@ export const scalarValues = (scalars: readonly WasmScalar[], resources: readonly
 /** The `run` export of an instantiated kernel module: `lastRun` below 0 passes every row. */
 export type WasmRun = (start: number, end: number, tick: number, lastRun: number, ...values: number[]) => void;
 
-export const instantiateWasm = async (module: WebAssembly.Module, memory: WebAssembly.Memory, imports: readonly string[]): Promise<WasmRun> => {
-    const instance = await WebAssembly.instantiate(module, { env: { memory }, math: importsOf(imports) });
+export const instantiateWasm = async (module: WebAssembly.Module, memory: WebAssembly.Memory, imports: readonly string[], commands: TakeCommands | null = null): Promise<WasmRun> => {
+    const instance = await WebAssembly.instantiate(module, { env: { memory }, math: importsOf(imports, commands) });
     const run: unknown = instance.exports.run;
     if (typeof run !== "function") throw new Error("A WASM kernel has no run export.");
     // The generator always exports `run` with this signature.
@@ -152,10 +188,10 @@ export const instantiateWasm = async (module: WebAssembly.Module, memory: WebAss
 };
 
 /** The JS functions a kernel's imports name. */
-export const importsOf = (names: readonly string[]): { readonly [name: string]: (...values: number[]) => number } => {
+export const importsOf = (names: readonly string[], commands: TakeCommands | null = null): { readonly [name: string]: (...values: number[]) => number } => {
     const functions: { [name: string]: (...values: number[]) => number } = {};
     for (const name of names) {
-        const operation = operations[name];
+        const operation = name === takeCommands ? commands ?? undefined : operations[name];
         const math: unknown = Reflect.get(Math, name);
         if (operation !== undefined) functions[name] = operation;
         else if (typeof math === "function") functions[name] = (...values: number[]) => Number(Reflect.apply(math, Math, values));

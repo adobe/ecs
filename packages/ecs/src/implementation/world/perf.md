@@ -320,6 +320,17 @@ Step figures marked (vitest) are from the node vitest lane: read them as relativ
 
 **Optional components with `up`.** Its WASM runs archetypes with an optional component and without, testing an address a call takes, so a chain of parents mixing both needn't run as JS. Node, seven workers, five runs each, alternating with `a89d126`: new `up optional main`, 1M rows in chains of 10 whose every other row has no transform of its own, 7.46–7.53 → 2.61–2.78 ms, and `up optional workers` 7.39–7.48 → 0.43–0.44, as a JS kernel with `up` runs on the world's thread alone. Chains of 1,000 in runs of 5 rows of an archetype, 10K rows, 0.177–0.181 → 0.149–0.157. Kernels without optional components compile to the same programs: `up depth 10` 1.15–1.18 against 1.15–1.22. A call over listed rows fills one array of arguments rather than spreading new ones: `up depth 1000` 1.66–1.78 → 1.40–1.44, and new `order kernel 100K` 0.68–0.70 → 0.50–0.51.
 
+**Commands from WASM** (`takeCommands`, `wasm-runtime.ts`). A kernel issuing despawns, removes or adds of a number runs as WASM, which appends each to a block of 1,024 and hands it back through one import when it's full. What it gains is WASM for every row that issues none. Node, seven workers, three runs each, alternating with `ae15c2c`, 1M rows each losing 1 health, the sync point included:
+
+| Rows commanding | `despawn` main | `remove` main | `despawn` workers | `remove` workers |
+|---:|---:|---:|---:|---:|
+| 0% | 2.24–2.34 → 0.65 | 2.24 → 0.65 | 0.38–0.39 → 0.14–0.15 | 0.39 → 0.15 |
+| 1% | 2.67–2.71 → 0.98 | 4.30–4.31 → 1.09–1.14 | 0.80–0.81 → 0.51–0.52 | 0.93–0.95 → 0.64–0.66 |
+| 10% | 5.80–5.83 → 3.88–3.90 | 8.56–8.57 → 5.02–5.20 | 3.79–3.83 → 3.46–3.55 | 5.28–5.32 → 5.05–5.13 |
+| 100% | 12.2 → 8.23–8.28 | 15.0–15.1 → 10.6 | 4.80–4.86 → 4.60–4.99 | 6.96–7.22 → 7.07–7.51 |
+
+`emit main`, a tenth of 1M rows adding a number, 8.43–8.73 → 6.89–7.54, and `emit workers` 6.44–6.50 against 6.16–6.85. On workers these kernels run by message, as their JS kernels do.
+
 **Dispatch.** A task ring per worker in shared memory with `Atomics.notify`, and fast kernels split at half the minimum chunk: chain on workers 0.485 → 0.255 ms, then 0.16 ms with the kernel gains.
 
 **Claimed splits.** Workers claim pieces of a WASM kernel's rows from a shared counter instead of taking even shares, so the slowest core no longer sets the finish time: on the default pool, move 0.055 → 0.030 ms, follow 0.15 → 0.075 ms, chain 0.16 → 0.115 ms, sparse changed 0.30 → ~0.22 ms.
@@ -559,7 +570,8 @@ The component rules (`rules/component.x.ts.md`) rest on these, WASM, one thread,
 
 - **Listing symbol keys with `Reflect.ownKeys`, or with `Object.keys` first:** 1–5% slower than `Object.getOwnPropertySymbols` for 1 to 6 keys (table above), and `Object.keys` finds nothing, since keys are symbols. Worth revisiting if engines give symbol keys an enumeration cache.
 - **U32 ticks:** no measurable gain on the non-sparse 1M benchmarks, 10% on uniformly sparse filters, and change filters go wrong past 2³² ticks unless a clamp pass is added. With ticks kept only where observed, it would help only observed components.
-- **Commands encoded from WASM:** emit 1M 11.2 → 9.2 ms on the main thread and no gain on workers, for about 800 lines across the compiler, code generation, runner, pool, worker and sync point. The sync point is most of emit's time.
+- **Commands from WASM through an import a command,** calling the JS kernel's own path: as fast as a block while few rows command, but 1M rows all removing a component took 25.6–25.7 ms against 15.1–15.3 in the JS kernel, and 100K all despawning 1.37 against 1.15–1.17. A block handed back when it's full makes one call for 1,024.
+- **Every command encoded from WASM into the ring's own layout,** spawns and structs included: emit 1M 11.2 → 9.2 ms on the main thread and no gain on workers, for about 800 lines across the compiler, code generation, runner, pool, worker and sync point. The sync point is most of emit's time.
 - **Workers spinning 0.15 ms instead of 0.05 ms before waiting:** chain 6×1M on workers 0.83 → 0.525 ms back to back, but only because it bridges the gap between consecutive benchmark runs; per frame it measured the same.
 - **Holding workers spinning while a later tier of the run has kernels,** with no time constant: per frame the same, and move's best case on workers 0.020 → 0.040 ms. Traces showed the 0.05 ms spin already keeps workers awake across tiers (each tier is seen within about 5 µs).
 - **Home ranges sized by each worker's recent share of pieces:** no gain (chain 0.275 → 0.29 ms). Shares never settle: apart from the slowest few workers, each swings by about 40% between rounds, so the sizing chases noise and moves range boundaries, which costs affinity.

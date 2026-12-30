@@ -1,6 +1,7 @@
 // © 2026 Adobe. MIT License. See /LICENSE for details.
 import type { Schema } from '../../interface/schema/schema.js';
 import type { Endpoint } from './port.js';
+import type { ProgramCommand } from './kernel.js';
 import type { WasmScalar } from './wasm.js';
 import type { IndexReaderSetup } from './index-readers.js';
 
@@ -32,6 +33,8 @@ export type KernelSetup = {
     readonly starts: readonly unknown[];
     /** The component ids of each list the kernel spawns, in the order its spawner takes values. */
     readonly spawns: readonly (readonly number[])[];
+    /** The commands its WASM issues, by their index. */
+    readonly commands: readonly ProgramCommand[];
     readonly added: readonly number[];
     readonly changed: readonly number[];
     /** For a kernel reading `up`: each parent column's boolean flag, stride and offset, the same in every archetype. */
@@ -50,8 +53,8 @@ export type KernelSetup = {
 export type ToWorker =
     /** From a lent worker's owner, first: the port every later message arrives on and every reply goes to. */
     | { readonly kind: "port"; readonly port: Endpoint }
-    /** The memory, its layout directory's header, and the byte offset of this worker's control words, its command ring's among them. */
-    | { readonly kind: "memory"; readonly memory: WebAssembly.Memory; readonly header: number; readonly control: number }
+    /** The memory, its layout directory's header, the byte offset of this worker's control words, its command ring's among them, and that of the block its WASM kernels append commands to. */
+    | { readonly kind: "memory"; readonly memory: WebAssembly.Memory; readonly header: number; readonly control: number; readonly commands: number }
     /** Wait on this worker's task ring in shared memory until asked to leave. Offsets are bytes into the memory. */
     | { readonly kind: "window"; readonly control: number; readonly statuses: number; readonly payloads: number; readonly claims: number; readonly worker: number; readonly epoch: number }
     /** New components' schemas; none for a value that isn't data. */

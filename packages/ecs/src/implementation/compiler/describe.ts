@@ -150,7 +150,7 @@ const unprogrammable = ({ statements, refused }: KernelExplanation): string => {
     const inStatements = (body: readonly IrStatement[]): string | null => {
         for (const statement of body) {
             switch (statement.kind) {
-                case "spawn": case "begin": case "value": case "component": return "it issues commands, which WASM and the GPU don't";
+                case "spawn": return "it spawns entities, which WASM and the GPU don't";
                 case "set": case "store": { const found = inExpression(statement.value); if (found !== null) return found; break; }
                 case "if": { const found = inExpression(statement.test) ?? inStatements(resolve(statement.consequent)) ?? inStatements(resolve(statement.alternate)); if (found !== null) return found; break; }
                 case "block": case "loop": { const found = inStatements(resolve(statement.body)); if (found !== null) return found; break; }
@@ -161,6 +161,8 @@ const unprogrammable = ({ statements, refused }: KernelExplanation): string => {
     };
     if (refused?.kind === "lacking") return "it writes an optional component where no test shows the entity has it, which fails the system, as WASM can't: test it against undefined first";
     if (refused?.kind === "interleaved") return "it has optional components and runs in an index's order, which interleaves rows with and without them, where a JS kernel is faster";
+    if (refused?.kind === "uniform") return "all it does is issue one command for every row, which its JS kernel issues for all of them at once";
+    if (refused?.kind === "valued") return "a command gives a component a value that isn't a number, or may be missing, or gives more than one: WASM issues despawns, removes, and adds giving at most one number";
     const shown = inStatements(statements);
     if (shown !== null) return shown;
     switch (refused?.kind) {

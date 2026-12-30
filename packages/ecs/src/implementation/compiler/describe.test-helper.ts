@@ -114,6 +114,17 @@ export const interleaved = System.create({ components: { with: [aim], optional: 
     row[aim] = row[bonus] ?? 1;
 });
 
+export const commanding = System.create({ components: { with: [score] } }, (row, { commands }) => {
+    if (row[score] < 0) commands.remove(row.entity, bonus);
+});
+export const spawning = System.create({ components: { with: [score] } }, (row, { commands }) => {
+    if (row[score] < 0) commands.spawn([bonus])({ [bonus]: 1 });
+});
+export const uniform = System.create({ components: { with: [score] } }, (row, { commands }) => { commands.remove(row.entity, bonus); });
+export const valued = System.create({ components: { with: [score] } }, (row, { commands }) => {
+    if (row[score] < 0) commands.add(row.entity, [aim, bonus], { [aim]: row[score], [bonus]: 2 });
+});
+
 export const unguarded = System.create({ components: { with: [target, aim] }, lookup: { other: { with: [score] } } }, (row, { lookup }) => {
     const found = lookup.other(row[target]);
     // @ts-expect-error a target may be gone

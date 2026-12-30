@@ -79,7 +79,7 @@ describe("a module's systems described", () => {
         const system = described("automatic");
         expect(source.slice(system.start, system.end)).toMatch(/^System\.create\(\{ components: \{ with: \[velocity, position\] \} \}[\s\S]*\}\)$/);
         expect(source.split("\n")[system.line - 1]?.slice(system.column - 1)).toMatch(/^System\.create\(/);
-        expect([...systems.keys()]).toEqual(["automatic", "asserted", "shaded", "spawn", "observe", "named", "optional", "unflagged", "draw", "filtered", "looked", "summed", "inputs", "hypotenuse", "passed", "passedInput", "lacking", "interleaved", "unguarded", null]);
+        expect([...systems.keys()]).toEqual(["automatic", "asserted", "shaded", "spawn", "observe", "named", "optional", "unflagged", "draw", "filtered", "looked", "summed", "inputs", "hypotenuse", "passed", "passedInput", "lacking", "interleaved", "commanding", "spawning", "uniform", "valued", "unguarded", null]);
     });
 
     it("gives an automatic kernel's JS, its WASM in f32 lanes at storage precision, and the shader it would be as a GPU kernel", () => {
@@ -141,6 +141,13 @@ describe("a module's systems described", () => {
     it("says why a kernel with optional components has no WASM", () => {
         expect(reasonOf(described("lacking").wasm)).toBe("it writes an optional component where no test shows the entity has it, which fails the system, as WASM can't: test it against undefined first");
         expect(reasonOf(described("interleaved").wasm)).toBe("it has optional components and runs in an index's order, which interleaves rows with and without them, where a JS kernel is faster");
+    });
+
+    it("gives WASM to a body issuing commands it can, and says why another has none", () => {
+        expect(described("commanding").wasm.kind).toBe("compiled");
+        expect(reasonOf(described("uniform").wasm)).toBe("all it does is issue one command for every row, which its JS kernel issues for all of them at once");
+        expect(reasonOf(described("valued").wasm)).toBe("a command gives a component a value that isn't a number, or may be missing, or gives more than one: WASM issues despawns, removes, and adds giving at most one number");
+        expect(reasonOf(described("spawning").wasm)).toBe("it spawns entities, which WASM and the GPU don't");
     });
 
     it("says why kernels with change filters, lookups and reductions can't be GPU kernels, from the GPU compile's own failures", () => {

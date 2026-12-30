@@ -135,6 +135,7 @@ const countUses = (statements: readonly Statement[], sets: Map<number, number>, 
             case "block": case "loop": countUses(statement.body, sets, reads); break;
             case "branchIf": read(statement.test); break;
             case "find": read(statement.entity); break;
+            case "command": read(statement.entity); if (statement.value !== null) read(statement.value); break;
             case "lookupStore": read(statement.value); break;
             case "probe": statement.values.forEach(read); break;
             case "listRow": read(statement.index); break;
@@ -173,6 +174,7 @@ const foldStatements = (statements: readonly Statement[], inherited: Constants, 
             case "block": case "loop": result.push({ ...statement, body: nested(statement.body) }); break;
             case "branchIf": result.push({ ...statement, test: fold(statement.test) }); break;
             case "find": result.push({ ...statement, entity: fold(statement.entity) }); break;
+            case "command": result.push({ ...statement, entity: fold(statement.entity), value: statement.value && fold(statement.value) }); break;
             case "lookupStore": result.push({ ...statement, value: fold(statement.value) }); break;
             case "probe": result.push({ ...statement, values: statement.values.map(fold) }); break;
             case "listRow": result.push({ ...statement, index: fold(statement.index) }); break;
@@ -240,6 +242,7 @@ const renameStatements = (statements: readonly Statement[], renamed: ReadonlyMap
         case "block": case "loop": return { ...statement, body: renameStatements(statement.body, renamed) };
         case "branchIf": return { ...statement, test: rename(statement.test) };
         case "find": return { ...statement, entity: rename(statement.entity) };
+        case "command": return { ...statement, entity: rename(statement.entity), value: statement.value && rename(statement.value) };
         case "lookupStore": return { ...statement, value: rename(statement.value) };
         case "probe": return { ...statement, values: statement.values.map(rename) };
         case "listRow": return { ...statement, index: rename(statement.index) };

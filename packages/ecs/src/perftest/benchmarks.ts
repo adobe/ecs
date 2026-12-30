@@ -28,6 +28,7 @@ import { numberArrayBenchmarks } from "./number-arrays.js";
 import { structReplace, valueBenchmarks } from "./values.js";
 import { filterBenchmarks } from "./filters.js";
 import { optionalBenchmarks } from "./optional.js";
+import { commandingBenchmarks } from "./commanding.js";
 import { sharedBenchmarks } from "./shared.js";
 import { createWorld } from "../implementation/index.js";
 import { workers } from "../interface/resources/workers.js";
@@ -814,6 +815,7 @@ export const benchmarks: readonly Benchmark[] = [
     structReplace("main", 0),
     ...filterBenchmarks,
     ...optionalBenchmarks,
+    ...commandingBenchmarks([main, pooled]),
     ...sharedBenchmarks,
     ...invariantBenchmarks,
     ...splitBenchmarks,

@@ -179,3 +179,33 @@ export const objectValues = (count: number): Promise<readonly unknown[]> => usin
         await readEach(world, spawned, name), await readEach(world, spawned, maybe), await readEach(world, spawned, tally),
     ];
 });
+
+/** Commands a kernel's WASM issues, more a task than its block holds, some naming the row before's entity, so their order shows. */
+const conditional = System.create({
+    kernel: true,
+    components: { with: [index, target] },
+}, (row, { commands }, input: { readonly shift: number }) => {
+    const i = row[index];
+    commands.add(row.entity, weight, i);
+    if (i % 2 === 0) commands.add(row[target], weight, i + input.shift);
+    if (i % 3 === 0) commands.remove(row.entity, weight);
+    if (i % 5 === 0) commands.add(row.entity, doomed);
+    if (i % 97 === 0) commands.despawn(row[target]);
+});
+const link = System.create({}, ({ commands }, input: { readonly count: number }) => {
+    let last = Entity.none;
+    for (let i = 0; i < input.count; i++) last = commands.spawn([index, target])({ [index]: i, [target]: last });
+});
+
+/** Every row left, its weight and whether it's doomed, once two runs' commands applied, and how many tasks ran on workers. */
+export const conditionalState = async (count: number, wasm: boolean): Promise<{ readonly rows: readonly string[]; readonly tasks: number }> => {
+    const counting = countingWorkers();
+    return using(createWorld({ [workers]: count }, { minimumChunk: 256, wasm, pool: counting.platform }), async world => {
+        await world.run(link, { count: 20_000 });
+        await world.run(conditional, { shift: 1 });
+        await world.run(conditional, { shift: 2 });
+        const rows = await select(world, Query.create({ with: [index] }), { order: { [index]: true } });
+        const [weights, marks] = [await readEach(world, rows, weight), await readEach(world, rows, doomed)];
+        return { rows: (await readEach(world, rows, index)).map((i, k) => `${i} ${weights[k]} ${marks[k]}`), tasks: counting.posted("run") };
+    });
+};

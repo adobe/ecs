@@ -13,7 +13,7 @@ import { runWindow } from './worker-window.js';
 import { beginCommand, createRingWriter, encoderOf, endSegment, noExtent, objectStart, putComponent, putStart, putValue, startSegment, type Encoder, type Extent } from './command-ring.js';
 import { addCommand } from './buffer.js';
 import { forEachPassingRange, type Filter } from './ranges.js';
-import { indexParameterCount, instantiateWasm, scalarValues, type WasmRun } from './wasm-runtime.js';
+import { commandStride, commandTaker, indexParameterCount, instantiateWasm, scalarValues, type IssueCommands, type WasmRun } from './wasm-runtime.js';
 import { createIndexReader, createIndexSource, sourceFromParameters, type IndexReader } from './index-readers.js';
 import { coveringBuffer, pageBytes, pagesWord } from './memory.js';
 import { endpointChannel, scopeChannel } from './port.js';
@@ -289,6 +289,9 @@ const bind = (loaded: LoadedKernel, archetypeId: number, archetype: ArchetypeVie
     return { views: archetype, columns, filters, addresses };
 };
 
+/** The address of the block this worker's WASM kernels append commands to. */
+let commandBlock = 0;
+
 /** What a kernel runs over in an archetype, kept until the archetype's record moves on. */
 const boundOf = (loaded: LoadedKernel, archetypeId: number): Bound => {
     const archetype = requiredArchetype(archetypeId);
@@ -365,7 +368,8 @@ const run = (message: RunMessage): void => {
     if (wasm !== null && loaded.setup.wasm !== null && loaded.setup.optional.every(id => boundOf(loaded, message.archetype).views.storages.has(id))) {
         wasm(message.start, message.end, message.tick, message.lastRun, ...addresses, ...message.lookups, ...message.indexes,
             ...scalarValues(loaded.setup.wasm.scalars, message.resources, message.args, message.shared),
-            ...message.partials < 0 ? [] : [message.partials]);
+            ...message.partials < 0 ? [] : [message.partials],
+            ...loaded.setup.commands.length === 0 ? [] : [commandBlock]);
         return;
     }
     const partials = message.partials < 0 ? noPartials : new Float64Array(memoryBuffer, message.partials);
@@ -381,11 +385,24 @@ const run = (message: RunMessage): void => {
         loaded.kernel(columns, start, end, message.resources, loaded.lookups, loaded.setup.keys, message.args, commands, message.tick, partials, 0, undefined, undefined, undefined, undefined, message.shared));
 };
 
+/** Writes the commands a kernel's WASM appended into this worker's segment. */
+const issuerOf = (keys: readonly number[]): IssueCommands => ({ kind, keys: named, given }, block, from, to) => {
+    for (let k = from; k < to; k++) {
+        beginCommand(writer, kind, block[k * commandStride]);
+        for (let i = 0; i < named.length; i++) {
+            const id = keys[named[i]];
+            if (kind !== addCommand) putComponent(writer, id);
+            else if (i === given) putValue(writer, id, encoderFor(id), block[k * commandStride + 1]);
+            else putStart(writer, id);
+        }
+    }
+};
+
 const load = async (setups: readonly KernelSetup[]): Promise<void> => {
     const shared = required(memory, "memory");
     const loaded = await Promise.all(setups.map(async setup => {
         const module: KernelModule = await import(/* @vite-ignore */ setup.url);
-        const wasm = setup.wasm === null ? null : await instantiateWasm(setup.wasm.module, shared, setup.wasm.imports);
+        const wasm = setup.wasm === null ? null : await instantiateWasm(setup.wasm.module, shared, setup.wasm.imports, commandTaker(shared.buffer, commandBlock, setup.commands, issuerOf(setup.keys)));
         return { module, wasm };
     }));
     // A kernel loaded again binds its columns again, since they may differ, such as muted ones now stamped.
@@ -491,6 +508,7 @@ const handle = async (message: ToWorker): Promise<void> => {
         words = new Uint32Array(memoryBuffer);
         memoryViews = viewsOf(memoryBuffer, 0, memoryBuffer.byteLength);
         control = new Int32Array(memoryBuffer, message.control, controlWords);
+        commandBlock = message.commands;
         return;
     }
     if (message.kind === "window") {

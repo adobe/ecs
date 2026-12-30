@@ -113,7 +113,7 @@ type Layout = { readonly strides: readonly number[]; readonly offsets: readonly 
 
 /** A reference interpreter for `Program`, indexing columns by the layout as the WASM generator does. */
 const interpret = (program: Program, columns: readonly (Float64Array | Uint32Array)[], booleans: readonly boolean[], layout: Layout, start: number, end: number, resources: readonly unknown[], args: unknown,
-    lookups: readonly ((entity: number) => readonly unknown[] | null)[], partials: Float64Array, shared: readonly unknown[] = []): void => {
+    lookups: readonly ((entity: number) => readonly unknown[] | null)[], partials: Float64Array, calls: unknown[][] = [], shared: readonly unknown[] = []): void => {
     const accumulators = program.reductions ?? [];
     /** Accumulators carry from row to row, from their partials and back. */
     const carried = accumulators.map((_, k) => partials[k] ?? NaN);
@@ -226,6 +226,14 @@ const interpret = (program: Program, columns: readonly (Float64Array | Uint32Arr
                     return normal;
                 }
                 case "arrayStore": throw new Error("arrays of numbers are interpreted by their own tests");
+                case "command": {
+                    const issued = program.commands?.[statement.command];
+                    if (issued === undefined) throw new Error(`no command ${statement.command}`);
+                    const { kind, keys, given } = issued;
+                    const command = [kind, Number(evaluate(statement.entity))] as const;
+                    calls.push([...command], ...keys.map((key, k) => kind === 3 ? [...command, key] : [...command, key, k === given && statement.value !== null ? evaluate(statement.value) : undefined]));
+                    return normal;
+                }
                 case "stamp": {
                     const column = columns[statement.column];
                     const chunks = columns[statement.chunks];
@@ -325,7 +333,9 @@ const run = (description: Compiled, rows: number, fields: Fields, options: Optio
     expect(description.program !== null).toBe(options.program ?? true);
     if (description.program !== null && options.comparing !== false) {
         const interpreted = build();
-        interpret(description.program, interpreted, booleans, layout, start, end, options.resources ?? [], options.args, options.lookups ?? [], interpretedPartials);
+        const interpretedCalls: unknown[][] = [];
+        interpret(description.program, interpreted, booleans, layout, start, end, options.resources ?? [], options.args, options.lookups ?? [], interpretedPartials, interpretedCalls);
+        expect(interpretedCalls).toEqual(calls);
         expect([...interpretedPartials]).toEqual([...partials]);
         // Bit-identical, including NaN and -0.
         expect(interpreted.map(column => [...column].map(value => Object.is(value, -0) ? "-0" : String(value))))

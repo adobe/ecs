@@ -14,7 +14,7 @@ import type { Pool, TaskResult } from './pool.js';
 import { maximumScalars, type KernelSetup } from './protocol.js';
 import type { Segment } from './command-ring.js';
 import { beginRun, countRows, createCost, startsWorkers, timedRows, workersWorth, type Cost } from './costs.js';
-import { createBuffer, createKernelCommands, emptyBuffer, stage, type CommandBuffer } from './buffer.js';
+import { createBuffer, createIssuer, createKernelCommands, emptyBuffer, stage, type CommandBuffer } from './buffer.js';
 import { createBatch, positionalSpawner, type SpawnBatch } from './staging.js';
 import { createBlock, indexOf, locate, endBlock, entityArchetype, entityRow, reserveFrom } from './entities.js';
 import { forEachPassingRange, type Filter } from './ranges.js';
@@ -387,6 +387,9 @@ export const createRunner = (state: State, leaf: Leaf, since = 0): Runner => {
     };
     const commands = createCommands(state, holder);
     const kernelCommands = createKernelCommands(holder, kernel?.setup.keys ?? [], kernel?.setup.starts ?? [], spawners);
+    kernel?.issueThrough(createIssuer(holder, kernel.setup.keys, kernel.setup.starts));
+    /** Whether its kernel issues commands, which a worker's message tasks return and its ring tasks can't. */
+    const commanding = kernel?.description.program?.commands !== undefined;
     // A kernel's reductions fold in its partials, so only a body that runs as written gets reducer functions. Render
     // bodies, GPU kernels and observer systems issue no commands.
     const ownInput = inputFor(leaf);
@@ -721,7 +724,7 @@ export const createRunner = (state: State, leaf: Leaf, since = 0): Runner => {
         const { scalars } = bound.wasm;
         const ups = rows === null ? 0 : bound.description.upColumns?.length ?? 0;
         const call = wasmArguments;
-        call.length = 4 + addresses.length + lookups.length + indexParameters.length + (rows === null ? 0 : 3 + ups) + scalars.length + (partials < 0 ? 0 : 1);
+        call.length = 4 + addresses.length + lookups.length + indexParameters.length + (rows === null ? 0 : 3 + ups) + scalars.length + (partials < 0 ? 0 : 1) + (bound.commandBlock === null ? 0 : 1);
         call[0] = start;
         call[1] = end;
         call[2] = tick;
@@ -739,7 +742,8 @@ export const createRunner = (state: State, leaf: Leaf, since = 0): Runner => {
         }
         const shared = bound.sharedOf(archetype);
         for (let k = 0; k < scalars.length; k++) call[at++] = scalarValue(scalars[k], values, args, shared);
-        if (partials >= 0) call[at] = partials;
+        if (partials >= 0) call[at++] = partials;
+        if (bound.commandBlock !== null) call[at] = bound.commandBlock.byteOffset;
         Reflect.apply(compiled.run, undefined, call);
     };
 
@@ -889,7 +893,7 @@ export const createRunner = (state: State, leaf: Leaf, since = 0): Runner => {
         const pass = since < 0 ? up.wholePass(up.levels(matches)) : up.filtered(matches, addedIds, changedIds, since);
         if (pass === null) return null;
         const { next, clear } = pass;
-        const splits = kernel !== null && kernel.wasm !== null && kernel.compiled() !== null && partialCount === 0
+        const splits = kernel !== null && kernel.wasm !== null && kernel.compiled() !== null && partialCount === 0 && !commanding
             && kernel.lookupParameters().length + indexParameters.length + 3 + (kernel.description.upColumns?.length ?? 0) + kernel.wasm.scalars.length <= maximumScalars;
         const parallel = workers !== null && splits;
         // Depths of one archetype add up to one measure of its rows.
@@ -949,7 +953,7 @@ export const createRunner = (state: State, leaf: Leaf, since = 0): Runner => {
 
     /** WASM kernels with few enough scalars dispatch through shared memory. */
     const isFast = (bound: BoundKernel | null): boolean =>
-        bound !== null && bound.wasm !== null && bound.compiled() !== null
+        bound !== null && !commanding && bound.wasm !== null && bound.compiled() !== null
         && bound.lookupParameters().length + indexParameters.length + bound.wasm.scalars.length + (partialCount > 0 ? 2 : 0) <= maximumScalars;
     /** Rows below which an archetype runs on the main thread. Shared-memory dispatch is cheap enough that half the size pays off. */
     const minimumFor = (workers: Workers): number => isFast(kernel) ? workers.minimumChunk / 2 : workers.minimumChunk;
@@ -1538,6 +1542,7 @@ export const createRunner = (state: State, leaf: Leaf, since = 0): Runner => {
             // An `up` kernel is passed only the rows that pass its filters.
             added: up === null ? addedIds : [],
             changed: up === null ? changedIds : [],
+            commands: kernel.description.program?.commands ?? [],
             reduces: partialCount > 0,
             wasm: compiled === null || kernel.wasm === null ? null : { module: compiled.module, scalars: kernel.wasm.scalars, imports: kernel.wasm.imports },
         };

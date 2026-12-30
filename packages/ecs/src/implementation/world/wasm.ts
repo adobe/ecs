@@ -9,7 +9,7 @@ import { withoutIntrinsics } from './intrinsics.js';
 import { entityWords } from './entities.js';
 
 import {
-    indexParameterCount, importsOf, instantiateWasm, noSharedValues, scalarOfExpression, scalarValue, scalarValues,
+    commandBlockBytes, commandBytes, indexParameterCount, importsOf, instantiateWasm, noSharedValues, scalarOfExpression, scalarValue, scalarValues, takeCommands,
     type ArrayItems, type Type, type WasmColumn, type WasmIndexLookup, type WasmKernel, type WasmKeyValue, type WasmLookup, type WasmProbe, type WasmRun, type WasmScalar,
 } from './wasm-runtime.js';
 
@@ -235,6 +235,7 @@ const readsArrays = (statements: readonly Statement[]): boolean => {
             case "block": case "loop": case "intrinsic": return readsArrays(statement.body);
             case "branchIf": return reads(statement.test);
             case "find": return reads(statement.entity);
+            case "command": return reads(statement.entity) || (statement.value !== null && reads(statement.value));
             case "lookupStore": return reads(statement.value);
             case "probe": return statement.values.some(reads);
             case "listRow": return reads(statement.index);
@@ -918,6 +919,9 @@ export const generateWasmOrReason = (
     /** i32 locals set on entry: the run's tick as stored, and `lastRun`'s threshold (`newerThreshold`). */
     let tickLocal = 0;
     let newerLocal = 0;
+    /** For a body issuing commands: the parameter holding its block's address, and the i32 local counting the bytes it has appended there. */
+    let commandsParameter = 0;
+    let commandsLocal = 0;
     const code: number[] = [];
     const extraLocals: number[] = [];
     /**
@@ -1040,6 +1044,7 @@ export const generateWasmOrReason = (
                 case "block": case "loop": columnsUsed(statement.body, used); break;
                 case "branchIf": read(statement.test); break;
                 case "find": read(statement.entity); break;
+                case "command": read(statement.entity); if (statement.value !== null) read(statement.value); break;
                 case "lookupStore": read(statement.value); break;
                 case "probe": statement.values.forEach(read); break;
                 case "listRow": read(statement.index); break;
@@ -1338,6 +1343,13 @@ export const generateWasmOrReason = (
 
     const emitCall = (functionName: string): void => {
         code.push(op.call, ...unsigned(importOf(functionName)));
+    };
+    /** Gives the commands appended since it last did to its caller's own path. */
+    const emitTakeCommands = (): void => {
+        // Every import takes two f64s.
+        code.push(op.localGet, ...unsigned(commandsLocal), op.f64ConvertI32U, op.f64Const, ...float64(0));
+        emitCall(takeCommands);
+        code.push(op.drop);
     };
 
     /**
@@ -3027,6 +3039,26 @@ export const generateWasmOrReason = (
             case "next": code.push(op.br, ...unsigned(labels.length - 1 - labels.lastIndexOf("next"))); return;
             case "find": return emitFind(current.handle, current.lookup, current.entity);
             case "lookupStore": return emitLookupStore(current.handle, current.read, current.path, current.value);
+            // Appends the entity, any value and the command's index to the block its caller gives, handing it back when it's full.
+            case "command": {
+                const at = (): number[] => [op.localGet, ...unsigned(commandsParameter), op.localGet, ...unsigned(commandsLocal), op.i32Add];
+                code.push(...at());
+                emit(current.entity);
+                code.push(op.f64Store, 3, 0);
+                if (current.value !== null) {
+                    // A boolean component takes `true` or `false`, which an f64 doesn't tell from a number.
+                    if (typeOf(current.value) !== "number") throw unsupported("it gives a command a value that may be a boolean");
+                    code.push(...at());
+                    emit(current.value);
+                    code.push(op.f64Store, 3, 8);
+                }
+                code.push(...at(), op.i32Const, ...signed(current.command), op.i32Store, 2, 16);
+                code.push(op.localGet, ...unsigned(commandsLocal), op.i32Const, ...signed(commandBytes), op.i32Add, op.localTee, ...unsigned(commandsLocal));
+                code.push(op.i32Const, ...signed(commandBlockBytes), op.i32Eq, op.if, 0x40);
+                emitTakeCommands();
+                code.push(op.i32Const, 0, op.localSet, ...unsigned(commandsLocal), op.end);
+                return;
+            }
             case "lookupStamp": return emitLookupStamp(current.handle, current.read);
             case "probe": return emitProbe(current.list, current.first, current.probe, current.values);
             case "listRow": return emitListRow(current.row, current.list, current.index);
@@ -4574,6 +4606,7 @@ export const generateWasmOrReason = (
                     case "store": countExpression(statement.value); break;
                     case "branchIf": countExpression(statement.test); break;
                     case "find": countExpression(statement.entity); break;
+                    case "command": countExpression(statement.entity); if (statement.value !== null) countExpression(statement.value); break;
                     case "lookupStore": countExpression(statement.value); break;
                     case "if": countExpression(statement.test); countStatements(statement.consequent); countStatements(statement.alternate); break;
                     case "block": case "loop": countStatements(statement.body); break;
@@ -4852,6 +4885,7 @@ export const generateWasmOrReason = (
                 case "block": case "loop": hoist(current.body); break;
                 case "branchIf": visit(current.test); break;
                 case "find": visit(current.entity); break;
+                case "command": visit(current.entity); if (current.value !== null) visit(current.value); break;
                 case "lookupStore": visit(current.value); break;
                 case "probe": current.values.forEach(visit); break;
                 case "listRow": visit(current.index); break;
@@ -5250,8 +5284,10 @@ export const generateWasmOrReason = (
             rowsLocals.length = 0;
             // With reductions, the partials' address follows the scalars.
             const partialsParameter = parameterCount + scalarCount;
-            localBase = partialsParameter + (accumulators.length > 0 ? 1 : 0);
+            commandsParameter = partialsParameter + (accumulators.length > 0 ? 1 : 0);
+            localBase = commandsParameter + (program.commands === undefined ? 0 : 1);
             rowLocal = scratch(i32Type);
+            if (program.commands !== undefined) commandsLocal = scratch(i32Type);
             code.push(op.localGet, 0, op.localSet, ...unsigned(rowLocal));
             // The run's tick, as stored: its low 32 bits.
             if (filters > 0 || watching || indexParameters > 0 || columns.some(column => column.component < 0 && column.view === "u32") || lookups.some(lookup => (lookup.written?.length ?? 0) > 0)) {
@@ -5435,6 +5471,11 @@ export const generateWasmOrReason = (
             });
             // Each value the same for every row that f32 arithmetic reads, converted once a call, before the rows.
             code.splice(f32ScalarsAt, 0, ...[...f32Scalars.values()].flatMap(({ parameter, local: own }) => [op.localGet, ...unsigned(parameter), op.f32DemoteF64, op.localSet, ...unsigned(own)]));
+            if (program.commands !== undefined) {
+                code.push(op.localGet, ...unsigned(commandsLocal), op.if, 0x40);
+                emitTakeCommands();
+                code.push(op.end);
+            }
             // The function's end.
             code.push(op.end);
         };
@@ -5444,7 +5485,7 @@ export const generateWasmOrReason = (
         // Within a row, f64 lanes would split a component's leaves across vectors, so filtered kernels at the body's
         // precision run one row at a time.
         // An array of numbers' elements are addressed per row, by its record, so its loops run one row at a time.
-        let mode: Mode = !simdEnabled || accumulators.length > 0 || upMode || readsArrays(program.body) ? "scalar" : "rows";
+        let mode: Mode = !simdEnabled || accumulators.length > 0 || upMode || program.commands !== undefined || readsArrays(program.body) ? "scalar" : "rows";
         // A SIMD mode throws `notVectorizable` for a program it can't run, and the next is tried.
         // Whole elements across rows, where the plan covers the body, outrun interleaved rows, which outrun fusing within rows.
         // Filtered rows run across rows under the mask of those passing, or fuse within each row.
@@ -5486,6 +5527,7 @@ export const generateWasmOrReason = (
             if (upMode) parameterNames.push("rows", "parents", "found", ...upColumns.map((_, k) => `u${k}`));
             for (const scalar of scalars) parameterNames.push(identifierOf(scalar.source === "args" ? ["input", ...scalar.path].join("_") : [`${scalar.source === "shared" ? "shared" : "r"}${scalar.index}`, ...scalar.path].join("_")));
             if (accumulators.length > 0) parameterNames.push("partials");
+            if (program.commands !== undefined) parameterNames.push("commands");
             const localNames = [
                 ...parameterNames,
                 ...Array.from({ length: program.locals }, (_, k) => identifierOf(program.names?.[k] ?? `t_${k}`)),
@@ -5496,7 +5538,7 @@ export const generateWasmOrReason = (
             // Subsections have a section's form: function names (1), then local names (2).
             return section(0, [...name("name"), ...section(1, vector(functions)), ...section(2, vector(locals))]);
         };
-        const parameterTypes = [i32Type, i32Type, f64Type, f64Type, ...columns.map(() => i32Type), ...new Array<number>(3 * filters).fill(i32Type), ...new Array<number>(lookupParameters).fill(f64Type), ...new Array<number>(indexParameters).fill(f64Type), ...new Array<number>(upParameters).fill(i32Type), ...scalars.map(() => f64Type), ...accumulators.length > 0 ? [i32Type] : []];
+        const parameterTypes = [i32Type, i32Type, f64Type, f64Type, ...columns.map(() => i32Type), ...new Array<number>(3 * filters).fill(i32Type), ...new Array<number>(lookupParameters).fill(f64Type), ...new Array<number>(indexParameters).fill(f64Type), ...new Array<number>(upParameters).fill(i32Type), ...scalars.map(() => f64Type), ...accumulators.length > 0 ? [i32Type] : [], ...program.commands === undefined ? [] : [i32Type]];
         const localTypesList = Array.from({ length: program.locals }, (_, k) => wideLocals[k] ? i64Type : integerLocal(k) === null && !booleanLocals[k] ? f64Type : i32Type);
         // Locals in order: program locals, then extras in creation order; the row index was the first extra.
         const declared = [...localTypesList.map(type => [1, type]), ...extraLocals.map(type => [1, type])];

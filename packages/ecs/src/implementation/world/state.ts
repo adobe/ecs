@@ -191,6 +191,8 @@ export type State = {
     readonly observedCounts: number[];
     /** Workers' kernel indexes, by kernel module url, so they're bounded by code. */
     readonly kernelIndexes: Map<string, number>;
+    /** The block kernels' WASM appends commands to on the world's thread, allocated once one issues any. */
+    commandBlock: Float64Array | null;
     /**
      * Components some registered system filters on with `added` or `changed`, a sync system's index follows, or a GPU
      * system holds copies of; only they keep ticks.
@@ -405,6 +407,7 @@ export const createState = (shared?: boolean, wasm = true, simd = true, gpu = fa
         observed: new Set(),
         observedCounts: [],
         kernelIndexes: new Map(),
+        commandBlock: null,
         referencesWritten: [],
         journal: createJournal(),
         ticked: new Set(),

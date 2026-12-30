@@ -7,7 +7,7 @@ import type { LookupSetup, Source , KernelSetup } from './protocol.js';
 import { createArrayLookup } from './rows.js';
 import type { Since } from './index-lookups.js';
 import { commandIdOf, idOf, type Key, type State } from './state.js';
-import { instantiateWasm, itemsOf, type Type, type WasmColumn, type WasmKernel, type WasmLookup, type WasmRun, type WasmScalar } from './wasm-runtime.js';
+import { commandBlockBytes, commandTaker, instantiateWasm, itemsOf, type IssueCommands, type Type, type WasmColumn, type WasmKernel, type WasmLookup, type WasmRun, type WasmScalar } from './wasm-runtime.js';
 import type { WasmArray } from './wasm.js';
 import type { TypedArrays } from '../../interface/schema/schema.js';
 import { createDirectory, lookupParameters, type Directory } from './directories.js';
@@ -15,7 +15,7 @@ import type { ScalarKind, WgslKernel } from './wgsl.js';
 import { declarationOf } from '../../interface/registry/index.js';
 import { integerRangeAt } from '../../interface/registry/schemas.js';
 import { labelOf } from '../../interface/registry/index.js';
-import { absentColumn, emptyViews } from './arrays.js';
+import { absentColumn, allocateArray, emptyViews } from './arrays.js';
 import type { WorldIndex } from './indexes.js';
 import { kernelIndexesOf, refreshSource, writeIndexParameters, type KernelIndex } from './kernel-indexes.js';
 import { structLeafOf } from './struct-arrays.js';
@@ -74,6 +74,10 @@ export type BoundKernel = {
     /** Records that workers hold no load, as a new pool's don't. */
     readonly unloadedOnWorkers: () => void;
     readonly kernel: () => Kernel;
+    /** Says how the commands its WASM appends on the world's thread are issued. */
+    readonly issueThrough: (issue: IssueCommands) => void;
+    /** The block its WASM appends the commands it issues to on the world's thread, null for one issuing none. */
+    readonly commandBlock: Float64Array | null;
     /** The WASM version, when the kernel has a program and the world shares its memory; replaced by each load. */
     wasm: WasmKernel | null;
     /** The compiled module and the main thread's instance, once loaded. */
@@ -401,7 +405,14 @@ export const bindKernel = (state: State, leaf: Leaf, description: KernelDescript
     let loadedFor: string | null = null;
     let workersFor: string | null = null;
     let compiled: { readonly module: WebAssembly.Module; readonly run: WasmRun } | null = null;
+    /** How the commands its WASM appends are issued, which its runner sets before it loads. */
+    const issued: { issue: IssueCommands | null } = { issue: null };
+    const programCommands = description.program?.commands ?? [];
+    const commandBlock = useWasm && programCommands.length > 0 ? state.commandBlock ??= allocateArray(state.memory, Float64Array, commandBlockBytes / 8) : null;
+    const take = commandBlock === null ? null : commandTaker(commandBlock.buffer, commandBlock.byteOffset, programCommands, (command, block, from, to) => issued.issue?.(command, block, from, to));
     const bound: BoundKernel = {
+        commandBlock,
+        issueThrough: issue => { issued.issue = issue; },
         description,
         index,
         directories,
@@ -447,7 +458,7 @@ export const bindKernel = (state: State, leaf: Leaf, description: KernelDescript
             if (bound.wasm === null) return;
             try {
                 const wasmModule = await WebAssembly.compile(bound.wasm.bytes);
-                compiled = { module: wasmModule, run: await instantiateWasm(wasmModule, state.memory.memory, bound.wasm.imports) };
+                compiled = { module: wasmModule, run: await instantiateWasm(wasmModule, state.memory.memory, bound.wasm.imports, take) };
             }
             catch (error) {
                 // A content security policy without 'wasm-unsafe-eval' forbids compiling; the JS kernel runs instead.

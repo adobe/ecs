@@ -2,6 +2,7 @@
 import { viewsOf, type Layout, type Views } from '../../interface/registry/layout.js';
 import type { KernelCommands } from './kernel.js';
 import type { Positional, SpawnBatch } from './staging.js';
+import { commandStride, type IssueCommands } from './wasm-runtime.js';
 
 export const spawnCommand = 0;
 export const despawnCommand = 1;
@@ -250,6 +251,33 @@ export const runReadFrom = (buffer: CommandBuffer, command: number, source: Floa
 
 export const endOf = (buffer: CommandBuffer, command: number): number =>
     command + 1 < buffer.count ? buffer.starts[command + 1] : buffer.named;
+
+/**
+ * Issues the commands a kernel's WASM appended: `ids` maps its key indexes to component ids, and `starts` to what each
+ * starts at. `target.buffer` may be replaced between calls.
+ */
+export const createIssuer = (target: { readonly buffer: CommandBuffer }, ids: readonly number[], starts: readonly unknown[]): IssueCommands => ({ kind, keys, given }, block, from, to) => {
+    const buffer = target.buffer;
+    const width = keys.length;
+    while (buffer.count + to - from > buffer.kinds.length) growCommands(buffer);
+    while (buffer.named + (to - from) * width > buffer.ids.length) growIds(buffer);
+    const { kinds, shapes, entities, starts: firsts, ids: named, values } = buffer;
+    let command = buffer.count;
+    let at = buffer.named;
+    for (let k = from; k < to; k++, command++) {
+        kinds[command] = kind;
+        shapes[command] = -1;
+        entities[command] = block[k * commandStride];
+        firsts[command] = at;
+        for (let i = 0; i < width; i++, at++) {
+            named[at] = ids[keys[i]];
+            values[at] = i === given ? block[k * commandStride + 1] : kind === addCommand ? starts[keys[i]] : undefined;
+        }
+    }
+    buffer.count = command;
+    buffer.named = at;
+    if (kind === addCommand) buffer.valued = at;
+};
 
 /**
  * Commands for a kernel, writing straight into a buffer: `ids` maps the kernel's key indexes to component ids, and

@@ -1,5 +1,5 @@
 // © 2026 Adobe. MIT License. See /LICENSE for details.
-import type { Path, Program } from '../world/kernel.js';
+import type { Path, Program, ProgramCommand } from '../world/kernel.js';
 import type { Expression, Missing, Statement } from './ir.js';
 import { hasElement } from './elements.js';
 import { neverMissing, type Known } from './missing.js';
@@ -31,10 +31,11 @@ const holdsGuard = (handle: number, read: number): number => -2 - handle * 1024 
 /**
  * Why a body has no program, where its statements alone don't show it: it reads a lookup's result or `up` untested, it
  * tests whether a value is missing where nothing tells, it writes an optional component no test shows is there, its
- * rows run in an index's order, interleaving archetypes with its optional components and without, or it reads into
- * `local`, a plain value held whole.
+ * rows run in an index's order, interleaving archetypes with its optional components and without, all it does
+ * is issue one command, the same for every row, a command gives what isn't one number that's always there, or it reads
+ * into `local`, a plain value held whole.
  */
-export type Refusal = { readonly kind: "unguarded" } | { readonly kind: "lacking" } | { readonly kind: "interleaved" } | { readonly kind: "untold" } | { readonly kind: "whole"; readonly local: number };
+export type Refusal = { readonly kind: "unguarded" } | { readonly kind: "lacking" } | { readonly kind: "interleaved" } | { readonly kind: "uniform" } | { readonly kind: "valued" } | { readonly kind: "untold" } | { readonly kind: "whole"; readonly local: number };
 
 /**
  * Derives a `Program` from the lowered body, or null if it uses what WASM kernels don't support. Locals are renumbered
@@ -341,11 +342,20 @@ export const toProgram = (statements: readonly Statement[], nameOf?: (local: num
         }
     };
     let intrinsics = 0;
+    const commands: ProgramCommand[] = [];
     const exits = (body: readonly Statement[]): boolean => body[body.length - 1]?.kind === "next";
     const block = (body: readonly Statement[], labels: readonly number[], outer: Guards): Program.Statement[] | undefined => {
         let guards = outer;
         const result: Program.Statement[] = [];
-        for (const item of body) {
+        for (let at = 0; at < body.length; at++) {
+            const item = body[at];
+            if (item.kind === "begin") {
+                const issued = command(item, body, at + 1, guards);
+                if (issued === undefined) return undefined;
+                result.push(issued.command);
+                at += issued.components;
+                continue;
+            }
             const converted = statement(item, labels, guards);
             if (converted === undefined) return undefined;
             result.push(...converted);
@@ -356,6 +366,37 @@ export const toProgram = (statements: readonly Statement[], nameOf?: (local: num
             }
         }
         return result;
+    };
+    /**
+     * A command and how many statements after it name its components. An add gives at most one of them a number, which
+     * is never missing: a missing one, its component's start, isn't told from NaN.
+     */
+    const command = (begin: Extract<Statement, { kind: "begin" }>, body: readonly Statement[], from: number, guards: Guards): { readonly command: Program.Statement; readonly components: number } | undefined => {
+        const entity = expression(begin.entity, guards, false);
+        const keys: number[] = [];
+        let given = -1;
+        let value: Program.Expression | null = null;
+        for (let at = from; at < body.length; at++) {
+            const item = body[at];
+            if (item.kind !== "component" && item.kind !== "value") break;
+            if (item.kind === "value" && !isUndefined(item.value)) {
+                if (given >= 0 || !neverMissing(item.value, "undefined", known)) {
+                    refuse({ kind: "valued" });
+                    return undefined;
+                }
+                const number = expression(item.value, guards, false);
+                if (number === undefined) {
+                    refuse({ kind: "valued" });
+                    return undefined;
+                }
+                given = keys.length;
+                value = number;
+            }
+            keys.push(item.key);
+        }
+        if (entity === undefined) return undefined;
+        commands.push({ kind: begin.command, keys, given });
+        return { command: { kind: "command", command: commands.length - 1, entity, value }, components: keys.length };
     };
     const depth = (label: number, labels: readonly number[]): number => labels.length - 1 - labels.lastIndexOf(label);
     const statement = (node: Statement, labels: readonly number[], guards: Guards): Program.Statement[] | undefined => {
@@ -443,6 +484,7 @@ export const toProgram = (statements: readonly Statement[], nameOf?: (local: num
     if (body === undefined) return null;
     const counted = { ...intrinsics === 0 ? {} : { intrinsics }, ...accumulators.length === 0 ? {} : { reductions: accumulators.map(localIndex) } };
     if (listed) Object.assign(counted, { up: true });
+    if (commands.length > 0) Object.assign(counted, { commands });
     if (nameOf === undefined) return simplifyProgram({ locals: locals.size, handles: handles.size, ...counted, body });
     const names: string[] = [];
     for (const [original, dense] of locals) names[dense] = nameOf(original);

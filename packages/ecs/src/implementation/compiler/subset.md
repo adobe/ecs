@@ -113,6 +113,9 @@ call        = Math-function | helper | lookup | command | reducer
   build can't read, such as one computed when its module runs, fails the build at the command. `add` and `remove` take a name as one key when its definition is `Symbol(...)`, as a
   list when it's a list, and otherwise fail the build with the reason; a name from a package external to the build,
   which the build can't read, is one key, and registration rejects a list there. The spawner is called where it's made.
+  WASM issues `despawn`, `remove`, and an `add` that gives at most one of its components a number, which is always
+  there, the others their starts, in the order the JS kernel would. A body that spawns, or gives a command anything
+  else, runs as a JS kernel, as does one that only issues one command for every row.
 
 ## GPU kernels
 

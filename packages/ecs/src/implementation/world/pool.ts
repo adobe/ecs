@@ -5,6 +5,7 @@ import type { Memory } from './memory.js';
 import { maximumPieces, startRanges } from './claims.js';
 import { controlWords, splitCount, done, epoch, lineWords, posted, ringBase, ringCapacity, ringCursor, ringNeeded, ringSize, signal, statusWords, taskFields, taskWords, timedTask, type ToWorker, type WorkerError } from './protocol.js';
 import type { MergeTag, Segment } from './command-ring.js';
+import { commandBlockBytes } from './wasm-runtime.js';
 import type { WorkerPort } from './worker-platform.js';
 
 type Task = Extract<ToWorker, { task: number }>;
@@ -128,6 +129,8 @@ export const createPool = (ports: readonly WorkerPort[], arena: Memory): Pool =>
         const bytes = initialRingBytes;
         return { offset: arena.allocate(bytes), bytes };
     });
+    /** Each worker's block of commands its WASM kernels append, which it empties into its ring. */
+    const commandBlocks: Block[] = Array.from({ length: size }, () => ({ offset: arena.allocate(commandBlockBytes), bytes: commandBlockBytes }));
     const placeRing = (worker: number): void => {
         const base = worker * controlWords;
         Atomics.store(control, base + ringBase, rings[worker].offset);
@@ -177,7 +180,7 @@ export const createPool = (ports: readonly WorkerPort[], arena: Memory): Pool =>
             pending.settle(message.kind === "done" ? { commands: emptyBuffer, segment } : { commands: emptyBuffer, segment, error: errorOf(message.error) });
         });
         port.onDeath(error => kill(slot, error));
-        port.post({ kind: "memory", memory, header: arena.header.byteOffset, control: control.byteOffset + worker * controlWords * 4 });
+        port.post({ kind: "memory", memory, header: arena.header.byteOffset, control: control.byteOffset + worker * controlWords * 4, commands: commandBlocks[worker].offset });
         return slot;
     });
     /** What a worker's failed ring task threw, whose message may arrive after the failure shows. */
@@ -361,7 +364,7 @@ export const createPool = (ports: readonly WorkerPort[], arena: Memory): Pool =>
             await Promise.all(slots.map(slot => slot.port.terminate()));
             if (!released) return;
             for (const { offset, bytes } of lines) arena.free(offset, bytes);
-            for (const { offset, bytes } of rings) arena.free(offset, bytes);
+            for (const { offset, bytes } of [...rings, ...commandBlocks]) arena.free(offset, bytes);
             freeArray(arena, payloads);
         },
     };

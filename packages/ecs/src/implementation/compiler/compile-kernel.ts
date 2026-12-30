@@ -121,7 +121,7 @@ export type KernelExplanation = {
     readonly statements: readonly Statement[];
     readonly program: Program | null;
     /** What its statements hold that WASM and the GPU can't run, where they alone don't show it; `name` is the local's. */
-    readonly refused: { readonly kind: "unguarded" | "untold" | "lacking" | "interleaved" } | { readonly kind: "whole"; readonly name: string } | null;
+    readonly refused: { readonly kind: "unguarded" | "untold" | "lacking" | "interleaved" | "uniform" | "valued" } | { readonly kind: "whole"; readonly name: string } | null;
     /** Each column by its identity: `entity`, `field <key> <path>`, or `changed`, `chunks`, `blocks` or `present` and its key. */
     readonly columns: readonly string[];
     readonly upColumns: readonly string[];
@@ -227,14 +227,14 @@ export const compileKernel = (declaration: ObjectExpression, body: Node, module:
     };
     // An index's order interleaves the archetypes, a call to each few rows, which JS makes faster than WASM.
     const interleaved = up === null && ordered && unit.optionalColumns.size > 0;
-    let refused: Refusal | null = interleaved ? { kind: "interleaved" } : null as Refusal | null;
-    const program = interleaved ? null : toProgram(statements, target === "gpu" ? local => localName(unit, local) : undefined, accumulators, unit.up, listed, optionalReads, refusal => { refused ??= refusal; }, presences);
+    let refused: Refusal | null = interleaved ? { kind: "interleaved" } : uniform !== null ? { kind: "uniform" } : null as Refusal | null;
+    const program = interleaved || uniform !== null ? null : toProgram(statements, target === "gpu" ? local => localName(unit, local) : undefined, accumulators, unit.up, listed, optionalReads, refusal => { refused ??= refusal; }, presences);
     if (target === "gpu") {
         if (lookups.length > 0) fail(declaration, "a GPU kernel can't use lookups yet");
         if (filtered) fail(declaration, "a GPU kernel can't use change filters yet");
         if (reduced.length > 0) fail(declaration, "a GPU kernel can't use reductions yet");
         if (program === null && refused?.kind === "untold") fail(body, "a GPU kernel can't tell whether this body's values are missing where it tests that: test or give a fallback, with ??, where each is read, rather than after a local or a branch kept it");
-        if (program === null) fail(body, "a GPU kernel can't issue commands or use values that aren't numbers or booleans");
+        if (program === null || program.commands !== undefined) fail(body, "a GPU kernel can't issue commands or use values that aren't numbers or booleans");
         else if (loops(program.body)) fail(body, "a GPU kernel can't use lookups yet");
     }
     // Chunk, block and presence columns aren't read at a row's element.

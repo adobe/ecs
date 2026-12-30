@@ -223,6 +223,8 @@ export namespace Program {
          */
         | { readonly kind: "lookupStore"; readonly handle: number; readonly read: number; readonly path: Path; readonly value: Expression }
         | { readonly kind: "lookupStamp"; readonly handle: number; readonly read: number }
+        /** Issues command `command`, an index into `Program.commands`, for `entity`, with the number an add gives, or null. */
+        | { readonly kind: "command"; readonly command: number; readonly entity: Expression; readonly value: Expression | null }
         /** Ends the current row. */
         | { readonly kind: "next" }
         /** Looks `entity` up through lookup `lookup` (an index into `KernelDescription.lookups`), into `handle`. */
@@ -242,6 +244,12 @@ export namespace Program {
 }
 
 /**
+ * A command a body issues: a despawn (1), or an add (2) or remove (3) of the components `keys`, indexes into the
+ * kernel's own. An add gives each its start, but the one `given` indexes in `keys`, -1 for none, which takes a number.
+ */
+export type ProgramCommand = { readonly kind: 1 | 2 | 3; readonly keys: readonly number[]; readonly given: number };
+
+/**
  * Scalar locals, lookup handles, and the row body, in the order JS evaluates it. `names` are the locals' JS names,
  * for readable generated code; GPU kernels carry them, and their intrinsic regions.
  */
@@ -253,6 +261,8 @@ export type Program = {
     readonly names?: readonly string[];
     /** Every intrinsic region's id is below it; absent when there are none. */
     readonly intrinsics?: number;
+    /** Each command its body issues, by index. */
+    readonly commands?: readonly ProgramCommand[];
     /**
      * Accumulator locals, in `KernelDescription.reductions` order: each starts a call at its partial and ends it
      * there, and the body folds values into it.

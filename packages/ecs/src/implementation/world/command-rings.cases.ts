@@ -45,4 +45,15 @@ export const commandRingsCases = (load: () => Promise<typeof Fixture>) => descri
         ]);
         for (const count of [1, 2, 7]) expect(await fixture.objectValues(count)).toEqual(alone);
     });
+
+    it("hold what a kernel's WASM issues, in its rows' order, past what a block of them holds", async () => {
+        const fixture = await load();
+        const alone = await fixture.conditionalState(0, false);
+        expect(await fixture.conditionalState(0, true)).toEqual(alone);
+        for (const count of [1, 3, 7]) {
+            const pooled = await fixture.conditionalState(count, true);
+            expect(pooled.rows).toEqual(alone.rows);
+            expect(pooled.tasks).toBeGreaterThan(0);
+        }
+    });
 });
