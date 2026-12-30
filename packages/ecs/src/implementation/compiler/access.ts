@@ -6,6 +6,7 @@ import type { Key } from './key.js';
 import { arrayIdentity, local, number, type ArraySource, type Expression } from './ir.js';
 import { mathConstants, mathFunctions } from './math.js';
 import { scalar } from './scalar.js';
+import { shapeOf } from './shapes.js';
 import { proven, type Scope } from './scope.js';
 import { resolveExport } from './link.js';
 import { resolvedValue } from './module-value.js';
@@ -42,6 +43,21 @@ const provenIndex = (scope: Scope, array: ArraySource, index: Expression): boole
     if (index.kind === "binary" && index.operator === "+" && index.left.kind === "local" && index.right.kind === "number"
         && Number.isInteger(index.right.value) && index.right.value >= 0) return proven(scope, index.left.local, identity, index.right.value);
     return false;
+};
+
+/** How many elements a tuple indexed at runtime has at most, each a test. */
+const maximumTuple = 16;
+
+/** A component's or local's tuple of numbers indexed at runtime: a choice of its elements, `undefined` past them; null for any other value. */
+const elementOfTuple = (value: Extract<Value, { readonly kind: "component" | "snapshot" }>, index: Expression, node: Node, scope: Scope): Value | null => {
+    // Each element's test reads it, so it's one a local holds.
+    if (index.kind !== "local" && index.kind !== "number") return null;
+    const shape = shapeOf(scope.unit, value);
+    if (shape.kind !== "tuple" || shape.items.length > maximumTuple || shape.items.some(item => item.kind !== "leaf")) return null;
+    return scalarValue(shape.items.reduceRight<Expression>((alternate, _, k) => ({
+        kind: "conditional", test: { kind: "binary", operator: "===", left: index, right: number(k) },
+        consequent: scalar(access(value, { kind: "static", name: k }, node, scope, false), node, scope), alternate,
+    }), { kind: "nullish", value: "undefined" }));
 };
 
 const mathConstant = (name: string): Expression => {
@@ -82,6 +98,9 @@ export const access = (value: Value, key: Key, node: Node, scope: Scope, optiona
             if (name === "up" && scope.unit.up !== null) return { kind: "found", lookup: signature.lookups.length, expression: local(scope.unit.up) };
             return fail(node, "the context holds the declared resources, lookup, reduce and up, and commands");
         case "resources": {
+            const constant = key.kind === "binding" ? scope.unit.constants.get(key.name) : undefined;
+            if (typeof constant === "number") return scalarValue(number(constant));
+            if (typeof constant === "boolean") return scalarValue({ kind: "boolean", value: constant });
             const index = key.kind === "binding" ? signature.resources.indexOf(key.name) : -1;
             if (key.kind !== "binding" || index < 0) return fail(node, `${key.kind === "binding" ? key.name : "resources"} is not in resources read`);
             scope.unit.used.resources.add(key.name);
@@ -110,9 +129,8 @@ export const access = (value: Value, key: Key, node: Node, scope: Scope, optiona
             if (lookup === undefined || key.kind !== "binding" || index < 0) return fail(node, up === null ? "a lookup result is indexed by a component in that lookup's read, or by changed with changed declared" : "up is indexed by a component in up.read");
             if (up !== null) {
                 // Read straight from the parent's columns, at the parent's row.
-                if (optional) return fail(node, "up is read only where it isn't null: test up === null first");
                 scope.unit.used.up.add(key.name);
-                return { kind: "component", component: key.name, path: [], up: true };
+                return { kind: "component", component: key.name, path: [], up: true, ...optional ? { optional } : {} };
             }
             else {
                 const used = scope.unit.used.lookups;
@@ -166,6 +184,10 @@ export const access = (value: Value, key: Key, node: Node, scope: Scope, optiona
         }
         case "component":
         case "snapshot":
+            if (name === undefined && key.kind === "value") {
+                const chosen = elementOfTuple(value, scalar(key.value, node, scope), node, scope);
+                if (chosen !== null) return chosen;
+            }
             return name === undefined
                 ? fail(node, "component values are indexed by literal elements or field names")
                 : { ...value, path: [...value.path, name] };

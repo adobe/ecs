@@ -199,6 +199,8 @@ const internKey = (value: unknown): unknown => typeof value === "object" && valu
 
 /** A value's structure as text, a plain object's keys sorted, so equal structures give equal text. */
 const canonical = (value: unknown): string => JSON.stringify(value, (_, inner: unknown) => {
+    // JSON writes these as null, which is another value.
+    if (typeof inner === "number" && !Number.isFinite(inner)) return { "\u0000number": String(inner) };
     if (typeof inner !== "object" || inner === null || Array.isArray(inner)) return inner;
     const sorted: { [key: string]: unknown } = {};
     for (const key of Object.keys(inner).sort()) sorted[key] = Reflect.get(inner, key);

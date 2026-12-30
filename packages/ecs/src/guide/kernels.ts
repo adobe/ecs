@@ -31,7 +31,7 @@ const slow = System.create({ kernel: false, components: { with: [velocity] } }, 
 });
 
 // Writes the typed array in place, at the cell each row's x reaches.
-const mark = System.create({ kernel: true, components: { with: [position] } }, (row, { resources }) => {
+const mark = System.create({ kernel: "wasm", components: { with: [position] } }, (row, { resources }) => {
     resources[trail][Math.trunc(row[position][0])] = 1;
 });
 

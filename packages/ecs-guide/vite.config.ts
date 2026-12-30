@@ -14,6 +14,6 @@ export default defineConfig({
     worker: { plugins: () => [Compiler.plugin(), ...plugins()] },
     // The workers' dependencies, which the page's scan doesn't reach, are optimized before the first page asks too: a
     // dependency found late reloads the page.
-    optimizeDeps: { entries: ["index.html", "**/*.ts", "!**/*.test.ts", "!**/*.test-helper.ts"] },
+    optimizeDeps: { entries: ["index.html", "**/*.ts", "!**/*.test.ts", "!test/**"] },
     build: { outDir: fileURLToPath(new URL("dist", import.meta.url)), emptyOutDir: true },
 });

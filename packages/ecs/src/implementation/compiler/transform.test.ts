@@ -6,11 +6,13 @@ import { dirname, resolve } from 'node:path';
 import { describe, expect, test } from 'vitest';
 import { parseAst } from 'vite';
 import { blockShift, chunkShift, type KernelDescription, type KernelModule, type Program } from '../world/kernel.js';
+import { withoutWasm } from './describe.js';
 import { transformKernels } from './transform.js';
 import { createLinker, type LinkHost } from './link.js';
 import { nodeCopies, ownCopy } from './paths.js';
 import { locateThroughMap } from './source-map.js';
 import { estreeOf } from './estree.js';
+import type { Schema } from '../../interface/schema/schema.js';
 import { Mat4x4, Quat, Vec3 } from '../../interface/math/index.js';
 import { generateWgsl } from '../world/wgsl.js';
 import { identityOf } from '../world/reductions.js';
@@ -57,7 +59,10 @@ const host = (files: { readonly [file: string]: string }, reduced: Reductions = 
 });
 
 const transform = (source: string, files: { readonly [file: string]: string } = {}, reduced: Reductions = reductions, automatic = true) => transformKernels(`${header}${source}`, "/test.js", parse,
-    async specifier => specifier === "ecs" ? ownCopy : null, index => JSON.stringify(`kernel:${index}`), createLinker(host(files, reduced), parse), automatic);
+    async specifier => specifier === "ecs" ? ownCopy : null, index => JSON.stringify(`kernel:${index}`), createLinker(host(files, reduced), parse), automatic, undefined, undefined, undefined, withoutWasm);
+
+/** A module's import statements, which evaluating it in a function leaves out. */
+const importStatements = /\bimport [^;"]* from "[^"]*";/g;
 
 type Compiled = KernelDescription & KernelModule;
 
@@ -68,7 +73,7 @@ type Compiled = KernelDescription & KernelModule;
 const compile = async (source: string, files: { readonly [file: string]: string } = {}, imported: { readonly [name: string]: unknown } = {}, reduced: Reductions = reductions): Promise<Compiled> => {
     const result = await transform(source, files, reduced);
     if (result === null || "failure" in result) throw new Error(result === null ? "no kernel" : result.failure.message);
-    const module = result.code.split("\n").filter(line => !line.startsWith("import ")).join("\n");
+    const module = result.code.replace(importStatements, "");
     const evaluate = new Function("System", "Query", "attachKernel$", "Archetype", ...Object.keys(imported), `${module}\nreturn kernel;`);
     const description: KernelDescription = evaluate({ create: (declaration: unknown, body: unknown) => ({ declaration, body }) }, { create: (declaration: unknown) => declaration }, (_: unknown, attached: unknown) => attached, { create: (list: unknown) => list }, ...Object.values(imported));
     const index = Number(description.url.slice("kernel:".length));
@@ -91,6 +96,8 @@ type Options = {
     readonly booleans?: readonly string[];
     /** Whether the kernel has a `program`; when it does, the program must give the same results as the JS. */
     readonly program?: boolean;
+    /** False where the input lacks a value the program reads, which registration gives no WASM. */
+    readonly comparing?: boolean;
     /** The rows to run, `[start, end)`; all rows by default. */
     readonly range?: readonly [number, number];
     readonly interleaved?: { readonly [component: string]: { readonly stride: number; readonly offsets: { readonly [path: string]: number } } };
@@ -107,7 +114,7 @@ type Layout = { readonly strides: readonly number[]; readonly offsets: readonly 
 
 /** A reference interpreter for `Program`, indexing columns by the layout as the WASM generator does. */
 const interpret = (program: Program, columns: readonly (Float64Array | Uint32Array)[], booleans: readonly boolean[], layout: Layout, start: number, end: number, resources: readonly unknown[], args: unknown,
-    lookups: readonly ((entity: number) => readonly unknown[] | null)[], partials: Float64Array, shared: readonly unknown[] = []): void => {
+    lookups: readonly ((entity: number) => readonly unknown[] | null)[], partials: Float64Array, calls: unknown[][] = [], shared: readonly unknown[] = []): void => {
     const accumulators = program.reductions ?? [];
     /** Accumulators carry from row to row, from their partials and back. */
     const carried = accumulators.map((_, k) => partials[k] ?? NaN);
@@ -196,7 +203,7 @@ const interpret = (program: Program, columns: readonly (Float64Array | Uint32Arr
                     return typeof result === "number" ? result : NaN;
                 }
                 case "lane": return evaluate(node.value);
-                case "upFound": case "upLeaf": throw new Error("programs reading up aren't interpreted here");
+                case "upFound": case "upLeaf": case "present": throw new Error("programs run over a list of rows aren't interpreted here");
                 case "listLength": case "listChanged": case "rowLeaf": case "rowEntity": throw new Error("lookups through indexes aren't interpreted here");
             }
         };
@@ -220,6 +227,14 @@ const interpret = (program: Program, columns: readonly (Float64Array | Uint32Arr
                     return normal;
                 }
                 case "arrayStore": throw new Error("arrays of numbers are interpreted by their own tests");
+                case "command": {
+                    const issued = program.commands?.[statement.command];
+                    if (issued === undefined) throw new Error(`no command ${statement.command}`);
+                    const { kind, keys, given } = issued;
+                    const command = [kind, Number(evaluate(statement.entity))] as const;
+                    calls.push([...command], ...keys.map((key, k) => kind === 3 ? [...command, key] : [...command, key, k === given && statement.value !== null ? evaluate(statement.value) : undefined]));
+                    return normal;
+                }
                 case "stamp": {
                     const column = columns[statement.column];
                     const chunks = columns[statement.chunks];
@@ -317,9 +332,11 @@ const run = (description: Compiled, rows: number, fields: Fields, options: Optio
     const interpretedPartials = Float64Array.from(partials);
     description.create(booleans, layout.strides, layout.offsets)(columns, start, end, options.resources ?? [], options.lookups ?? [], description.keys, options.args, commands, tick, partials, 0);
     expect(description.program !== null).toBe(options.program ?? true);
-    if (description.program !== null) {
+    if (description.program !== null && options.comparing !== false) {
         const interpreted = build();
-        interpret(description.program, interpreted, booleans, layout, start, end, options.resources ?? [], options.args, options.lookups ?? [], interpretedPartials);
+        const interpretedCalls: unknown[][] = [];
+        interpret(description.program, interpreted, booleans, layout, start, end, options.resources ?? [], options.args, options.lookups ?? [], interpretedPartials, interpretedCalls);
+        expect(interpretedCalls).toEqual(calls);
         expect([...interpretedPartials]).toEqual([...partials]);
         // Bit-identical, including NaN and -0.
         expect(interpreted.map(column => [...column].map(value => Object.is(value, -0) ? "-0" : String(value))))
@@ -388,6 +405,23 @@ describe("kernels by default", () => {
             .toBe("a GPU kernel can't have optional components: WGSL has no undefined to read where an archetype lacks one, and a GPU kernel can't fail its system for one row; list them in with, or use kernel: true to run it on the CPU");
         expect(await failure(`const kernel = System.create({ components: { with: [score] } }, row => { row[score] = row[mass]; });`))
             .toBe("mass isn't in components with, where or optional, so the system doesn't require it: add it there to use it");
+    });
+    test("requires kernel: \"wasm\" to have WASM, failing at the system with the reason, where kernel: true takes a JS kernel", async () => {
+        const system = (kernel: string, body: string) => `const kernel = System.create({ kernel: ${kernel}, components: { with: [mass, score] } }, ${body});`;
+        const spawning = "(row, { commands }) => { if (row[mass] > 1) commands.spawn([score])({ [score]: 1 }); }";
+        expect(await attached(system("true", spawning))).toBe(true);
+        const source = system('"wasm"', spawning);
+        const result = await transform(source);
+        expect(result !== null && "failure" in result ? result.failure : null).toEqual({
+            message: 'kernel: "wasm" requires WASM, and this system has none: it spawns entities, which WASM and the GPU don\'t', position: `${header}${source}`.indexOf("System.create"), frames: [],
+        });
+        expect(await attached(system('"wasm"', "row => { row[score] = row[mass] * 2; }"))).toBe(true);
+        expect(await attached(system('"wasm"', "row => { row[score] = row[mass] * 2; }"), false)).toBe(true);
+    });
+    test("fails, saying why, a kernel: \"wasm\" system that can't be a kernel", async () => {
+        expect(await failure(`const log = []; const kernel = System.create({ kernel: "wasm", components: { with: [mass] } }, row => { log.push(row[mass]); });`))
+            .toBe(await failure(`const log = []; const kernel = System.create({ kernel: true, components: { with: [mass] } }, row => { log.push(row[mass]); });`));
+        expect(await failure(`const make = () => System.create({ kernel: "wasm", components: { with: [score] } }, row => { row[score] = 1; });`)).toBe("kernel systems must be declared at module scope");
     });
     test("fails, saying why, a system with kernel: true that can't compile", async () => {
         expect(await attached(`const kernel = System.create({ kernel: true }, ({ resources }) => { void resources[delta]; });`))
@@ -624,6 +658,72 @@ describe("helpers", () => {
     });
 });
 
+describe("defaults and fallbacks", () => {
+    const body = (helpers: string, statements: string, components = "with: [mass, score]") =>
+        `${helpers}\nconst kernel = System.create({ kernel: true, components: { ${components} } }, (row, { resources, commands }, input) => { ${statements} });`;
+    const scored = async (helpers: string, statements: string, options: Options = {}) => {
+        const kernel = await compile(body(helpers, statements));
+        return run(kernel, 2, { mass: { "[]": [2, 5] } }, options).field("score");
+    };
+
+    test("a missing or undefined argument takes the default, null and any other value doesn't", async () => {
+        const by = "const by = (value, factor = 2) => value * factor;";
+        expect(await scored(by, "row[score] = by(row[mass]);")).toEqual([4, 10]);
+        expect(await scored(by, "row[score] = by(row[mass], undefined);")).toEqual([4, 10]);
+        expect(await scored(by, "row[score] = by(row[mass], 3);")).toEqual([6, 15]);
+        expect(await scored(by, "row[score] = by(row[mass], null);", { program: false })).toEqual([0, 0]);
+        expect(await scored(by, "row[score] = by(row[mass], input.factor);", { args: {}, comparing: false })).toEqual([4, 10]);
+        expect(await scored(by, "let factor = 1; if (row[mass] > 3) factor = undefined; row[score] = by(row[mass], factor);", { program: false })).toEqual([2, 10]);
+        // A helper that returns nothing gives undefined.
+        expect(await scored(`${by} const nothing = () => {};`, "row[score] = by(row[mass], nothing());")).toEqual([4, 10]);
+    });
+
+    test("a default reads the parameters before it, and its own module", async () => {
+        expect(await scored("const three = 3; const f = (a, b = a * three, { c, d = b + 1 } = { c: b }) => a + b * 10 + c * 100 + d * 1000;", "const three = 50; row[score] = f(row[mass]) + three;")).toEqual([2 + 60 + 600 + 7000 + 50, 5 + 150 + 1500 + 16000 + 50]);
+    });
+
+    test("patterns take defaults where their value has none", async () => {
+        expect(await scored("const f = ([a, b = 4, c = b] = [1], { x: { y = 9 } = {}, z = y } = {}) => a + b * 10 + c * 100 + y * 1000 + z;", "row[score] = f() + f([row[mass], 0], { x: { y: 1 }, z: 0 });")).toEqual([1 + 40 + 400 + 9000 + 9 + 2 + 1000, 1 + 40 + 400 + 9000 + 9 + 5 + 1000]);
+        expect(await scored("const pair = (a) => ({ a });", "const { a, b = a * 2 } = pair(row[mass]); row[score] = a + b;")).toEqual([6, 15]);
+    });
+
+    test("what a default or a fallback does runs only where it's taken", async () => {
+        const made = "const make = (commands) => commands.spawn([mass])({}); const pick = (commands, entity = make(commands)) => entity;";
+        const kernel = await compile(body(made, "row[score] = pick(commands, 1); if (row[mass] > 3) row[score] = pick(commands);"));
+        expect(run(kernel, 2, { mass: { "[]": [2, 5] } }, { program: false }).calls.filter(call => call.length === 2)).toEqual([["spawn", 999]]);
+        const choosing = await compile(body("const other = (value) => { if (value > 3) return [value, 1]; return [value, 2]; };", "const [a, b] = input.pair ?? other(row[mass]); row[score] = a * 10 + b;"));
+        expect(run(choosing, 2, { mass: { "[]": [2, 5] } }, { args: { pair: undefined }, comparing: false }).field("score")).toEqual([22, 51]);
+        expect(run(choosing, 2, { mass: { "[]": [2, 5] } }, { args: { pair: [7, 8] } }).field("score")).toEqual([78, 78]);
+    });
+
+    test("`??` keeps 0, NaN and false, and drops null and undefined", async () => {
+        expect(await scored("", "row[score] = (0 ?? 5) + (null ?? 1) * 10 + (undefined ?? 2) * 100;")).toEqual([210, 210]);
+        expect(await scored("", "row[score] = NaN ?? 5;")).toEqual([NaN, NaN]);
+        expect(await scored("", "row[score] = (false ?? true) ? 1 : 2;")).toEqual([2, 2]);
+        expect(await scored("", "const { x } = null ?? { x: row[mass] }; row[score] = x;")).toEqual([2, 5]);
+    });
+
+    test("a swap of lets holding optional components keeps which has a value", async () => {
+        const kernel = await compile(body("", "let a = row[mass]; let b = row[delta]; b = undefined; [a, b] = [b, a]; row[score] = (a ?? 100) + (b ?? 1000);", "with: [score], optional: [mass, delta]"));
+        expect(run(kernel, 1, { mass: { "[]": [3] }, delta: { "[]": [4] } }).field("score")).toEqual([103]);
+    });
+
+    test.each([
+        ["too few arguments", "const f = (a, b = 1) => a + b;", "row[score] = f();", "f needs 1 arguments"],
+        ["too few before a parameter without a default", "const f = (a = 1, b) => a + b;", "row[score] = f(1);", "f needs 2 arguments"],
+        ["a default reading a later parameter", "const b = 1; const f = (a = b, b = 2) => a + b;", "row[score] = f();", "this default reads b before it has its value"],
+        ["a default reading its own parameter", "const f = (a = a) => a;", "row[score] = f();", "this default reads a before it has its value"],
+        ["a default in an assignment's pattern", "", "let a = 1; [a = 2] = [row[mass]]; row[score] = a;", "an assignment's pattern has no default values in a kernel; declare its names with const or let"],
+        ["a rest parameter", "const f = (...a) => 1;", "row[score] = f(1);", "RestElement is not in the kernel subset"],
+        ["a fallback of another shape", "", "const v = (row[mass] > 1 ? undefined : 1) ?? [1, 2]; row[score] = v[0];", "a value and what it falls back to must have the same shape"],
+        ["=== of two structs", "const a = { x: 1 };", "row[score] = a === { x: 1 } ? 1 : 2;", "=== tells whether two tuples or structs are one object, not whether their values are equal: compare their fields"],
+        ["=== of two components' values whose fields it reads", "", "row[score] = row[position][0] + (row[position] === row[velocity] ? 1 : 2);", "=== tells whether two tuples or structs are one object, not whether their values are equal: compare their fields", "with: [position, velocity, score]"],
+        ["!== of a tuple and a component's value", "", "row[score] = [1, 2] !== row[mass] ? 1 : 2;", "!== tells whether two tuples or structs are one object, not whether their values are equal: compare their fields"],
+    ])("fail the build for %s", async (_, helpers, statements, message, components?: string) => {
+        expect(await failure(body(helpers, statements, components))).toBe(message);
+    });
+});
+
 describe("control flow", () => {
     test("return ends the row, also from inside a loop", async () => {
         const kernel = await compile(`const kernel = System.create({ kernel: true, components: { with: [mass, score] } }, (row) => {
@@ -672,7 +772,7 @@ describe("context", () => {
             row[score] = (targets(row[target])?.[mass] ?? 0) + d + input;
         });`);
         const found = (entity: number) => entity === 1 ? [3] : null;
-        expect(run(kernel, 2, { target: { "[]": [1, 2] } }, { lookups: [found], resources: [10], args: 100, program: false }).field("score")).toEqual([113, 110]);
+        expect(run(kernel, 2, { target: { "[]": [1, 2] } }, { lookups: [found], resources: [10], args: 100 }).field("score")).toEqual([113, 110]);
     });
 
     test("context groups reached through the context parameter", async () => {
@@ -681,7 +781,7 @@ describe("context", () => {
             row[score] = (context.lookup.targets(row[target])?.[mass] ?? 0) + resources[delta] + input;
         });`);
         const found = (entity: number) => entity === 1 ? [3] : null;
-        expect(run(kernel, 2, { target: { "[]": [1, 2] } }, { lookups: [found], resources: [10], args: 100, program: false }).field("score")).toEqual([113, 110]);
+        expect(run(kernel, 2, { target: { "[]": [1, 2] } }, { lookups: [found], resources: [10], args: 100 }).field("score")).toEqual([113, 110]);
     });
 
     test("boolean columns read as booleans", async () => {
@@ -1035,7 +1135,12 @@ describe("subset", () => {
             .toBe("a GPU kernel can't issue commands or use values that aren't numbers or booleans");
         expect(await failure(gpu("components: { with: [mass, score] }", "let s = 0; for (let i = 0; i < 3; i++) s += i; row[score] = s;"))).toBe("compiled");
         expect(await failure(`const kernel = System.create({ kernel: "cpu", components: { with: [score] } }, (row) => {});`))
-            .toBe(`kernel must be the literal true, false or "gpu"`);
+            .toBe(`kernel must be the literal true, false, "wasm" or "gpu"`);
+    });
+
+    test("a GPU kernel fails where it can't tell a value is missing", async () => {
+        const gpu = (statements: string) => failure(`const kernel = System.create({ kernel: "gpu", components: { with: [mass, score] } }, (row) => { ${statements} });`);
+        expect(await gpu("let v = 1; if (row[mass] > 1) v = undefined; row[score] = v ?? 2;")).toMatch(/^a GPU kernel can't tell whether this body's values are missing/);
     });
 
     test("GPU programs carry their locals' names", async () => {
@@ -1128,7 +1233,7 @@ describe("index lookups in main-thread systems", () => {
         const source = `const grid = "grid";\nconst system = System.create({ lookup: { ${lookup} } }, ${parameters} => { ${body} });`;
         const result = await transform(source);
         if (result !== null && "failure" in result) return { code: result.failure.message, calls: [] };
-        const module = (result?.code ?? `${header}${source}`).split("\n").filter(line => !line.startsWith("import ")).join("\n");
+        const module = (result?.code ?? `${header}${source}`).replace(importStatements, "");
         const calls: unknown[] = [];
         const prepare = (shape: unknown) => ({ find: (lookup: unknown, ...values: unknown[]) => { calls.push(["site", shape, Reflect.apply(String, undefined, [lookup]), values]); return { length: 0 }; } });
         const system = new Function("System", "prepareLookup$", `${module}\nreturn system;`)({ create: (declaration: unknown, run: unknown) => ({ declaration, run }) }, prepare);
@@ -1150,12 +1255,16 @@ describe("index lookups in main-thread systems", () => {
         expect(calls).toEqual([["site", [2], "near", [1, 2]]]);
     });
 
+    test("rewrite a call inside another's key, which runs first", async () => {
+        const { calls } = await looked("lookup.near([lookup.near(1).length, 2]);");
+        expect(calls).toEqual([["site", [0], "near", [1]], ["site", [2], "near", [0, 2]]]);
+    });
+
     test.each([
         ["a lookup by entity", "lookup.other(1);", "near: { index: grid }, other: { read: [] }"],
         ["a spread", "const key = [[1, 2]]; lookup.near(...key);", "near: { index: grid }"],
         ["a lookup kept", "const near = lookup.near; near([1, 2]);", "near: { index: grid }"],
         ["redeclared lookups", "{ const lookup = {}; } lookup.near([1, 2]);", "near: { index: grid }"],
-        ["a call inside another's key", "lookup.near(lookup.near(1).length);", "near: { index: grid }"],
     ])("leave %s as written", async (_, body, lookup) => {
         const { calls } = await looked(body, "({ lookup })", lookup);
         expect(calls.some(call => Array.isArray(call) && call[0] === "call")).toBe(true);
@@ -1168,7 +1277,7 @@ describe("commands in main-thread systems", () => {
         const source = `const system = System.create(${declaration}, ${parameters} => { ${body} });`;
         const result = await transform(source);
         if (result !== null && "failure" in result) return { code: result.failure.message, calls: [] };
-        const module = (result?.code ?? `${header}${source}`).split("\n").filter(line => !line.startsWith("import ")).join("\n");
+        const module = (result?.code ?? `${header}${source}`).replace(importStatements, "");
         const calls: unknown[] = [];
         const prepare = (keys: () => readonly unknown[]) => ({
             begin: (_: unknown, components: unknown) => (...values: unknown[]) => { calls.push(["prepared", components, keys(), values]); return 0; },
@@ -1460,7 +1569,10 @@ describe("imported lists", () => {
             `export const Alias = Unit;`,
             `export const Computed = [health].concat([armor]);`,
             `export let Changing = [health];`,
-            `export const Spread = [...Guard];`,
+            `export const Circular = [...Circular, armor];`,
+            `export const Current = { list: [armor] };\nexport const change = () => { Current.list = Guard; };`,
+            `export const Plain = { list: [armor] };`,
+            `export const Held = { [shield]: 1, hidden: [armor], [health]: 2, computed: Unit.slice(), list: [armor] };`,
         ].join("\n"),
         "/barrel.js": `export { Unit as Soldier } from "./archetypes.js";\nexport * from "./archetypes.js";\nexport * as Kinds from "./archetypes.js";\n`,
     };
@@ -1505,6 +1617,61 @@ describe("imported lists", () => {
         ]);
     });
 
+    test("follow lists that spread others of further modules, each key by the kernel's binding or else its place in the list", async () => {
+        const spreading = {
+            ...files,
+            "/event.js": `import { health } from "./components.js";\nexport const frame = "frame";\nexport const components = [frame, health];\n`,
+            "/blast.js": `import * as Event from "./event.js";\nimport { Guard } from "./archetypes.js";\nexport const power = "power";\nexport const components = [power, ...Event.components, ...Guard];\n`,
+        };
+        const source = commanding(`import * as Blast from "./blast.js";\nimport { health } from "./components.js";`, "commands.spawn(Blast.components)({ [health]: row[mass] }); commands.spawn([mass, ...Blast.components])({});");
+        const result = await transform(source, spreading);
+        expect(result !== null && "code" in result ? result.code : result?.failure.message)
+            .toContain("keys: [Blast.components[0], Blast.components[1], health, Blast.components[3], Blast.components[4], mass],");
+        // A helper's list, which the kernel's module doesn't name, imports its keys.
+        const helped = await transform(commanding(`import { burst } from "./burst.js";`, "burst(commands);"), {
+            ...spreading, "/burst.js": `import * as Blast from "./blast.js";\nexport const burst = commands => { commands.spawn(Blast.components)({}); };`,
+        });
+        expect(helped !== null && "code" in helped ? helped.code : helped?.failure.message).toMatch(/keys: \[power\$k\w+, frame\$k\w+, health\$k\w+, shield\$k\w+, armor\$k\w+\],/);
+    });
+
+    test("follow a list held by const objects: nested, spread, aliased, and through namespaces and re-exports", async () => {
+        const held = {
+            ...files,
+            "/held.js": [
+                `import { health, armor } from "./components.js";`, `import * as Archetypes from "./archetypes.js";`,
+                `const components = [health];`,
+                `const Base = { components: [armor], other: [armor], Guard: Archetypes.Guard };`,
+                `export const Moving = { ...Base, components, "quoted": [health, ...Base.components], Deep: { list: archetype$([armor]) } };`,
+                `export const Overridden = { components, ...Base };`,
+                `export const Alias = Moving.Deep;`,
+                `function archetype$(list) { return list; }`,
+            ].join("\n"),
+            "/held-barrel.js": `export * from "./held.js";\nexport * as Held from "./held.js";\n`,
+        };
+        const keysOf = async (list: string, before = ""): Promise<string> => {
+            const result = await transform(commanding(`import { health, armor } from "./components.js";\nimport { shield } from "./archetypes.js";\nimport { Moving, Overridden, Alias, Held } from "./held-barrel.js";\n${before}`, `commands.spawn(${list})({}); commands.remove(row.entity, [health, armor, shield]);`), held);
+            if (result === null || "failure" in result) return result?.failure.message ?? "none";
+            const keys = (/ keys: \[(.*?)\],/.exec(result.code)?.[1] ?? "").split(", ");
+            return (/ spawns: \[\[(.*?)\]/.exec(result.code)?.[1] ?? "").split(",").map(key => keys[Number(key)]).join(", ");
+        };
+        expect(await keysOf("Moving.components")).toBe("health");
+        expect(await keysOf("Moving.other")).toBe("armor");
+        expect(await keysOf("Moving.quoted")).toBe("health, armor");
+        expect(await keysOf("Moving.Guard")).toBe("shield, armor");
+        expect(await keysOf("Moving.Deep.list")).toBe("armor");
+        expect(await keysOf("Overridden.components")).toBe("armor");
+        expect(await keysOf("Alias.list")).toBe("armor");
+        expect(await keysOf("Held.Moving.Deep.list")).toBe("armor");
+        expect(await keysOf("Local.a.b", "const Local = { a: { b: [mass, ...Held.Moving.components] } };")).toBe("mass, health");
+        expect(await keysOf("List", "const Local = { a: Moving.quoted }; const List = Local.a;")).toBe("health, armor");
+    });
+
+    test("name a key by an object's field in declarations and bodies", async () => {
+        const kernel = await compile(`const Keys = { weight: mass, Out: { result: score } };
+const kernel = System.create({ kernel: true, components: { with: [Keys.weight, Keys.Out.result] } }, row => { row[Keys.Out.result] = row[Keys.weight] * 2; });`);
+        expect(run(kernel, 1, { mass: { "[]": [4] } }).field("score")).toEqual([8]);
+    });
+
     test("in a declaration, bind keys the list's module defines to the kernel's imports of them, under any name", async () => {
         const source = `import { shield, Guard } from "./archetypes.js";\nimport { armor as plate } from "./components.js";
 const kernel = System.create({ kernel: true, components: { with: [score, ...Guard] } }, (row) => { row[score] = row[shield] * 10 + row[plate]; });`;
@@ -1518,12 +1685,17 @@ const kernel = System.create({ kernel: true, components: { with: [score, ...Guar
     test.each([
         ["computed when its module runs", "commands.spawn(Computed)({});", "commands.spawn: Computed is computed when /archetypes.js runs, so the compiler can't read its components; declare it as an array literal, `as const`"],
         ["not a const", "commands.spawn(Changing)({});", "commands.spawn: Changing isn't a module-scope const, so the compiler can't read its components"],
-        ["holding a spread", "commands.spawn(Spread)({});", "commands.spawn: Spread names a key by something other than an identifier bound at the scope of /archetypes.js"],
+        ["spreading itself", "commands.spawn(Circular)({});", "commands.spawn: Circular refers to itself"],
+        ["a field its object doesn't have", "commands.spawn(Plain.missing)({});", "commands.spawn: Plain.missing names a field its object doesn't have"],
+        ["a field computed when its module runs", "commands.spawn(Held.computed)({});", "commands.spawn: Held.computed isn't a list the compiler can read"],
+        ["a field its object may compute", "commands.spawn(Held.hidden)({});", "commands.spawn: Held.hidden isn't a list the compiler can read: it reads a module namespace's members and the fields of a const object literal the module doesn't change"],
+        ["a field its module assigns", "commands.spawn(Current.list)({});", "commands.spawn: Current.list isn't a list the compiler can read: it reads a module namespace's members and the fields of a const object literal the module doesn't change"],
+        ["a field of what isn't an object literal", "commands.spawn(Computed.list)({});", "commands.spawn: Computed.list isn't a list the compiler can read: it reads a module namespace's members and the fields of a const object literal the module doesn't change"],
         ["not exported", "commands.spawn(Missing)({});", "commands.spawn: Missing isn't exported by /archetypes.js"],
         ["a namespace", "commands.spawn(Archetypes)({});", "commands.spawn: Archetypes is a module namespace, not a list of components"],
         ["a member of a namespace it doesn't export", "commands.remove(row.entity, Archetypes.Missing);", "commands.remove: Missing isn't exported by /archetypes.js"],
     ])("fail the build for a list %s", async (_, body, message) => {
-        expect(await failure(commanding(`import { Computed, Changing, Spread, Missing } from "./archetypes.js";\nimport * as Archetypes from "./archetypes.js";`, body), files)).toBe(message);
+        expect(await failure(commanding(`import { Computed, Changing, Circular, Current, Held, Plain, Missing } from "./archetypes.js";\nimport * as Archetypes from "./archetypes.js";`, body), files)).toBe(message);
     });
 
     test("take an imported name as one key when it resolves to a key, followed through namespaces and constants", async () => {
@@ -1910,5 +2082,76 @@ describe("inferred access", () => {
     test("a body given by name, read where it's bound", async () => {
         expect(await inferred(`const move = (row) => { row[position] = row[velocity]; };\n${system("components: { with: [position, velocity] }", "move")}`))
             .toContain("components: { read: [velocity], write: [position] }");
+    });
+});
+
+describe("values used whole, by the types their modules declare", () => {
+    const vector: Schema = { type: "array", items: { type: "number" }, minItems: 2, maxItems: 2 };
+    const scalar: Schema = { type: "number" };
+    const types: { [name: string]: Schema } = { position: vector, velocity: { type: "array", items: { type: "number" }, minItems: 3, maxItems: 3 }, mass: scalar, score: scalar, target: { type: "string" } };
+    const files = new Map([["/types.ts", types]]);
+    const typedLinker = () => createLinker({ ...host({}), schemas: file => ({ schemas: new Map(file === "/test.js" ? Object.entries(files.get("/types.ts") ?? {}) : []), files: ["/types.ts"] }) }, parse);
+    const typed = async (statements: string, components: string, linker = typedLinker()) => transformKernels(
+        `${header}const kernel = System.create({ kernel: true, components: { with: [${components}] } }, (row, { commands }) => { ${statements} });`, "/test.js", parse,
+        async specifier => specifier === "ecs" ? ownCopy : null, index => JSON.stringify(`kernel:${index}`), linker, true);
+    const outcome = async (statements: string, components: string): Promise<string> => {
+        const result = await typed(statements, components);
+        return result !== null && "failure" in result ? result.failure.message : "compiled";
+    };
+
+    test.each([
+        ["row[position] = row[velocity];", "position, velocity", "compiled"],
+        ["row[score] = row[position][2];", "position, score", "position has no [2] a kernel reads: index its fields, or a tuple by its literal elements"],
+        ["row[score] = row[position] * 2;", "position, score", "a tuple or struct is used here as a number or boolean: use its fields"],
+        ["row[velocity] = row[position];", "position, velocity", "the value has no [2], which what it's given to has"],
+        ["row[velocity] = [1, 2];", "velocity", "the value has no [2], which what it's given to has"],
+        ["row[score] = row[position] === row[velocity] ? 1 : 2;", "position, velocity, score", "=== tells whether two tuples or structs are one object, not whether their values are equal: compare their fields"],
+        ["row[score] = row[target].length;", "target, score", "it reads target, a string, which kernels don't read yet"],
+        ["row[score] = row[alive];", "alive, score", "compiled"],
+["row[delta] = row[alive];", "alive, delta", "compiled"],
+        ["const [x, y] = row[alive]; row[delta] = [x, y];", "alive, delta", "compiled"],
+        ["row[delta] = row[alive] * 2;", "alive, delta", "compiled"],
+    ])("%s", async (statements, components, message) => {
+        expect(await outcome(statements, components)).toBe(message);
+    });
+
+    test("a tuple indexed at runtime holds its index, however deep it nests", async () => {
+        const nested = (depth: number): string => depth === 0 ? "row[score]" : `row[position][row[velocity][${nested(depth - 1)}]]`;
+        const size = async (depth: number): Promise<number> => {
+            const result = await typed(`row[score] = ${nested(depth)};`, "position, velocity, score");
+            return result !== null && "code" in result ? (result.kernels[0]?.length ?? 0) + result.code.length : Infinity;
+        };
+        const [one, two, six] = [await size(1), await size(2), await size(6)];
+        expect(six - one).toBeLessThan((two - one) * 6);
+    });
+
+    test("are read again when a file the types of a component only a helper's module names were read from changes", async () => {
+        const spawning = { "/marks.js": `export const mark = "mark";\nexport const spot = "spot";\n`, "/helper.js": `import { mark } from "./marks.js";\nexport const give = (commands, entity, value) => { commands.add(entity, mark, value); };\n` };
+        let declared = vector;
+        const linker = createLinker({ ...host(spawning), schemas: file => ({ schemas: new Map(file === "/marks.js" ? [["mark", declared]] : file === "/test.js" ? Object.entries(types) : []), files: file === "/marks.js" ? ["/mark-types.ts"] : [] }) }, parse);
+        const kernelNow = async () => {
+            const result = await transformKernels(`import { give } from "./helper.js";\n${header}const kernel = System.create({ kernel: true, components: { with: [velocity] } }, (row, { commands }) => { give(commands, row.entity, row[velocity]); });`,
+                "/test.js", parse, async specifier => specifier === "ecs" ? ownCopy : null, index => JSON.stringify(`kernel:${index}`), linker, true);
+            expect(result?.dependencies).toContain("/mark-types.ts");
+            return result !== null && "code" in result ? /commands\.rows|value_\d+ = \[(.*?)\];/.exec(result.kernels[0] ?? "")?.[1]?.split(", ").length : result?.failure.message;
+        };
+        expect(await kernelNow()).toBe(2);
+        declared = { ...vector, minItems: 3, maxItems: 3 };
+        linker.forget("/mark-types.ts", false);
+        expect(await kernelNow()).toBe(3);
+    });
+
+    test("are read again when a file their types were read from changes, which the module then depends on", async () => {
+        const linker = typedLinker();
+        const compiledLeaves = async () => {
+            const result = await typed("row[position] = row[position];", "position", linker);
+            expect(result?.dependencies).toContain("/types.ts");
+            return result !== null && "code" in result ? / shapes: \[(.*?)\], resources/.exec(result.code)?.[1] : result?.failure.message;
+        };
+        expect(await compiledLeaves()).toBe("{ component: position, leaves: [[0],[1]] }");
+        files.set("/types.ts", { ...types, position: { type: "object", properties: { x: scalar }, required: ["x"] } });
+        linker.forget("/types.ts", false);
+        expect(await compiledLeaves()).toBe(`{ component: position, leaves: [["x"]] }`);
+        files.set("/types.ts", types);
     });
 });

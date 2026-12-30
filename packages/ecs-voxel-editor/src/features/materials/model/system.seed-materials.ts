@@ -3,11 +3,11 @@ import { Entity, System } from "@adobe/ecs";
 import { Material } from "./material/material.js";
 import { baseColor } from "./component.base-color.js";
 import { isPaint } from "./component.is-paint.js";
+import { materialOrder } from "./component.material-order.js";
 import { metallic } from "./component.metallic.js";
 import { name } from "./component.name.js";
 import { roughness } from "./component.roughness.js";
-import { standardMaterials } from "./system.seed-materials/constant.standard-materials.js";
-import { standardPaints } from "./system.seed-materials/constant.standard-paints.js";
+import { standardMaterials } from "./constant.standard-materials.js";
 
 import { selectedMaterial } from "./resource.selected-material.js";
 import { selectedPaint } from "./resource.selected-paint.js";
@@ -24,17 +24,19 @@ export const seedMaterials: System = System.create({
     for (let i = 0; i < all.length; i++) known.set(all.at(i)[name], all.at(i).entity);
     const spawn = commands.spawn(Material.components);
     const spawnPaint = commands.spawn([...Material.components, isPaint]);
-    const seed = (list: typeof standardMaterials, paint: boolean): Entity => {
-        let first = Entity.none;
-        for (const each of list) {
-            const values = { [name]: each.name, [baseColor]: each.baseColor, [metallic]: each.metallic, [roughness]: each.roughness };
-            const entity = known.get(each.name) ?? (paint ? spawnPaint({ ...values, [isPaint]: true }) : spawn(values));
-            if (first === Entity.none) first = entity;
+    let firstMaterial = Entity.none;
+    let firstPaint = Entity.none;
+    let order = all.length;
+    for (const each of standardMaterials) {
+        let entity = known.get(each.name);
+        if (entity === undefined) {
+            const values = { [name]: each.name, [baseColor]: each.baseColor, [metallic]: each.metallic, [roughness]: each.roughness, [materialOrder]: order++ };
+            entity = each.paint === true ? spawnPaint({ ...values, [isPaint]: true }) : spawn(values);
         }
-        return first;
-    };
-    const firstMaterial = seed(standardMaterials, false);
-    const firstPaint = seed(standardPaints, true);
+        if (each.paint === true) {
+            if (firstPaint === Entity.none) firstPaint = entity;
+        } else if (firstMaterial === Entity.none) firstMaterial = entity;
+    }
     if (resources[selectedMaterial] === Entity.none) resources[selectedMaterial] = firstMaterial;
     if (resources[selectedPaint] === Entity.none) resources[selectedPaint] = firstPaint;
 });

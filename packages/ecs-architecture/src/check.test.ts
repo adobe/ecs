@@ -1097,4 +1097,103 @@ describe('TypeSpaces', () => {
         expect(violations.map(violation => [violation.file, violation.rule])).toEqual([['features/thing/model/system.weigh.ts', 'archetype-owns']]);
         expect(violations[0]?.fix).toContain('Move it to `Item`');
     });
+
+    describe('a component several archetypes hold', () => {
+        /** The model's TypeSpace `name`, an archetype of `list`. */
+        const archetype = (name: string, list: string): Files => {
+            const folder = `features/thing/model/${name.toLowerCase()}`;
+            return {
+                [`${folder}/${name.toLowerCase()}.ts`]:
+                    `import type { Archetype } from '@adobe/ecs';\nimport type { components } from './components.js';\n\nexport type ${name} = Archetype.Row<typeof components>;\nexport * as ${name} from './index.js';\n`,
+                [`${folder}/index.ts`]: "export * from './components.js';\n",
+                [`${folder}/components.ts`]:
+                    `import type { Archetype } from '@adobe/ecs';\nimport { thing } from '../component.thing.js';\nimport { size } from '../component.size.js';\nimport { Item } from '../item/item.js';\n\n/** What it spawns with. */\nexport const components = [${list}] as const satisfies Archetype;\n`,
+            };
+        };
+        /** What `archetype-owns` reports of `measure`, declared by `source` outside the TypeSpaces, beside `Item` and `archetypes`. */
+        const owned = async (archetypes: Readonly<Record<string, string>>, source: string, members: Files = {}): Promise<string[]> => {
+            const names = Object.keys(archetypes);
+            const files = app(members, Object.assign({
+                'features/thing/model/index.ts': ['component.thing', 'component.size', 'component.weight', 'item/item', 'declaration.measure',
+                    ...names.map(name => `${name.toLowerCase()}/${name.toLowerCase()}`)].map(path => `export * from './${path}.js';\n`).join(''),
+                'features/thing/model/declaration.measure.ts':
+                    `import { Index, System } from '@adobe/ecs';\nimport { size } from './component.size.js';\nimport { Item } from './item/item.js';\n\n/** Measures. */\nexport const measure = ${source};\n`,
+            }, ...names.map(name => archetype(name, archetypes[name] ?? ''))));
+            return (await check(files)).filter(violation => violation.rule === 'archetype-owns').map(violation => `${violation.file}: ${violation.problem}`);
+        };
+        const system = 'System.create({ components: { with: [size] } }, () => {})';
+        const index = 'Index.create({ key: size })';
+        const itemOwns = (kind: string, what: string): string[] => [`features/thing/model/declaration.measure.ts: ${kind} \`measure\` uses only what \`Item\` owns: ${what}.`];
+
+        it('gives a system or index using only it no owner where none is the base of the rest', async () => {
+            expect(await owned({ Crate: 'size, thing' }, system)).toEqual([]);
+            expect(await owned({ Crate: 'size, thing' }, index)).toEqual([]);
+            expect(await owned({ Crate: '...Item.components, thing', Label: 'size, thing' }, system)).toEqual([]);
+        });
+
+        it('is the base\'s where every other extends it', async () => {
+            expect(await owned({ Crate: '...Item.components, thing' }, system)).toEqual(itemOwns('system', 'its components'));
+            expect(await owned({ Crate: '...Item.components, thing' }, index)).toEqual(itemOwns('index', 'its components'));
+        });
+
+        it('is the archetype\'s whose index is used with it', async () => {
+            const bySize = "import { Index } from '@adobe/ecs';\nimport { size } from '../component.size.js';\n\n/** Items by size. */\nexport const bySize = Index.create({ key: size });\n";
+            expect(await owned({ Crate: 'size, thing' }, 'System.create({ components: { with: [size] }, indexes: { items: Item.bySize } }, () => {})',
+                { 'features/thing/model/item/by-size.ts': bySize })).toEqual(itemOwns('system', 'its components and indexes'));
+        });
+    });
+});
+
+describe('systems over rows without WASM', () => {
+    const file = 'features/thing/model/system.weigh.ts';
+    /** What's reported of `source`'s systems, where the build gives none of them WASM. */
+    const reported = async (source: string, path = file): Promise<string[]> => {
+        const text = `import { System } from '@adobe/ecs';\nimport { thing } from './component.thing.js';\n\n${source}\n`;
+        const starts = [...text.matchAll(/System\.\w+\(/g)].map(match => match.index);
+        const violations = await check({ ...valid(), [path]: text }, undefined, undefined, async () => new Map(starts.map(start => [start, 'it spawns entities'])));
+        return violations.filter(violation => violation.rule === 'system-without-wasm').map(violation => violation.problem);
+    };
+
+    it('are reported with the compiler\'s reason when their declaration doesn\'t say how they run', async () => {
+        expect(await reported('export const weigh = System.create({ components: { with: [thing] } }, () => {});')).toEqual(['system `weigh` has no WASM: it spawns entities.']);
+        expect(await reported('export const weighing = () => [System.create({ components: { with: [thing] } }, () => {})];')).toEqual(['a system (line 4) has no WASM: it spawns entities.']);
+    });
+
+    it('aren\'t when it does, whatever it says', async () => {
+        for (const kernel of ['true', 'false', '"wasm"', '"gpu"']) {
+            expect(await reported(`export const weigh = System.create({ kernel: ${kernel}, components: { with: [thing] } }, () => {});`)).toEqual([]);
+        }
+        expect(await reported('const base = { kernel: false } as const;\nexport const weigh = System.create({ ...base, components: { with: [thing] } }, () => {});')).toEqual([]);
+    });
+
+    it('are when their declaration is, or spreads, a constant that doesn\'t say, and not when it does or can\'t be read', async () => {
+        const problem = ["system `weigh` has no WASM: its declaration isn't all written in its call, where the build reads it."];
+        const spread = 'export const weigh = System.create({ ...base, components: { with: [thing] } }, () => {});';
+        expect(await reported(`const base = { after: [] } as const;\n${spread}`)).toEqual(problem);
+        expect(await reported('const base = { components: { with: [thing] } } as const;\nexport const weigh = System.create(base, () => {});')).toEqual(problem);
+        expect(await reported('const run = { kernel: false } as const;\nconst base = { ...run, components: { with: [thing] } } as const;\nexport const weigh = System.create(base, () => {});')).toEqual([]);
+        expect(await reported(`const base = make();\n${spread}`)).toEqual([]);
+        expect(await reported('export const make = (base: object) => System.create({ ...base, components: { with: [thing] } }, () => {});')).toEqual([]);
+    });
+
+    it('aren\'t when they can never be kernels, or run over no rows', async () => {
+        for (const system of [
+            'System.create({ readonly: true, components: { with: [thing] } }, () => {})', 'System.create({ target: true, components: { with: [thing] } }, () => {})',
+            'System.create({}, () => {})', 'System.create(() => {})', 'System.create({ systems: [] })',
+            'System.render({ components: { with: [thing] } }, () => {})', 'System.entered({ components: { with: [thing] } }, () => {})', 'System.exited({ components: { with: [thing] } }, () => {})',
+            'System.changes({ components: { with: [thing] } }, () => {})',
+        ]) expect(await reported(`export const weigh = ${system};`)).toEqual([]);
+    });
+
+    it('aren\'t in tests', async () => {
+        expect(await reported('const weigh = System.create({ components: { with: [thing] } }, () => {});', 'features/thing/model/system.weigh.test.ts')).toEqual([]);
+    });
+
+    it('aren\'t when the build has WASM for them, or can\'t tell, and it\'s asked only of files with systems that don\'t say', async () => {
+        const asked: string[] = [];
+        const violations = await check({ ...valid(), [file]: "import { System } from '@adobe/ecs';\nimport { thing } from './component.thing.js';\n\nexport const weigh = System.create({ components: { with: [thing] } }, () => {});\n" },
+            undefined, undefined, async path => { asked.push(path); return new Map(); });
+        expect(violations.map(violation => violation.rule)).not.toContain('system-without-wasm');
+        expect(asked).toEqual([file]);
+    });
 });

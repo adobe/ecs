@@ -70,7 +70,10 @@ export type Lookup =
  * An index lookup's `changed: true` makes the index a change filter, as a resource in `changed` is: every row passes
  * when an entity entered or left the index, or moved to another key or position in it, since the system last ran. A
  * system whose only change filters these are runs only then, skipped before its body otherwise, as when a condition
- * fails, keeping its `lastRun`. Its lists' `changed` then reports those changes alone. Only on the world's thread.
+ * fails, keeping its `lastRun`. Its lists' `changed` then reports those changes alone. Conservative only for a hash index
+ * of 65,536 entities or more in a world with workers: once more than an eighth of them were written a key or moved to
+ * another archetype since, or about half as many entities as the world holds spawned, despawned or moved, it may count as
+ * changed though every key is the same. Only on the world's thread.
  */
 export type SystemLookup =
     | Lookup

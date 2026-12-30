@@ -8,4 +8,5 @@ applyTo: "**/resource.*.ts"
 - A handle to what's outside the world, such as an element, canvas or GPU device, is mutable by nature; keep the state that matters in the world, and write it to the handle.
 - Mutate for performance only where a benchmark shows the need, keeping it private to the system, or the few closely related systems or the feature, that use it.
 - A key is a top-level `Symbol()` with no description, its traits declared beside it: `declare module "@adobe/ecs" { interface Resources { [filter]: { type: Filter; default: "all" } } }`.
+- What systems over many rows read is numbers and booleans, alone or in tuples, structs, arrays (`readonly F32[]`) or a typed array of a fixed `length`: a `Map`, `Set`, string or object in a resource keeps every system reading it from being a kernel. A kernel writes a resource only by `reduce`, or an array's elements in place.
 - A resource a system waits for is typed `T | null` and read with `resources: { is: [key] }`. A DOM object is `thread: "main"`.

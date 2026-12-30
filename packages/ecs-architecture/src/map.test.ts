@@ -80,6 +80,7 @@ describe('architectureOf', () => {
                 "export const move: System = System.create({ kernel: 'gpu', components: { with: [position], not: [hidden] } }, row => {});",
                 "export const spawn: System<{ readonly count: number }> = System.create({}, () => {});",
                 "export const frame = System.create({ systems: [move, spawn] });",
+                "export const settle = System.create({ kernel: 'wasm', components: { with: [position] } }, row => {});",
             ].join('\n'),
         }, 'app', undefined, accessOf);
         const move = document.nodes['system:model/system.move.ts#move'];
@@ -88,6 +89,7 @@ describe('architectureOf', () => {
             query: { with: ['position'], not: ['hidden'], where: false },
             reads: [], writes: ['component:model/component.position.ts#position'], adds: [], removes: [], deletes: [],
         });
+        expect(factsOf(document, 'system:model/system.move.ts#settle')).toMatchObject({ runs: 'kernel' });
         expect(factsOf(document, 'system:model/system.move.ts#spawn')).toMatchObject({ runs: 'system', input: ['field:model/system.move.ts#spawn.count'] });
         expect(factsOf(document, 'field:model/system.move.ts#spawn.count')).toEqual({ kind: 'field', name: 'count', parent: 'system:model/system.move.ts#spawn', type: 'number' });
         expect(factsOf(document, 'system:model/system.move.ts#frame')).toMatchObject({ runs: 'group', group: ['system:model/system.move.ts#move', 'system:model/system.move.ts#spawn'] });

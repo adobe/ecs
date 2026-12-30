@@ -1,6 +1,7 @@
 // © 2026 Adobe. MIT License. See /LICENSE for details.
 import type { Schema } from '../../interface/schema/schema.js';
 import type { Endpoint } from './port.js';
+import type { ProgramCommand } from './kernel.js';
 import type { WasmScalar } from './wasm.js';
 import type { IndexReaderSetup } from './index-readers.js';
 
@@ -32,6 +33,8 @@ export type KernelSetup = {
     readonly starts: readonly unknown[];
     /** The component ids of each list the kernel spawns, in the order its spawner takes values. */
     readonly spawns: readonly (readonly number[])[];
+    /** The commands its WASM issues, by their index. */
+    readonly commands: readonly ProgramCommand[];
     readonly added: readonly number[];
     readonly changed: readonly number[];
     /** For a kernel reading `up`: each parent column's boolean flag, stride and offset, the same in every archetype. */
@@ -50,8 +53,8 @@ export type KernelSetup = {
 export type ToWorker =
     /** From a lent worker's owner, first: the port every later message arrives on and every reply goes to. */
     | { readonly kind: "port"; readonly port: Endpoint }
-    /** The memory, its layout directory's header, and the byte offset of this worker's control words, its command ring's among them. */
-    | { readonly kind: "memory"; readonly memory: WebAssembly.Memory; readonly header: number; readonly control: number }
+    /** The memory, its layout directory's header, the byte offset of this worker's control words, its command ring's among them, and that of the block its WASM kernels append commands to. */
+    | { readonly kind: "memory"; readonly memory: WebAssembly.Memory; readonly header: number; readonly control: number; readonly commands: number }
     /** Wait on this worker's task ring in shared memory until asked to leave. Offsets are bytes into the memory. */
     | { readonly kind: "window"; readonly control: number; readonly statuses: number; readonly payloads: number; readonly claims: number; readonly worker: number; readonly epoch: number }
     /** New components' schemas; none for a value that isn't data. */
@@ -90,6 +93,8 @@ export type WorkerError = { readonly name: string; readonly message: string; rea
 export type FromWorker =
     | { readonly kind: "done"; readonly task: number; readonly start: number; readonly end: number; readonly spill: Uint8Array | null }
     | { readonly kind: "failed"; readonly task: number; readonly start: number; readonly end: number; readonly spill: Uint8Array | null; readonly error: WorkerError }
+    /** What the ring task of number `count` failed with, posted before its completion shows in shared memory. */
+    | { readonly kind: "windowFailed"; readonly count: number; readonly error: WorkerError }
     | { readonly kind: "tables"; readonly task: number; readonly kernels: number };
 
 /**
@@ -104,6 +109,11 @@ export const idleKernel = -1;
 export const taskWords = 32;
 export const taskFields = 12;
 export const maximumScalars = taskWords - taskFields;
+/** Added to a task's scalar count when the worker is to time it: reading the clock twice would slow every small task. */
+export const timedTask = 64;
+/** Int32 words a worker writes per task of its ring once it ran: its number, negated if it failed, and for a timed task the nanoseconds it took, at most `longestSpent`. */
+export const statusWords = 2;
+export const longestSpent = 0x7fffffff;
 /**
  * Int32 words per 128-byte cache line, the largest in use (Apple silicon). Words that different threads write each get
  * a line of their own, so a store by one doesn't invalidate the line another is polling.

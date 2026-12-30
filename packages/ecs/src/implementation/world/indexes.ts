@@ -9,10 +9,10 @@ import type { Archetype, Storage } from './archetype.js';
 import { readCell } from './cells.js';
 import { blockShift, chunkShift } from './kernel.js';
 import { forEachNewerRow } from './ranges.js';
-import { journalEnd } from './journal.js';
+import { journalEnd, type Journal } from './journal.js';
 import { encodeStored, hashWords, keyPartsOf, missing, release as releaseInterned, retain, type KeyPart } from './index-keys.js';
 import {
-    bucketFor, coverBuckets, coverEntities, createHashTable, entryWords, insertEntry, lengthOf, loadHashTable, forgetUnsorted, place, placeAll, recordHash,
+    bucketFor, coverBuckets, coverEntities, createHashTable, entryWords, extentOf, insertEntry, lengthOf, loadHashTable, forgetUnsorted, place, placeAll, recordHash,
     recordKey, rehash, relocate, slotsHold, releaseHashTable, removeEntry, startOf, tidyHashTable, unwatchHashComponent, watchHashComponent, type HashTable,
 } from './index-hash.js';
 import { allocateArray, freeArray } from './arrays.js';
@@ -52,7 +52,7 @@ export type WorldIndex = {
     refreshed: number;
     /**
      * The tick of the last refresh at which an entity entered or left it or moved to another key or position in it, or
-     * it was built; 0 before.
+     * it was built, across the pool perhaps without a difference (`refreshMany`); 0 before.
      */
     changed: number;
     /**
@@ -99,8 +99,14 @@ type Pooled = {
     plan: Float64Array;
 };
 
-/** Below this many changes, and up to an eighth of what an index holds, a refresh patches it rather than building it again. */
+/**
+ * Below this many entities listed, and up to an eighth of what an index holds, a refresh patches it rather than comparing
+ * its entries or building it again; and this many entries found to differ, at most, are patched.
+ */
 const rebuildMinimum = 4096;
+
+/** Journal entries a refresh reads for each entry an index holds, at most: past that, comparing its entries costs less. */
+const journalShare = 8;
 
 /** The index a world keeps for a declaration, created and counted as one more user; nothing is built until it's refreshed. */
 export const acquireIndex = (state: State, definition: IndexDefinition): WorldIndex => {
@@ -146,6 +152,7 @@ export const acquireIndex = (state: State, definition: IndexDefinition): WorldIn
     };
     state.indexes.set(definition, index);
     state.journal.readers++;
+    state.journal.indexReaders++;
     return index;
 };
 
@@ -154,6 +161,7 @@ export const releaseIndex = (state: State, index: WorldIndex): void => {
     if (--index.users > 0) return;
     state.indexes.delete(index.definition);
     state.journal.readers--;
+    state.journal.indexReaders--;
     if (index.hash !== null) releaseHashTable(index.hash);
     if (index.sorted !== null) releaseSortedTable(index.sorted);
     if (index.pooled !== null) freePooled(state, index.pooled);
@@ -401,9 +409,10 @@ export const mergeUses = (runners: readonly { readonly indexes: readonly IndexUs
 };
 
 /**
- * Brings an index up to date before a tier of systems that use it, or the sync systems' phase: rebuilt the first time, and
- * when the journal dropped entries it hadn't read or more than an eighth of it would change; else patched for the
- * entities the journal lists and the rows whose key parts changed since its last refresh. Each component in `watching`,
+ * Brings an index up to date before a tier of systems that use it, or the sync systems' phase: built the first time; else
+ * patched for the entities of it the journal lists and the rows whose key parts changed since its last refresh. When the
+ * journal dropped entries it hadn't read, or more than an eighth of it was listed, its entries are compared with their
+ * entities instead, and it's built again only when many differ. Each component in `watching`,
  * which a lookup of the tier watches, stamps the buckets of its rows that changed. Conflicts of a unique index go in
  * `failures`.
  */
@@ -415,7 +424,8 @@ export const refreshIndex = (state: State, index: WorldIndex, watching: readonly
     let keyed = false;
     for (let k = 0; k < index.keys.length && !keyed; k++) keyed = writtenSince(state, index.keys[k], since);
     let pending: Promise<void> | null = null;
-    if (index.position < 0 || index.position < journal.first) pending = rebuildAny(state, index, tick, failures, pool);
+    if (index.position < 0) pending = rebuildAny(state, index, tick, failures, pool);
+    else if (index.position < journal.first) pending = refreshMany(state, index, tick, failures, pool);
     else if (index.position !== end || keyed) pending = refresh(state, index, end, keyed, tick, failures, pool);
     if (pending !== null) return finishRefresh(state, index, end, tick, watching, pending);
     refreshed(state, index, end, tick, watching);
@@ -433,6 +443,113 @@ const finishRefresh = async (state: State, index: WorldIndex, end: number, tick:
     await pending;
     refreshed(state, index, end, tick, watching);
 };
+
+/**
+ * Brings an index up to date by what its entities are now, whatever was listed: patched for the entries that differ, or
+ * past `rebuildMinimum` of them built again, everything in it then changed.
+ */
+const compareOrRebuild = (state: State, index: WorldIndex, tick: number, failures: Failure[], pool: Pool | null): Promise<void> | null => {
+    const count = listDiffering(state, index, tick);
+    if (count < 0) return rebuildAny(state, index, tick, failures, pool);
+    patchPending(state, index, count, tick, failures);
+    return null;
+};
+
+/**
+ * Refreshes an index once more of its entities were listed than a patch takes, or the journal dropped entries it hadn't
+ * read: by comparing its entries, except where a build across the pool costs a fraction of that, which then counts as a
+ * change whatever it finds.
+ */
+const refreshMany = (state: State, index: WorldIndex, tick: number, failures: Failure[], pool: Pool | null): Promise<void> | null =>
+    pool !== null && pool.size > 0 && phasedTotal(state, index) > 0 ? rebuildAny(state, index, tick, failures, pool) : compareOrRebuild(state, index, tick, failures, pool);
+
+/**
+ * Lists the entities whose entries differ from what they'd be now, and those without one, as pending ones, pointing the
+ * other entries at their entities' rows; returns how many, or -1 past `rebuildMinimum`.
+ */
+const listDiffering = (state: State, index: WorldIndex, tick: number): number => {
+    refreshMembers(state, index);
+    let total = 0;
+    for (const archetype of index.members) total += archetype.count;
+    if (Math.abs(total - sizeOf(index)) > rebuildMinimum) return -1;
+    const { entities, journal, archetypes } = state;
+    const { hash, sorted, member, key, words } = index;
+    const despawns = journal.lastDespawned > index.position;
+    let count = 0;
+    /** Entities of its members that have entries, right or not. */
+    let held = 0;
+    if (hash !== null) {
+        coverEntities(hash, entities.length);
+        const { entries, records, stride } = hash;
+        for (let bucket = 0; bucket < hash.count; bucket++) {
+            const first = startOf(hash, bucket) * entryWords;
+            const stored = bucket * stride + recordKey;
+            for (let at = first, end = first + extentOf(hash, bucket) * entryWords; at < end; at += entryWords) {
+                // A hole of an unsorted bucket.
+                if (entries[at + 1] < 0) continue;
+                const entity = entries[at];
+                const archetypeId = entityArchetype(entities, entity);
+                let same = archetypeId >= 0 && member[archetypeId] === 1;
+                if (same) {
+                    held++;
+                    const row = entityRow(entities, entity);
+                    encodeRow(index, archetypes[archetypeId], row, key, 0, false);
+                    for (let w = 0; w < words && same; w++) same = records[stored + w] === key[w];
+                    if (same && despawns) same = !recycled(journal, entity, index.position);
+                    if (same && (entries[at + 1] !== archetypeId || entries[at + 2] !== row)) {
+                        entries[at + 1] = archetypeId;
+                        entries[at + 2] = row;
+                    }
+                }
+                if (same) continue;
+                if (count === rebuildMinimum) return -1;
+                count = list(index, entity, -1, 0, count);
+            }
+        }
+    }
+    if (sorted !== null) {
+        coverSortedEntities(sorted, entities.length);
+        const { entries, stride, order, lengths } = sorted;
+        for (let k = 0; k < sorted.blocks; k++) {
+            const first = blockBase(sorted, order[k]);
+            for (let at = first, end = first + lengths[order[k]] * stride; at < end; at += stride) {
+                const entity = entries[at + words];
+                const archetypeId = entityArchetype(entities, entity);
+                let same = archetypeId >= 0 && member[archetypeId] === 1;
+                if (same) {
+                    held++;
+                    const row = entityRow(entities, entity);
+                    encodeRow(index, archetypes[archetypeId], row, key, 0, false);
+                    for (let w = 0; w < words && same; w++) same = entries[at + w] === key[w];
+                    if (same && despawns) same = !recycled(journal, entity, index.position);
+                    if (same && (entries[at + words + 1] !== archetypeId || entries[at + words + 2] !== row)) {
+                        entries[at + words + 1] = archetypeId;
+                        entries[at + words + 2] = row;
+                        index.moved = tick;
+                    }
+                }
+                if (same) continue;
+                if (count === rebuildMinimum) return -1;
+                count = list(index, entity, -1, 0, count);
+            }
+        }
+    }
+    const holders = hash?.bucketOf ?? sorted?.blockOf;
+    if (holders === undefined || total - held > rebuildMinimum - count) return -1;
+    for (let left = total - held, m = 0; left > 0 && m < index.members.length; m++) {
+        const archetype = index.members[m];
+        for (let row = 0; left > 0 && row < archetype.count; row++) {
+            const entity = archetype.entities[row] >>> 0;
+            if (holders[entity] >= 0) continue;
+            count = list(index, entity, archetype.id, row, count);
+            left--;
+        }
+    }
+    return count;
+};
+
+/** Whether the entity that had an index at journal position `since` was despawned: one there now is another. */
+const recycled = (journal: Journal, entity: number, since: number): boolean => entity < journal.despawned.length && journal.despawned[entity] > since;
 
 /** Builds an index again: in phases, across the pool when there is one, for a large hash index keyed by structs; else here. */
 const rebuildAny = (state: State, index: WorldIndex, tick: number, failures: Failure[], pool: Pool | null): Promise<void> | null => {
@@ -458,11 +575,24 @@ const refresh = (state: State, index: WorldIndex, end: number, keyed: boolean, t
         }
         index.pass++;
     }
-    // Past what a patch takes it's built again: listing stops once the rows found pass it.
-    const most = Math.max(rebuildMinimum, sizeOf(index) / 8);
-    if (end - index.position > most) return rebuildAny(state, index, tick, failures, pool);
+    // Past what a patch takes its entries are compared instead: listing stops once the rows found pass it.
+    const size = sizeOf(index);
+    const most = Math.max(rebuildMinimum, size / 8);
+    // Reading more of the journal than this costs more than comparing every entry.
+    if (end - index.position > Math.max(rebuildMinimum, journalShare * size)) return compareOrRebuild(state, index, tick, failures, pool);
     let count = 0;
-    for (let at = index.position; at < end; at++) count = pend(index, journal.indexes[at - journal.first], -1, 0, count);
+    const holders = index.hash?.bucketOf ?? index.sorted?.blockOf;
+    const { member } = index;
+    for (let at = index.position; at < end; at++) {
+        const entity = journal.indexes[at - journal.first];
+        if (holders === undefined || entity >= holders.length || holders[entity] < 0) {
+            // Neither held nor to be held, so nothing to patch.
+            const archetypeId = entity < entities.length ? entityArchetype(entities, entity) : -1;
+            if (archetypeId < 0 || member[archetypeId] !== 1) continue;
+        }
+        count = pend(index, entity, -1, 0, count);
+        if (count > most) return refreshMany(state, index, tick, failures, pool);
+    }
     if (keyed) {
         const since = within(index.refreshed, state.tick);
         for (const archetype of index.members) {
@@ -483,17 +613,21 @@ const refresh = (state: State, index: WorldIndex, end: number, keyed: boolean, t
                         }
                         if (!whole && !newer(changed[row], since)) continue;
                         count = marking ? pend(index, rows[row] >>> 0, id, row, count) : list(index, rows[row] >>> 0, id, row, count);
-                        if (count > most) return rebuildAny(state, index, tick, failures, pool);
+                        if (count > most) return refreshMany(state, index, tick, failures, pool);
                     }
                 }
             }
         }
     }
-    if (count === 0) return null;
-    if (count > most) return rebuildAny(state, index, tick, failures, pool);
+    patchPending(state, index, count, tick, failures);
+    return null;
+};
+
+/** Patches an index for its first `count` pending entities. */
+const patchPending = (state: State, index: WorldIndex, count: number, tick: number, failures: Failure[]): void => {
+    if (count === 0) return;
     if (index.hash !== null) patch(state, index, index.hash, count, tick, failures);
     else if (index.sorted !== null) patchSorted(state, index, index.sorted, count, tick, failures);
-    return null;
 };
 
 /**
@@ -503,7 +637,8 @@ const refresh = (state: State, index: WorldIndex, end: number, keyed: boolean, t
  */
 const patch = (state: State, index: WorldIndex, hash: HashTable, count: number, tick: number, failures: Failure[]): void => {
     const { pending, key, words, pendingArchetypes, pendingRows } = index;
-    const { entities } = state;
+    const { entities, journal } = state;
+    const despawns = journal.lastDespawned > index.position;
     coverEntities(hash, entities.length);
     const unsorting = !index.unique;
     // A unique index's insertions, as bucket and entity index pairs, checked once all apply.
@@ -518,6 +653,8 @@ const patch = (state: State, index: WorldIndex, hash: HashTable, count: number, 
             index.changed = tick;
             holdKey(hash, index, old, false);
             removeEntry(hash, old, entity, tick, unsorting);
+            // An emptied bucket whose object or string the index forgot is found by no key: it counts as dropped.
+            if (index.objects && lengthOf(hash, old) === 0) hash.cleared = tick;
             hash.bucketOf[entity] = -1;
             continue;
         }
@@ -528,7 +665,7 @@ const patch = (state: State, index: WorldIndex, hash: HashTable, count: number, 
         const fresh = index.objects && unknownValue(index, key);
         if (fresh) encodeRow(index, archetype, row, key, 0, true);
         const bucket = bucketFor(hash, key, 0, hashWords(key, 0, words), tick);
-        if (bucket === old) {
+        if (bucket === old && !(despawns && recycled(journal, entity, index.position))) {
             relocate(hash, bucket, entity, archetypeId, row);
             continue;
         }
@@ -539,6 +676,7 @@ const patch = (state: State, index: WorldIndex, hash: HashTable, count: number, 
             removeEntry(hash, old, entity, tick, unsorting);
         }
         insertEntry(hash, bucket, entity, archetypeId, row, tick, unsorting);
+        if (index.objects && old >= 0 && lengthOf(hash, old) === 0) hash.cleared = tick;
         hash.bucketOf[entity] = bucket;
         if (index.unique) {
             if (2 * (inserted + 1) > index.inserted.length) index.inserted = fit(index.inserted, 2 * (inserted + 1));
@@ -565,7 +703,8 @@ const valuesOfKey = (index: WorldIndex, key: Uint32Array, at: number, values: un
 /** Moves each pending entity's entry of a sorted index to its key's place, or removes it. */
 const patchSorted = (state: State, index: WorldIndex, sorted: SortedTable, count: number, tick: number, failures: Failure[]): void => {
     const { pending, key, pendingArchetypes, pendingRows } = index;
-    const { entities } = state;
+    const { entities, journal } = state;
+    const despawns = journal.lastDespawned > index.position;
     coverSortedEntities(sorted, entities.length);
     const objects = index.parts.some(part => part.kind === "object");
     const values: unknown[] = [];
@@ -587,7 +726,7 @@ const patchSorted = (state: State, index: WorldIndex, sorted: SortedTable, count
         encodeRow(index, archetype, row, key, 0, false);
         const fresh = index.objects && unknownValue(index, key);
         if (fresh) encodeRow(index, archetype, row, key, 0, true);
-        if (old >= 0 && !fresh && sameStoredKey(sorted, old, key, 0)) {
+        if (old >= 0 && !fresh && sameStoredKey(sorted, old, key, 0) && !(despawns && recycled(journal, entity, index.position))) {
             if (relocateSorted(sorted, entity, archetypeId, row)) index.moved = tick;
             continue;
         }
@@ -746,6 +885,16 @@ const runPhase = async (state: State, pool: Pool, phase: Phase, build: HashBuild
 /** A leaf's stored type's code, for a build's plan. */
 const codeOf = (scalar: keyof typeof scalarCodes): number => scalarCodes[scalar];
 
+/** The entities of an index `rebuildPhased` builds, or 0 for one it doesn't. */
+const phasedTotal = (state: State, index: WorldIndex): number => {
+    if (index.hash === null || !state.memory.shared || index.objects) return 0;
+    refreshMembers(state, index);
+    let total = 0;
+    for (const archetype of index.members) total += archetype.count;
+    // Phases walk every entity index, as `rebuild` does unless few among many are members.
+    return total < poolMinimum || total * Math.log2(total + 2) < state.entities.length ? 0 : total;
+};
+
 /**
  * Builds a hash index again in phases over fixed pieces and partitions (`index-build.ts`): across the pool when there
  * is one, its phases claimed by workers, else on this thread; either way the same index, whatever the number of
@@ -754,12 +903,8 @@ const codeOf = (scalar: keyof typeof scalarCodes): number => scalarCodes[scalar]
  */
 const rebuildPhased = (state: State, index: WorldIndex, tick: number, failures: Failure[], pool: Pool | null): Promise<void> | null | false => {
     const { hash } = index;
-    if (hash === null || !state.memory.shared || index.parts.some(part => part.kind === "object")) return false;
-    refreshMembers(state, index);
-    let total = 0;
-    for (const archetype of index.members) total += archetype.count;
-    // Phases walk every entity index, as `rebuild` does unless few among many are members.
-    if (total < poolMinimum || total * Math.log2(total + 2) < state.entities.length) return false;
+    const total = phasedTotal(state, index);
+    if (hash === null || total === 0) return false;
     state.phasedBuilds++;
     const build = startBuild(state, index, hash, total, tick);
     const views = (): BuildViews => buildViews(state.memory.memory.buffer);
@@ -1046,7 +1191,11 @@ const inKeyOrder = (keys: Uint32Array, count: number, words: number): boolean =>
 /** Stamps the buckets holding rows whose watched component changed since it was last read, with `tick`. */
 const scanWatched = (state: State, index: WorldIndex, component: number, tick: number): void => {
     const since = within(index.scanned.get(component) ?? tick, state.tick);
-    if (!writtenSince(state, component, since)) return;
+    if (!writtenSince(state, component, since)) {
+        // Read up to here still: rows spawned since hold newer ticks, though only their entering counts.
+        index.scanned.set(component, tick);
+        return;
+    }
     if (index.keys.length === 0 && index.sorted !== null) {
         scanWatchedWhole(index, index.sorted, component, since, tick);
         return;

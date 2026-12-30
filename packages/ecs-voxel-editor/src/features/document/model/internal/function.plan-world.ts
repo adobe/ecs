@@ -1,6 +1,6 @@
 // © 2026 Adobe. MIT License. See /LICENSE for details.
 import type { Entity, System } from "@adobe/ecs";
-import { baseColor, isPaint, Material, metallic, name, roughness } from "../../../materials/model/index.js";
+import { baseColor, isPaint, Material, materialOrder, metallic, name, roughness } from "../../../materials/model/index.js";
 import { Instance, instance, instanceOf, material, Model, model, modelName, paint, paintedFaces, parent, position, rotation, scale, size, sizeUnlocked, source, Voxel, voxel } from "../../../voxels/model/index.js";
 import type { Plan } from "./plan/plan.js";
 
@@ -12,10 +12,11 @@ export const planWorld = (commands: System.Commands, materials: readonly { reado
     const spawnReferenced = commands.spawn([...Model.components, source]);
     const spawnVoxel = commands.spawn(Voxel.components);
     const spawnInstance = commands.spawn(Instance.components);
+    let order = materials.length;
     return {
         materials,
         spawnMaterial: (each: Plan["materials"][number]): Entity => {
-            const values = { [name]: each.name, [baseColor]: each.baseColor, [metallic]: each.metallic, [roughness]: each.roughness };
+            const values = { [name]: each.name, [baseColor]: each.baseColor, [metallic]: each.metallic, [roughness]: each.roughness, [materialOrder]: order++ };
             return each.paint === true ? spawnPaint({ ...values, [isPaint]: true }) : spawnMaterial(values);
         },
         spawnModel: (each: Plan["models"][number]): Entity => each.source === null

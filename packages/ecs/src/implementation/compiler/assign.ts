@@ -1,19 +1,21 @@
 // © 2026 Adobe. MIT License. See /LICENSE for details.
-import type { AssignmentExpression, Expression as SourceExpression, Node, Pattern, UpdateExpression } from 'estree';
+import type { AssignmentExpression, Expression as SourceExpression, Identifier, Node, Pattern, UpdateExpression } from 'estree';
 import { access } from './access.js';
-import { bind, failPattern } from './bind.js';
+import { bind, declared, failPattern } from './bind.js';
 import { helperBlock } from './calls.js';
 import { childScope } from './scope.js';
 import { set } from './booleans.js';
 import { arrayComponentOf, changedColumns, fieldColumn, fieldRead } from './columns.js';
-import { leavesOf, toData, type Data } from './data.js';
+import { leavesOf, type Leaf } from './data.js';
 import { fail } from './failure.js';
 import { arrayIdentity, isBinary, local, not, number, references, type ArraySource, type Expression } from './ir.js';
 import { propertyKey } from './key.js';
 import type { Out } from './out.js';
 import { requireReadable } from './scalar.js';
 import { findLocal, type Scope } from './scope.js';
-import { snapshotLeaf } from './snapshot.js';
+import { assignSnapshot, snapshotLeaf, snapshotLocals, type Snapshot } from './snapshot.js';
+import { dataFor, requireWhole, shapeAs, sourceOf, toData } from './fallback.js';
+import { shapeOf, unstored } from './shapes.js';
 import { fresh, label } from './unit.js';
 import { describeValue, scalarValue, type Value } from './value.js';
 
@@ -25,7 +27,11 @@ type Target =
     /** An element of an array of numbers, written in place. */
     | { readonly kind: "array"; readonly array: ArraySource; readonly element: Expression; readonly checked: boolean; readonly path: readonly (number | string)[] }
     | { readonly kind: "lookup"; readonly local: number; readonly lookup: number; readonly read: number; readonly path: readonly (number | string)[] };
-type Store = { readonly target: Target; readonly value: Expression; readonly component: string | undefined };
+type ScalarStore = { readonly target: Target; readonly value: Expression; readonly component: string | undefined };
+/** A whole value given to a `let` whose leaves its uses tell, `node` where it's assigned. */
+type SnapshotStore = { readonly target: { readonly kind: "snapshot"; readonly snapshot: Snapshot; readonly node: Identifier }; readonly value: Value };
+type Store = ScalarStore | SnapshotStore;
+const isSnapshotStore = (store: Store): store is SnapshotStore => store.target.kind === "snapshot";
 
 /** A component of what a lookup by entity found, `found[component]`: its local, lookup and read. */
 type Found = { readonly local: number; readonly lookup: number; readonly read: number };
@@ -113,50 +119,65 @@ const targetValue = (node: SourceExpression | Pattern, scope: Scope, out: Out): 
     return value;
 };
 
-/** Pairs a target with assigned data, leaf by leaf. */
-const pair = (node: Node, target: Value, data: Data, scope: Scope): readonly Store[] => {
+/** Pairs a target with an assigned value, leaf by leaf, by the leaves of the target's type where the build reads it. */
+const pair = (node: Node, target: Value, value: Value, scope: Scope): readonly ScalarStore[] => {
     const unit = scope.unit;
+    const leaves = (): readonly Leaf[] => leavesOf(dataFor(value, shapeOf(unit, target), node, scope));
     switch (target.kind) {
         case "component": {
-            const leaves = leavesOf(data);
-            if (target.path.length === 0 && data.kind !== "leaf") {
-                unit.shapes.add(`{ component: ${target.component}, leaves: ${JSON.stringify(leaves.map(leaf => leaf.path))} }`);
+            const problem = unstored(unit, target.component);
+            if (problem !== null) return fail(node, `it writes ${problem}`);
+            const written = leaves();
+            if (target.path.length === 0 && written.some(leaf => leaf.path.length > 0)) {
+                unit.shapes.add(`{ component: ${target.component}, leaves: ${JSON.stringify(written.map(leaf => leaf.path))} }`);
             }
-            return leaves.map(leaf => ({
+            return written.map(leaf => ({
                 target: { kind: "column", column: fieldColumn(unit, target.component, [...target.path, ...leaf.path]) }, value: leaf.expression, component: target.component,
             }));
         }
-        case "snapshot":
-            return leavesOf(data).map(leaf => ({
-                target: { kind: "local", local: snapshotLeaf(unit, target.snapshot, [...target.path, ...leaf.path]) }, value: leaf.expression, component: undefined,
-            }));
-        // Each leaf of a struct of an array written alone, at its path, which registering the kernel checks is a leaf.
+        // Each leaf of a struct of an array written alone, at its path.
         case "arrayItem":
-            return leavesOf(data).map(leaf => ({
+            return leaves().map(leaf => ({
                 target: { kind: "array", array: target.array, element: target.element, checked: target.checked, path: [...target.path, ...leaf.path] }, value: leaf.expression, component: undefined,
             }));
         case "scalar": case "dynamic": {
             const found = foundOf(target.expression, scope);
             if (found !== null) {
-                const leaves = leavesOf(data);
                 const lookup = unit.signature.lookups[found.lookup];
-                unit.lookupShapes.add(`{ lookup: ${found.lookup}, component: ${lookup?.read[found.read] ?? ""}, leaves: ${JSON.stringify(leaves.map(leaf => leaf.path))} }`);
-                return leaves.map(leaf => ({ target: { kind: "lookup", ...found, path: leaf.path }, value: leaf.expression, component: undefined }));
+                const written = leaves();
+                unit.lookupShapes.add(`{ lookup: ${found.lookup}, component: ${lookup?.read[found.read] ?? ""}, leaves: ${JSON.stringify(written.map(leaf => leaf.path))} }`);
+                return written.map(leaf => ({ target: { kind: "lookup", ...found, path: leaf.path }, value: leaf.expression, component: undefined }));
             }
+            // A plain value is held whole, as JavaScript holds it.
+            const data = value.kind === "dynamic" ? { kind: "leaf", expression: value.expression } as const : toData(value, node, scope);
             return data.kind === "leaf" ? [{ target: localTarget(node, target.expression, scope), value: data.expression, component: undefined }] : fail(node, "can't assign a tuple or struct to a scalar");
         }
-        case "tuple":
-            return data.kind === "tuple" && data.items.length === target.items.length
-                ? target.items.flatMap((item, index) => pair(node, item, data.items[index], scope))
-                : fail(node, "the assigned value must have the same shape");
-        case "struct":
-            if (data.kind !== "struct") return fail(node, "the assigned value must have the same shape");
-            return target.fields.flatMap(([name, field]) => {
-                const source = data.fields.find(([sourceName]) => sourceName === name);
-                return source ? pair(node, field, source[1], scope) : fail(node, `the assigned value has no field ${name}`);
-            });
         default:
             return fail(node, `can't assign to ${describeValue(target)}`);
+    }
+};
+
+/**
+ * Whether giving a snapshot `value` sets something it then reads: whether it's missing is set first, then its leaves,
+ * so a scalar, one leaf, only by reading the first.
+ */
+const readsAssigned = (value: Value, snapshot: Snapshot): boolean => {
+    if (value.kind !== "scalar") return readsSnapshot(value, snapshot);
+    const held = new Set([...snapshot.held.values()].map(item => item.local));
+    return references(value.expression, node => node.kind === "local" && held.has(node.local));
+};
+
+/** Whether a value reads what a snapshot holds. */
+const readsSnapshot = (value: Value, snapshot: Snapshot): boolean => {
+    const locals = snapshotLocals(snapshot);
+    const inExpression = (expression: Expression): boolean => references(expression, node => node.kind === "local" && locals.has(node.local));
+    switch (value.kind) {
+        case "tuple": return value.items.some(item => readsSnapshot(item, snapshot));
+        case "struct": return value.fields.some(([, field]) => readsSnapshot(field, snapshot));
+        case "snapshot": return value.snapshot === snapshot;
+        case "scalar": case "dynamic": return inExpression(value.expression);
+        case "arrayItem": return inExpression(value.element);
+        default: return false;
     }
 };
 
@@ -170,15 +191,19 @@ const collect = (pattern: Pattern, value: Value, scope: Scope, out: Out): readon
             return pattern.properties.flatMap(property => property.type === "RestElement"
                 ? fail(property, "rest elements are not in the kernel subset")
                 : collect(property.value, access(value, propertyKey(property, scope, out), property, scope, false), scope, out));
-        case "Identifier": case "MemberExpression":
-            return pair(pattern, targetValue(pattern, scope, out), toData(value, pattern, scope), scope);
+        case "Identifier": case "MemberExpression": {
+            const target = targetValue(pattern, scope, out);
+            if (target.kind === "snapshot" && pattern.type === "Identifier") return [{ target: { kind: "snapshot", snapshot: target.snapshot, node: pattern }, value }];
+            return pair(pattern, target, value, scope);
+        }
         default:
             return failPattern(pattern);
     }
 };
 
 /** Whether `value` reads what `target` writes. */
-const reads = (value: Expression, target: Target): boolean => references(value, node => target.kind === "local"
+const reads = (value: Expression, target: Store["target"]): boolean => references(value, node => target.kind === "snapshot" ? node.kind === "local" && snapshotLocals(target.snapshot).has(node.local)
+    : target.kind === "local"
     ? node.kind === "local" && node.local === target.local
     : target.kind === "column" ? node.kind === "column" && node.column === target.column
     : target.kind === "lookup" ? node.kind === "element" && node.object.kind === "local" && node.object.local === target.local
@@ -191,13 +216,26 @@ const reads = (value: Expression, target: Target): boolean => references(value, 
  */
 const emit = (stores: readonly Store[], scope: Scope, out: Out): void => {
     const unit = scope.unit;
-    const values = stores.map((store, index) => {
+    const snapshots = new Map<Store, Value>();
+    // A value read after an earlier store, or from what it replaces, is held first.
+    for (const store of stores) {
+        if (isSnapshotStore(store)) snapshots.set(store, stores.length > 1 || readsAssigned(store.value, store.target.snapshot) ? declared(store.target.node, store.value, "const", scope, out) : store.value);
+    }
+    const values = stores.map((store, index): Expression => {
+        if (isSnapshotStore(store)) return number(0);
         if (!stores.slice(0, index).some(earlier => reads(store.value, earlier.target))) return store.value;
         const temporary = fresh(unit, "t");
         out.push(set(unit, temporary, store.value, "const"));
         return local(temporary);
     });
     stores.forEach((store, index) => {
+        if (isSnapshotStore(store)) {
+            const { snapshot, node } = store.target;
+            const value = snapshots.get(store) ?? store.value;
+            out.push(assignSnapshot(unit, snapshot, sourceOf(value, node, scope)));
+            shapeAs(snapshot, value, scope);
+            return requireWhole(snapshot, node);
+        }
         const { target } = store;
         out.push(target.kind === "local" ? set(unit, target.local, values[index], undefined)
             : target.kind === "column" ? { kind: "store", column: target.column, value: values[index] }
@@ -211,7 +249,7 @@ const emit = (stores: readonly Store[], scope: Scope, out: Out): void => {
         stamped.add(`${target.local}:${target.read}`);
         out.push({ kind: "lookupStamp", local: target.local, lookup: target.lookup, read: target.read });
     }
-    for (const component of new Set(stores.flatMap(store => store.component === undefined ? [] : [store.component]))) {
+    for (const component of new Set(stores.flatMap(store => isSnapshotStore(store) || store.component === undefined ? [] : [store.component]))) {
         out.push({ kind: "stamp", ...changedColumns(unit, component) });
     }
 };
@@ -230,8 +268,9 @@ const compoundStore = (node: SourceExpression | Pattern, operator: string, opera
                 value: combine(fieldRead(unit, target.component, target.path)), component: target.component,
             };
         case "snapshot": {
-            const leaf = snapshotLeaf(unit, target.snapshot, target.path);
-            return { target: { kind: "local", local: leaf }, value: combine(local(leaf)), component: undefined };
+            // Its value is a number from here on, whatever it was.
+            if (node.type !== "Identifier") return fail(node, "values are immutable; assign a whole new value to a let local");
+            return { target: { kind: "snapshot", snapshot: target.snapshot, node }, value: scalarValue(combine(local(snapshotLeaf(unit, target.snapshot, target.path)))) };
         }
         case "arrayItem": {
             const { array, element, checked, path } = target;
@@ -300,7 +339,7 @@ const mapReplace = (node: AssignmentExpression, scope: Scope, out: Out): boolean
     const value = callback.body.type === "BlockStatement"
         ? helperBlock("map", [{ statements: callback.body.body, scope: inner }], callback.body, body)
         : unit.expression(callback.body, inner, body);
-    const stores = pair(node, item, toData(value, callback, inner), inner);
+    const stores = pair(node, item, value, inner);
     unit.replacing = before;
     if (replacing.reads) return fail(callback, "this map reads other elements of the array it replaces, which a kernel writes in place, so it would read them replaced: run the system as written");
     emit(stores, inner, body);

@@ -99,8 +99,9 @@ export type IndexReader = {
     readonly length: (list: Handle) => number;
     readonly changed: (list: Handle) => boolean;
     readonly row: (row: Handle, list: Handle, index: number) => void;
-    readonly leaf: (row: Handle, leaf: number) => number | boolean;
-    readonly entity: (row: Handle) => number;
+    /** A row's leaf and entity, undefined where there's no row, as the body as written reads them. */
+    readonly leaf: (row: Handle, leaf: number) => number | boolean | undefined;
+    readonly entity: (row: Handle) => number | undefined;
 };
 
 /** A reader over `source`, reading rows through `archetypeAt`. */
@@ -310,16 +311,16 @@ export const createIndexReader = (setup: IndexReaderSetup, source: IndexSource, 
         },
         row,
         leaf: (target, leaf) => {
-            if (target.f !== 1) return NaN;
+            if (target.f !== 1) return undefined;
             const view = leafView(target.a, leaf);
             const found = setup.rowLeaves[leaf];
-            if (view === undefined || found === null || found === undefined) return NaN;
+            if (view === undefined || found === null || found === undefined) return undefined;
             const value = view[target.b * found.unitStride + found.unitOffset];
             return found.boolean ? value !== 0 : value;
         },
         entity: target => {
-            if (target.f !== 1) return NaN;
-            return archetypeAt(target.a)?.entities[target.b] ?? NaN;
+            if (target.f !== 1) return undefined;
+            return archetypeAt(target.a)?.entities[target.b] ;
         },
     };
 };

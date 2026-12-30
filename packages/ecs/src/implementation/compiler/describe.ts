@@ -4,12 +4,13 @@ import type { Expression, Node, ObjectExpression, Program as Estree, SimpleCallE
 import { arrayConstructorNames, layoutOf, samePath, type Layout } from '../../interface/registry/layout.js';
 import type { Schema } from '../../interface/schema/schema.js';
 import type { Program } from '../world/kernel.js';
-import { generateWasmOrReason, type Type, type WasmColumn, type WasmLookup, type WasmArray, type WasmScalar } from '../world/wasm.js';
+import { generateWasmOrReason, type Type, type WasmKernel, type WasmColumn, type WasmLookup, type WasmArray, type WasmScalar } from '../world/wasm.js';
 import { generateWgsl, type ScalarKind } from '../world/wgsl.js';
 import { usedBy } from './body-access.js';
 import type { CompiledKernel, KernelExplanation } from './compile-kernel.js';
 import { children, isFunction } from './estree.js';
 import { failureOf, type Failure } from './failure.js';
+import { isPending } from './link.js';
 import type { Expression as IrExpression, Statement as IrStatement } from './ir.js';
 import { createLists } from './lists.js';
 import { resolve } from './out.js';
@@ -42,7 +43,7 @@ export type DescribedSystem = {
     readonly end: number;
     readonly binding: string | null;
     readonly kind: SystemKind;
-    readonly kernel: boolean | "gpu" | null;
+    readonly kernel: boolean | "wasm" | "gpu" | null;
     readonly runs: string;
     readonly js: Backend;
     readonly wasm: Backend;
@@ -128,18 +129,21 @@ const bindingsIn = (program: Estree): ReadonlyMap<Node, string> => {
 };
 
 /** Why a kernel's statements have no program: the first thing in them WASM and the GPU can't run. */
-const unprogrammable = (statements: readonly IrStatement[]): string => {
+const unprogrammable = ({ statements, refused }: KernelExplanation): string => {
+    /** Whether WASM and the GPU can't tell that a value is missing: any but what a lookup finds. */
+    const untestable = (expression: IrExpression): boolean => expression.kind === "nullish" || expression.kind === "resourceElement";
     const inExpression = (expression: IrExpression): string | null => {
         switch (expression.kind) {
             case "string": return "it uses a string as a value, which kernels read only as keys";
-            case "nullish": return `it uses ${expression.value} as a value, which WASM and the GPU have no value for`;
+            case "nullish": return expression.value === "null" ? "it uses null as a value, which WASM and the GPU have no value for" : null;
             case "array": case "record": return "it keeps a tuple or struct whole where WASM and the GPU need its leaves";
             case "element": return expression.index.kind === "number" || expression.index.kind === "string" ? inExpression(expression.object) : "it indexes a value at runtime, which WASM and the GPU index only statically";
-            case "logical": return expression.operator === "??" ? "it uses ??, which WASM and the GPU have no null for" : inExpression(expression.left) ?? inExpression(expression.right);
+            case "logical": return expression.operator === "??" && untestable(expression.left) ? "it uses ?? on a value that may be null or undefined, which WASM and the GPU have no value for" : inExpression(expression.left) ?? inExpression(expression.right);
             case "unary": return inExpression(expression.operand);
             case "binary": return inExpression(expression.left) ?? inExpression(expression.right);
             case "conditional": return inExpression(expression.test) ?? inExpression(expression.consequent) ?? inExpression(expression.alternate);
             case "math": for (const item of expression.arguments) { const found = inExpression(item); if (found !== null) return found; } return null;
+            case "defined": return untestable(expression.value) ? "it tests a value for undefined, which WASM and the GPU have no value for" : inExpression(expression.value);
             case "observe": return inExpression(expression.value);
             default: return null;
         }
@@ -147,7 +151,7 @@ const unprogrammable = (statements: readonly IrStatement[]): string => {
     const inStatements = (body: readonly IrStatement[]): string | null => {
         for (const statement of body) {
             switch (statement.kind) {
-                case "spawn": case "begin": case "value": case "component": return "it issues commands, which WASM and the GPU don't";
+                case "spawn": return "it spawns entities, which WASM and the GPU don't";
                 case "set": case "store": { const found = inExpression(statement.value); if (found !== null) return found; break; }
                 case "if": { const found = inExpression(statement.test) ?? inStatements(resolve(statement.consequent)) ?? inStatements(resolve(statement.alternate)); if (found !== null) return found; break; }
                 case "block": case "loop": { const found = inStatements(resolve(statement.body)); if (found !== null) return found; break; }
@@ -156,7 +160,18 @@ const unprogrammable = (statements: readonly IrStatement[]): string => {
         }
         return null;
     };
-    return inStatements(statements) ?? "it reads a lookup's result, or `up`, without testing it against null first, which WASM needs";
+    if (refused?.kind === "lacking") return "it writes an optional component where no test shows the entity has it, which fails the system, as WASM can't: test it against undefined first";
+    if (refused?.kind === "interleaved") return "it has optional components and runs in an index's order, which interleaves rows with and without them, where a JS kernel is faster";
+    if (refused?.kind === "uniform") return "all it does is issue one command for every row, which its JS kernel issues for all of them at once";
+    if (refused?.kind === "valued") return "a command gives a component a value that isn't a number, or may be missing, or gives more than one: WASM issues despawns, removes, and adds giving at most one number";
+    const shown = inStatements(statements);
+    if (shown !== null) return shown;
+    switch (refused?.kind) {
+        case "unguarded": return "it reads a lookup's result, or `up`, without testing it against null first, which WASM needs";
+        case "untold": return "it tests whether a value is missing where WASM and the GPU can't tell: test it, or give it a fallback with ??, where it's read";
+        case "whole": return `it holds \`${refused.name}\`, a local or an argument given a value whole, whose fields the build can't tell by its type: give it the numbers it needs, or a tuple of them`;
+        default: return "WASM and the GPU can't run something in its body, which the build can't name";
+    }
 };
 
 /** The number of keys a declaration lists at `path`, read as the build reads lists; 0 without the list. */
@@ -173,7 +188,7 @@ const leafType = (layout: Layout, path: readonly (number | string)[]): Type | nu
     return leaf === undefined ? null : leaf.scalar === "boolean" ? "boolean" : "number";
 };
 
-/** What the columns and scalars of a kernel are where every component and resource it names is declared here, or why the build can't tell. */
+/** What the columns and scalars of a kernel are where the build can read the type of every component and resource it names, or why it can't tell. */
 type Placed = {
     readonly columns: readonly WasmColumn[];
     readonly upColumns: readonly WasmColumn[];
@@ -186,16 +201,21 @@ type Placed = {
 /** The leading lowercase letter of a message, for one quoted after a clause. */
 const clause = (message: string): string => /^[A-Z][a-z]/.test(message) ? `${message.charAt(0).toLowerCase()}${message.slice(1)}` : message;
 
-/** Describes each system of a transformed module; `format` prints JavaScript readably. */
-export const describeSystems = async (sites: TransformedSites, format: (code: string) => string): Promise<readonly DescribedSystem[]> => {
+/** What the systems of a transformed module compile to, read once per module. */
+type Describer = {
+    readonly systems: () => Promise<readonly DescribedSystem[]>;
+    readonly withoutWasm: (node: SimpleCallExpression) => Promise<string | null>;
+};
+
+const createDescriber = (sites: TransformedSites, format: (code: string) => string): Describer => {
     const { program, module, locals } = sites;
     const declarations = declarationsIn(program);
     const bindings = bindingsIn(program);
     /** Layouts by key binding, made once; a schema the world would reject gives its reason. */
     const layouts = new Map<string, Layout | string>();
-    const layoutNamed = (key: string): Layout | string | undefined => {
+    const layoutNamed = (explanation: KernelExplanation, key: string): Layout | string | undefined => {
         const declared = declarations.get(key);
-        if (declared === undefined) return undefined;
+        if (declared === undefined) return explanation.layout(key);
         let layout = layouts.get(key);
         if (layout === undefined) {
             try {
@@ -230,6 +250,25 @@ export const describeSystems = async (sites: TransformedSites, format: (code: st
         for (const child of children(node)) observe(child);
     };
     observe(program);
+    /** Loads the modules declaring the keys a kernel names, whose layouts the rest reads. */
+    const loadLayouts = async (explanation: KernelExplanation): Promise<void> => {
+        const { signature } = explanation;
+        const keys = [
+            ...explanation.columns.flatMap(identity => identity.split(" ", 2)[1] ?? []), ...explanation.upColumns.map(identity => identity.split(" ", 1)[0] ?? ""),
+            ...signature.lookups.flatMap(lookup => lookup.read), ...signature.resources, ...signature.shared,
+        ];
+        for (const key of keys) {
+            for (;;) {
+                try {
+                    layoutNamed(explanation, key);
+                    break;
+                } catch (error) {
+                    if (!isPending(error)) throw error;
+                    await error.pending;
+                }
+            }
+        }
+    };
     /** Why a kernel can't read a value of a layout that isn't linear, as registration says (`unreadByKernels`). */
     const unread = (layout: Layout): string => layout.kind === "string" ? "a string, which kernels don't read yet"
         : layout.kind === "array" ? "an array of numbers, which kernels don't read yet" : "which isn't stored in linear memory";
@@ -239,22 +278,22 @@ export const describeSystems = async (sites: TransformedSites, format: (code: st
      */
     const mismatchOf = (explanation: KernelExplanation): string | null => {
         const reads = [
-            ...explanation.columns.flatMap(identity => identity.startsWith("field ") ? [identity.split(" ")[1] ?? ""] : []),
-            ...explanation.upColumns.map(identity => identity.split(" ")[0] ?? ""),
+            ...explanation.columns.flatMap(identity => identity.startsWith("field ") ? [identity.split(" ", 2)[1] ?? ""] : []),
+            ...explanation.upColumns.map(identity => identity.split(" ", 1)[0] ?? ""),
         ];
         for (const key of reads) {
-            const layout = layoutNamed(key);
+            const layout = layoutNamed(explanation, key);
             if (typeof layout === "string") return layout;
             if (layout !== undefined && layout.kind !== "linear") return `it reads ${key}, ${unread(layout)}`;
         }
         for (const key of explanation.signature.lookups.flatMap(lookup => lookup.read)) {
-            const layout = layoutNamed(key);
+            const layout = layoutNamed(explanation, key);
             if (typeof layout === "string") return layout;
             if (layout !== undefined && layout.kind !== "linear") return `a lookup reads ${key}, ${unread(layout)}`;
         }
         return null;
     };
-    const elsewhere = (key: string): string => `it reads ${key}, declared in another module, whose layout the world reads when it registers the system`;
+    const elsewhere = (key: string): string => `it reads ${key}, whose type the build can't read, so the world lays it out when it registers the system`;
 
     /** Places a kernel's columns, lookups and scalars as the world would (`bindKernel` in `world/kernels.ts`). */
     const place = (explanation: KernelExplanation, inputSchema: Schema | undefined, watchedBy: (lookup: string) => number): Placed => {
@@ -267,7 +306,7 @@ export const describeSystems = async (sites: TransformedSites, format: (code: st
         const dense: WasmColumn = { view: "f64", stride: 8, offset: 0, boolean: false, component: -1 };
         const ticks: WasmColumn = { view: "u32", stride: 4, offset: 0, boolean: false, component: -1 };
         const field = (key: string, json: string, id: number): WasmColumn | { readonly registration: string } | { readonly none: string } => {
-            const layout = layoutNamed(key);
+            const layout = layoutNamed(explanation, key);
             if (layout === undefined) return { registration: elsewhere(key) };
             if (typeof layout === "string") return { none: layout };
             if (layout.kind !== "linear") return { none: `it reads ${key}, ${unread(layout)}` };
@@ -278,9 +317,10 @@ export const describeSystems = async (sites: TransformedSites, format: (code: st
         };
         const columns: WasmColumn[] = [];
         for (const identity of explanation.columns) {
-            const [kind = "", key = "", json = "[]"] = identity.split(" ");
+            const [kind = "", key = ""] = identity.split(" ", 2);
+            const json = identity.slice(kind.length + key.length + 2);
             if (kind === "array") {
-                const layout = layoutNamed(key);
+                const layout = layoutNamed(explanation, key);
                 if (layout === undefined) return { registration: elsewhere(key) };
                 if (typeof layout === "string") return { none: layout };
                 if (layout.kind !== "array") return { none: `it reads ${key} as an array of numbers, which it isn't` };
@@ -300,7 +340,8 @@ export const describeSystems = async (sites: TransformedSites, format: (code: st
         }
         const upColumns: WasmColumn[] = [];
         for (const identity of explanation.upColumns) {
-            const [key = "", json = "[]"] = identity.split(" ");
+            const [key = ""] = identity.split(" ", 1);
+            const json = identity.slice(key.length + 1);
             const column = field(key, json, idOf(key));
             if ("registration" in column || "none" in column) return column;
             upColumns.push(column);
@@ -310,25 +351,26 @@ export const describeSystems = async (sites: TransformedSites, format: (code: st
         const lookups: WasmLookup[] = [];
         for (const lookup of signature.lookups) {
             for (const key of lookup.read) {
-                const layout = layoutNamed(key);
+                const layout = layoutNamed(explanation, key);
                 if (layout === undefined) return { registration: elsewhere(key) };
             }
             lookups.push({
                 reads: lookup.read.length,
                 watched: lookup.watches ? watchedBy(lookup.name) : 0,
+                written: lookup.write.map(key => lookup.read.indexOf(key)),
                 leaf: (read, path) => {
-                    const layout = layoutNamed(lookup.read[read] ?? "");
+                    const layout = layoutNamed(explanation, lookup.read[read] ?? "");
                     if (layout === undefined || typeof layout === "string" || layout.kind !== "linear") return null;
                     const found = layout.leaves.find(leaf => samePath(leaf.path, path));
                     return found === undefined ? null : { view: found.view, stride: layout.stride, offset: found.offset, boolean: found.scalar === "boolean" };
                 },
                 structured: read => {
-                    const layout = layoutNamed(lookup.read[read] ?? "");
+                    const layout = layoutNamed(explanation, lookup.read[read] ?? "");
                     return layout !== undefined && typeof layout !== "string" && layout.kind === "linear" && !layout.leaves.some(leaf => leaf.path.length === 0);
                 },
             });
         }
-        for (const resource of signature.resources) if (layoutNamed(resource) === undefined) return { registration: elsewhere(resource) };
+        for (const resource of signature.resources) if (layoutNamed(explanation, resource) === undefined) return { registration: elsewhere(resource) };
         let inputLayout: Layout | null = null;
         if (inputSchema !== undefined) {
             try {
@@ -340,7 +382,7 @@ export const describeSystems = async (sites: TransformedSites, format: (code: st
         }
         const scalarType = (scalar: WasmScalar): Type | null => {
             if (scalar.source === "args") return inputLayout === null ? null : leafType(inputLayout, scalar.path);
-            const layout = layoutNamed((scalar.source === "shared" ? signature.shared : signature.resources)[scalar.index] ?? "");
+            const layout = layoutNamed(explanation, (scalar.source === "shared" ? signature.shared : signature.resources)[scalar.index] ?? "");
             if (layout === undefined || typeof layout === "string") return null;
             // A typed array's in-place view gives its address and length; on the GPU, its copy's word address.
             if ((layout.kind === "linear" && layout.array !== undefined) || layout.kind === "array") return scalar.path.length === 1 && (scalar.path[0] === "byteOffset" || scalar.path[0] === "length" || scalar.path[0] === "address") ? "number" : null;
@@ -348,25 +390,35 @@ export const describeSystems = async (sites: TransformedSites, format: (code: st
         };
         const scalarKind = (scalar: WasmScalar): ScalarKind => {
             if (scalar.source === "resource" && arraysOf(explanation)(scalar.index) !== null) return "u32";
-            const layout = scalar.source === "shared" ? layoutNamed(signature.shared[scalar.index] ?? "") : undefined;
+            const layout = scalar.source === "shared" ? layoutNamed(explanation, signature.shared[scalar.index] ?? "") : undefined;
             const leaf = layout === undefined || typeof layout === "string" || layout.kind !== "linear" ? undefined : layout.leaves.find(candidate => samePath(candidate.path, scalar.path));
             return leaf === undefined ? "f32" : leaf.scalar === "boolean" ? "bool" : leaf.scalar === "i32" || leaf.scalar === "u32" || leaf.scalar === "f64" ? leaf.scalar : "f32";
         };
         return { columns, upColumns, scalarType, scalarKind, lookups };
     };
 
-    /** A kernel's WASM, as WAT, with how it runs its rows, or why there's none. */
-    const wasmOf = (explanation: KernelExplanation, declaration: ObjectExpression, inputSchema: Schema | undefined, count: (node: Node) => number): { readonly backend: Backend; readonly lanes: string | null } => {
-        if (explanation.program === null) return { backend: { kind: "none", reason: explanation.unprogrammed ?? unprogrammable(explanation.statements) }, lanes: null };
+    /** A kernel's WASM, or why there's none, or none the build can tell of. */
+    const generatedOf = (explanation: KernelExplanation, declaration: ObjectExpression, body: Node, inputSchema: Schema | undefined): WasmKernel | { readonly registration: string } | { readonly none: string } => {
+        if (explanation.program === null) return { none: unprogrammable(explanation) };
+        const count = (list: Node): number => {
+            const names = createLists(module, sites.link, [declaration, body]).names(list);
+            return "error" in names ? 0 : names.length;
+        };
         const placed = place(explanation, inputSchema, lookup => listLength(declaration, ["lookup", lookup, "changed"], count));
-        if ("registration" in placed) return { backend: { kind: "registration", reason: placed.registration }, lanes: null };
-        if ("none" in placed) return { backend: { kind: "none", reason: placed.none }, lanes: null };
+        if ("registration" in placed || "none" in placed) return placed;
         const { signature } = explanation;
         // An `up` kernel's runner passes only the rows that pass its filters.
         const filters = signature.up !== null ? 0 : listLength(declaration, ["components", "added"], count) + listLength(declaration, ["components", "changed"], count);
         const generated = generateWasmOrReason(explanation.program, placed.columns, placed.scalarType, true, filters, placed.lookups, placed.upColumns,
             explanation.operators, [], [], true, arraysOf(explanation), true);
-        if (typeof generated === "string") return { backend: { kind: "none", reason: generated }, lanes: null };
+        return typeof generated === "string" ? { none: generated } : generated;
+    };
+
+    /** A kernel's WASM, as WAT, with how it runs its rows, or why there's none. */
+    const wasmOf = (explanation: KernelExplanation, declaration: ObjectExpression, body: Node, inputSchema: Schema | undefined): { readonly backend: Backend; readonly lanes: string | null } => {
+        const generated = generatedOf(explanation, declaration, body, inputSchema);
+        if ("registration" in generated) return { backend: { kind: "registration", reason: generated.registration }, lanes: null };
+        if ("none" in generated) return { backend: { kind: "none", reason: generated.none }, lanes: null };
         const printed = printWat(generated.bytes);
         if ("failure" in printed) return { backend: { kind: "none", reason: `its WASM can't be printed: ${printed.failure}` }, lanes: null };
         const lanes = generated.lanes === null ? "a row at a time"
@@ -377,7 +429,7 @@ export const describeSystems = async (sites: TransformedSites, format: (code: st
 
     /** By resource, the typed array a kernel's resource is, from its layout; null for any other. */
     const arraysOf = (explanation: KernelExplanation) => (resource: number): WasmArray | null => {
-        const layout = layoutNamed(explanation.signature.resources[resource] ?? "");
+        const layout = layoutNamed(explanation, explanation.signature.resources[resource] ?? "");
         // An array of numbers' length is its view's, read at each call.
         if (typeof layout === "object" && layout.kind === "array") return layout.element === null ? { name: "Uint8Array", length: 0, items: itemsOf(layout.items) } : { name: arrayConstructorNames[layout.element], length: 0 };
         return typeof layout === "object" && layout.kind === "linear" ? layout.array ?? null : null;
@@ -385,7 +437,7 @@ export const describeSystems = async (sites: TransformedSites, format: (code: st
 
     /** A GPU kernel's compute shader, or why there's none. */
     const wgslOf = (explanation: KernelExplanation, inputSchema: Schema | undefined): { readonly code: string } | { readonly reason: string; readonly registration?: true } => {
-        if (explanation.program === null) return { reason: explanation.unprogrammed ?? unprogrammable(explanation.statements) };
+        if (explanation.program === null) return { reason: unprogrammable(explanation) };
         // GPU kernels have no lookups, so watch nothing.
         const placed = place(explanation, inputSchema, () => 0);
         if ("registration" in placed) return { reason: placed.registration, registration: true };
@@ -411,7 +463,9 @@ export const describeSystems = async (sites: TransformedSites, format: (code: st
         }
         const compiled = await sites.compile(declaration, body, "gpu");
         if (!("explain" in compiled)) return { kind: "none", reason: `${need}: ${clause(compiled.message)}` };
-        const shader = wgslOf(compiled.explain(), inputSchema);
+        const explanation = compiled.explain();
+        await loadLayouts(explanation);
+        const shader = wgslOf(explanation, inputSchema);
         if ("code" in shader) return { kind: "eligible", code: shader.code, reason: "With `kernel: \"gpu\"`, it would run as this compute shader in a world with a GPU device" };
         return shader.registration === true ? { kind: "registration", reason: shader.reason } : { kind: "none", reason: `${need}: ${clause(shader.reason)}` };
     };
@@ -434,15 +488,20 @@ export const describeSystems = async (sites: TransformedSites, format: (code: st
         return "world";
     };
 
+    /** The schema of a system's input, which the input pass gives its call as its third argument. */
+    const inputSchemaOf = (argument: Node | undefined): Schema | undefined => {
+        const input = argument?.type === "ObjectExpression" ? valueOf(argument) : undefined;
+        return isSchema(input) ? input : undefined;
+    };
+
     const formatted = (kernel: CompiledKernel): string => format(`export const create = ${kernel.create};\n`);
 
-    const described: DescribedSystem[] = [];
-    const visit = async (node: Node, nested: boolean): Promise<void> => {
+    const visit = async (node: Node, nested: boolean, described: DescribedSystem[]): Promise<void> => {
         const created = node.type === "CallExpression" ? createdBy(node, locals) : null;
         const system = node.type === "CallExpression" && (created === "system" || created === "render") ? await describeCall(node, created, nested) : null;
         if (system !== null) described.push(system);
         const inner = nested || isFunction(node);
-        for (const child of children(node)) await visit(child, inner);
+        for (const child of children(node)) await visit(child, inner, described);
     };
 
     const describeCall = async (node: SimpleCallExpression, created: "system" | "render", nested: boolean): Promise<DescribedSystem | null> => {
@@ -456,7 +515,7 @@ export const describeSystems = async (sites: TransformedSites, format: (code: st
         const body = given?.type === "Identifier" ? functionOf(module.bindings.get(given.name)) ?? given : given;
         const kernelValue = declaration === undefined ? null : propertyOf(declaration, "kernel");
         const literal = kernelValue?.type === "Literal" ? kernelValue.value : null;
-        const kernel: boolean | "gpu" | null = literal === true || literal === false ? literal : literal === "gpu" ? "gpu" : null;
+        const kernel: DescribedSystem["kernel"] = literal === true || literal === false || literal === "wasm" || literal === "gpu" ? literal : null;
         const kind: SystemKind = created === "render" ? "render"
             : declaration === undefined ? "per-run"
             : propertyOf(declaration, "readonly") !== null ? "readonly"
@@ -468,8 +527,7 @@ export const describeSystems = async (sites: TransformedSites, format: (code: st
             runs: kind === "render" ? `Its body as written, once per run, on "${thread}", while the world has a GPU device` : `Its body as written, on the "${thread}" thread`,
             js: { kind: "none", reason }, wasm: { kind: "none", reason }, wgsl,
         });
-        const input = third?.type === "ObjectExpression" ? valueOf(third) : undefined;
-        const inputSchema = isSchema(input) ? input : undefined;
+        const inputSchema = inputSchemaOf(third);
         const written = (): string => body !== undefined && body.type !== "SpreadElement" && isFunction(body) && declaration !== undefined
             ? threadOf(declaration, body, kind === "render" ? positionsOf("render", declaration) : positionsOf("system", declaration)) : "world";
         if (kind === "render") return asWritten("a render system runs as written, recording GPU work with shaders of your own; `Gpu.wgsl` gives them their accessors", "world");
@@ -479,10 +537,6 @@ export const describeSystems = async (sites: TransformedSites, format: (code: st
         if (declaration === undefined || body === undefined || body.type === "SpreadElement" || !isFunction(body)) {
             return asWritten(declaration === undefined ? "its declaration isn't written in its call, so the build can't read whether it's a kernel" : "its body isn't a function written in place or bound at module scope, so the build can't read it", "world");
         }
-        const count = (list: Node): number => {
-            const names = createLists(module, sites.link, [declaration, body]).names(list);
-            return "error" in names ? 0 : names.length;
-        };
         const thread = threadOf(declaration, body, positionsOf("system", declaration));
         const compiled = sites.kernels.get(node);
         if (compiled === undefined) {
@@ -497,13 +551,14 @@ export const describeSystems = async (sites: TransformedSites, format: (code: st
             return asWritten(reason, thread, wgsl);
         }
         const explanation = compiled.kernel.explain();
+        await loadLayouts(explanation);
         const mismatch = mismatchOf(explanation);
         if (mismatch !== null && !compiled.required) return asWritten(`its body isn't a kernel: ${mismatch}`, thread, await wouldBeGpu(declaration, body, inputSchema));
         if (mismatch !== null) {
             const reason = `registering it fails, since ${mismatch}`;
             return { ...base, runs: `Nothing: ${reason}`, js: { kind: "none", reason }, wasm: { kind: "none", reason }, wgsl: { kind: "none", reason } };
         }
-        const wasm = wasmOf(explanation, declaration, inputSchema, count);
+        const wasm = wasmOf(explanation, declaration, body, inputSchema);
         const cpu = wasm.lanes !== null
             ? `WASM on the kernel pool's workers, ${wasm.lanes}; the JS kernel where the world can't run WASM, without shared memory or where a content security policy forbids it`
             : "The JS kernel, on the kernel pool's workers";
@@ -516,6 +571,53 @@ export const describeSystems = async (sites: TransformedSites, format: (code: st
         return { ...base, runs: cpu, js, wasm: wasm.backend, wgsl: await wouldBeGpu(declaration, body, inputSchema) };
     };
 
-    await visit(program, false);
-    return described;
+    return {
+        systems: async () => {
+            const described: DescribedSystem[] = [];
+            await visit(program, false, described);
+            return described;
+        },
+        withoutWasm: async node => {
+            const compiled = sites.kernels.get(node);
+            const [first, body, input] = node.arguments;
+            const declaration = literalOf(first);
+            if (compiled === undefined || declaration === undefined || body === undefined) return null;
+            const explanation = compiled.kernel.explain();
+            await loadLayouts(explanation);
+            const mismatch = mismatchOf(explanation);
+            if (mismatch !== null) return mismatch;
+            const generated = generatedOf(explanation, declaration, body, inputSchemaOf(input));
+            return "none" in generated ? generated.none : null;
+        },
+    };
+};
+
+/** A module's describer, loading the modules its systems' lists are imported from as reading reaches them. */
+const describerOf = async (sites: TransformedSites, format: (code: string) => string): Promise<Describer> => {
+    for (;;) {
+        try {
+            return createDescriber(sites, format);
+        } catch (error) {
+            if (!isPending(error)) throw error;
+            await error.pending;
+        }
+    }
+};
+
+/** Describes each system of a transformed module; `format` prints JavaScript readably. */
+export const describeSystems = async (sites: TransformedSites, format: (code: string) => string): Promise<readonly DescribedSystem[]> =>
+    (await describerOf(sites, format)).systems();
+
+/**
+ * Those of the kernels that calls of a transformed module declare that have no WASM, each with why. One whose WASM only
+ * the world can generate, from what the build can't see, isn't among them.
+ */
+export const withoutWasm = async (sites: TransformedSites, nodes: readonly SimpleCallExpression[]): Promise<ReadonlyMap<SimpleCallExpression, string>> => {
+    const describer = await describerOf(sites, code => code);
+    const reasons = new Map<SimpleCallExpression, string>();
+    for (const node of nodes) {
+        const reason = await describer.withoutWasm(node);
+        if (reason !== null) reasons.set(node, reason);
+    }
+    return reasons;
 };

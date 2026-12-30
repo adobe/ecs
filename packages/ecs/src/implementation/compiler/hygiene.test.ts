@@ -57,6 +57,24 @@ it("runs a kernel whose names are the kernel emitter's", async () => {
     expect(read.sort((a, b) => (a[0] ?? 0) - (b[0] ?? 0))).toEqual([[105, 2, 3, 103, 5, 6, 7], [125, 12, 13, 113, 15, 16, 17]]);
 });
 
+/** Sites a function declaration's systems have, which prepare themselves, reading the same keys. */
+function made() {
+    return System.create(({ commands }) => {
+        const spawned = commands.spawn([p, c, l, s])({ [p]: 1, [c]: 2, [l]: 3, [s]: 4 });
+        commands.add(spawned, [e, v0, v1], { [e]: 5, [v0]: 6, [v1]: 7 });
+    });
+}
+
+it("spawns and adds in a system a function declaration makes, through keys named so too", async () => {
+    await using world = createWorld({ [workers]: 0 });
+    const system = made();
+    await world.run(system);
+    await world.run(system);
+    read.length = 0;
+    await world.run(readAll);
+    expect(read).toEqual([[1, 2, 3, 4, 5, 6, 7], [1, 2, 3, 4, 5, 6, 7]]);
+});
+
 it("spawns and adds through keys named as the generated code's bindings", async () => {
     await using world = createWorld({ [workers]: 0 });
     await world.run(spawn);

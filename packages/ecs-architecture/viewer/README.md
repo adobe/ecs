@@ -14,7 +14,7 @@ An app's `Architecture.plugin()` in its Vite config shows the map at `/architect
 
 ```json
 "scripts": { "architecture": "ecs-architecture map" },
-"devDependencies": { "@adobe/ecs-architecture": "^0.10.0" }
+"devDependencies": { "@adobe/ecs-architecture": "^0.11.0" }
 ```
 
 That writes `dist/architecture/`: the viewer's built files, `index.html`, `viewer.js`, `viewer.css` and

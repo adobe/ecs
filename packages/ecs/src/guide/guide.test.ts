@@ -17,7 +17,7 @@ const teaches: { readonly [chapter: string]: readonly string[] } = {
     traits: ["reference: \"owner\"", "reference: \"weak\"", "within: typeof selected", "interface Traits<N>", "Component.With<typeof instanced>"],
     lookups: ["lookup: { enemy: { with", "lookup.enemy(", "changed: [health]", "changed", "write: [health]"],
     indexes: ["Index.create", "key", "lookup: { at: { index: grid } }", "sorted: true", "{ \">=\": 90 }", "order: byScore", "unique: true", "key: []", "length", "at(i)", "changed: true"],
-    kernels: ["kernel: true", "kernel: false", "F32", "Uint8Array", "length: 8", "resources[trail]["],
+    kernels: ["kernel: true", "kernel: \"wasm\"", "kernel: false", "F32", "Uint8Array", "length: 8", "resources[trail]["],
     reductions: ["reduce: \"+\"", "\"max\"", "reduce[total]("],
     gpu: ["kernel: \"gpu\"", "System.render", "accessors", "tables", "table.bind(pass)", "table.count", "Gpu.wgsl(draw)"],
     hierarchies: ["reference: \"owner\"", "Entity<typeof Placed>", "up: { through: parent }", "up", "null"],

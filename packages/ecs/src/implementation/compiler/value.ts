@@ -20,8 +20,8 @@ export type Value =
      * module names it, and its value, evaluated where the struct is written.
      */
     | { readonly kind: "keyed"; readonly fields: readonly (readonly [string, Expression])[] }
-    /** With `up`, a component of the row's parent, read through `up`. */
-    | { readonly kind: "component"; readonly component: string; readonly path: Path; readonly up?: true }
+    /** With `up`, a component of the row's parent, read through `up`; `optional` where it's read as `up?.[key]`, which only a fallback takes. */
+    | { readonly kind: "component"; readonly component: string; readonly path: Path; readonly up?: true; readonly optional?: true }
     | { readonly kind: "snapshot"; readonly snapshot: Snapshot; readonly path: Path }
     /** An array of numbers, the row's or a resource's, read and written element by element in place: `component` names the row's. */
     | { readonly kind: "array"; readonly array: ArraySource; readonly component: string | null; readonly structs: boolean }

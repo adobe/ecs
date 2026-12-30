@@ -3,12 +3,13 @@ import { blockShift, chunkShift, type Program } from './kernel.js';
 import type { Reduction } from '../../interface/resource/reduction.js';
 import { arrayConstructorNames, bytesOf, isNarrow, isSigned, type View } from '../../interface/registry/layout.js';
 import type { TypedArrays } from '../../interface/schema/schema.js';
+import { expressionKey } from './expression-key.js';
 import { forwardLocals } from './forward-locals.js';
 import { withoutIntrinsics } from './intrinsics.js';
 import { entityWords } from './entities.js';
 
 import {
-    indexParameterCount, importsOf, instantiateWasm, noSharedValues, scalarOfExpression, scalarValue, scalarValues,
+    commandBlockBytes, commandBytes, indexParameterCount, importsOf, instantiateWasm, noSharedValues, scalarOfExpression, scalarValue, scalarValues, takeCommands,
     type ArrayItems, type Type, type WasmColumn, type WasmIndexLookup, type WasmKernel, type WasmKeyValue, type WasmLookup, type WasmProbe, type WasmRun, type WasmScalar,
 } from './wasm-runtime.js';
 
@@ -113,6 +114,12 @@ const unsupported = (reason: string): Error => {
     const error = new Error(reason);
     reasons.set(error, reason);
     return error;
+};
+/** What an `unsupported` error says; any other is thrown on. */
+const reasonOf = (error: unknown): string => {
+    const reason = typeof error === "object" && error !== null ? reasons.get(error) : undefined;
+    if (reason === undefined) throw error;
+    return reason;
 };
 /** Thrown when a program can't run four rows at a time; the scalar loop handles every row instead. */
 const notVectorizable = Symbol("notVectorizable");
@@ -228,6 +235,7 @@ const readsArrays = (statements: readonly Statement[]): boolean => {
             case "block": case "loop": case "intrinsic": return readsArrays(statement.body);
             case "branchIf": return reads(statement.test);
             case "find": return reads(statement.entity);
+            case "command": return reads(statement.entity) || (statement.value !== null && reads(statement.value));
             case "lookupStore": return reads(statement.value);
             case "probe": return statement.values.some(reads);
             case "listRow": return reads(statement.index);
@@ -239,6 +247,9 @@ const readsArrays = (statements: readonly Statement[]): boolean => {
 /** A typed array resource as kernels address it: its elements' type and how many it has. */
 /** A resource read in place: a typed array, or an array of structs, its bytes as a `Uint8Array`'s and its elements laid out as `items`. */
 export type WasmArray = { readonly name: keyof TypedArrays; readonly length: number; readonly items?: ArrayItems };
+
+/** Vectors a loop over groups of rows computes once: where in the code, that code, and each vector's local by what it holds. */
+type Invariants = { readonly at: number; readonly code: number[]; readonly vectors: Map<string, number> };
 
 export const generateWasmOrReason = (
     source: Program,
@@ -271,7 +282,7 @@ export const generateWasmOrReason = (
     const scalarIndex = new Map<string, number>();
     const imports: string[] = [];
     const scalarOf = (scalar: WasmScalar): number => {
-        const key = JSON.stringify(scalar);
+        const key = expressionKey(scalar);
         let index = scalarIndex.get(key);
         if (index === undefined) {
             if (scalarTypes(scalar) === null) throw unsupported("it reads a resource or input value that isn't a number or boolean");
@@ -349,6 +360,14 @@ export const generateWasmOrReason = (
         }
     };
 
+    // A leaf's type is its lookup's, so the lookups come before the types of the locals holding what they found.
+    try {
+        collectFinds(program.body);
+    }
+    catch (error) {
+        return reasonOf(error);
+    }
+
     // Local types, to a fixed point over assignments.
     const localTypes: (Type | undefined)[] = new Array(program.locals);
     const typeOf = (expression: Expression): Type => {
@@ -365,7 +384,7 @@ export const generateWasmOrReason = (
             case "logical": return join(typeOf(expression.left), typeOf(expression.right));
             case "conditional": return join(typeOf(expression.consequent), typeOf(expression.alternate));
             case "math": return "number";
-            case "found": case "upFound": case "lookupHas": case "lookupTruthy": return "boolean";
+            case "found": case "upFound": case "present": case "lookupHas": case "lookupTruthy": return "boolean";
             case "upLeaf": return upColumns[expression.column]?.boolean === true ? "boolean" : "number";
             case "lookupLeaf": {
                 const lookup = lookupOfHandle.get(expression.handle);
@@ -581,7 +600,9 @@ export const generateWasmOrReason = (
     const cheap = (expression: Expression, budget = { left: 24 }): boolean => {
         if (--budget.left < 0) return false;
         switch (expression.kind) {
-            case "number": case "boolean": case "local": case "column": case "resource": case "args": case "shared": case "found": case "upFound": return true;
+            case "number": case "boolean": case "local": case "resource": case "args": case "shared": case "found": case "upFound": case "present": return true;
+            // One the archetype may lack has no address to read where a test doesn't prove it's there.
+            case "column": return columns[expression.column].optional !== true;
             case "unary": return cheap(expression.operand, budget);
             case "binary":
                 if (expression.operator === "**" || (expression.operator === "%" && !(expression.right.kind === "number" && expression.right.value !== 0 && exactInteger(expression.left) && integral(expression.right)))) return false;
@@ -901,6 +922,9 @@ export const generateWasmOrReason = (
     /** i32 locals set on entry: the run's tick as stored, and `lastRun`'s threshold (`newerThreshold`). */
     let tickLocal = 0;
     let newerLocal = 0;
+    /** For a body issuing commands: the parameter holding its block's address, and the i32 local counting the bytes it has appended there. */
+    let commandsParameter = 0;
+    let commandsLocal = 0;
     const code: number[] = [];
     const extraLocals: number[] = [];
     /**
@@ -918,11 +942,11 @@ export const generateWasmOrReason = (
     /** In the interleaved loop, the program locals held as f32 lanes: numbers every assignment gives an f32 exactly. */
     let floatLocals: readonly boolean[] = [];
     /**
-     * While the interleaved loop is generated: the vectors the same in every group, by what they hold, each computed once
-     * into its local by `code` inserted at `at`, before the groups.
+     * While a loop over groups of rows is generated: the vectors the same in every group, by what they hold, each computed
+     * once into its local by `code` inserted at `at`, before the groups. Constants too: engines make them again each group.
      */
-    let invariants: { readonly at: number; readonly code: number[]; readonly vectors: Map<string, number> } | null = null;
-    /** Leaves a vector the same in every row, which `emitVector` computes: in the interleaved loop, once, before its groups. */
+    let invariants: Invariants | null = null;
+    /** Leaves a vector the same in every row, which `emitVector` computes: in a loop over groups of rows, once, before them. */
     const invariantVector = (key: string, emitVector: () => void): void => {
         if (invariants === null) return emitVector();
         let local = invariants.vectors.get(key);
@@ -1023,6 +1047,7 @@ export const generateWasmOrReason = (
                 case "block": case "loop": columnsUsed(statement.body, used); break;
                 case "branchIf": read(statement.test); break;
                 case "find": read(statement.entity); break;
+                case "command": read(statement.entity); if (statement.value !== null) read(statement.value); break;
                 case "lookupStore": read(statement.value); break;
                 case "probe": statement.values.forEach(read); break;
                 case "listRow": read(statement.index); break;
@@ -1322,6 +1347,13 @@ export const generateWasmOrReason = (
     const emitCall = (functionName: string): void => {
         code.push(op.call, ...unsigned(importOf(functionName)));
     };
+    /** Gives the commands appended since it last did to its caller's own path. */
+    const emitTakeCommands = (): void => {
+        // Every import takes two f64s.
+        code.push(op.localGet, ...unsigned(commandsLocal), op.f64ConvertI32U, op.f64Const, ...float64(0));
+        emitCall(takeCommands);
+        code.push(op.drop);
+    };
 
     /**
      * Leaves 1 (i32) if an expression's value is truthy: comparisons as the i32 they compute, `!` as its negation, and
@@ -1340,6 +1372,10 @@ export const generateWasmOrReason = (
             }
             address(expression.column);
             code.push(op.i32Load8u, 0, ...unsigned(columnOffset(expression.column)), op.i32Const, 0, op.i32Ne);
+            return;
+        }
+        if (expression.kind === "present") {
+            code.push(op.localGet, ...unsigned(columnParameter(expression.column)), op.i32Const, 0, op.i32Ne);
             return;
         }
         if (!hoisted.has(expression)) {
@@ -1428,6 +1464,7 @@ export const generateWasmOrReason = (
                 return;
             }
             case "upFound": code.push(op.localGet, ...unsigned(upParameter(2)), op.f64ConvertI32U); return;
+            case "present": code.push(op.localGet, ...unsigned(columnParameter(expression.column)), op.i32Const, 0, op.i32Ne, op.f64ConvertI32U); return;
             case "upLeaf": case "column": {
                 const { view, boolean } = expression.kind === "upLeaf" ? upColumns[expression.column] : columns[expression.column];
                 const offset = expression.kind === "upLeaf" ? upColumns[expression.column].offset : columnOffset(expression.column);
@@ -2882,8 +2919,9 @@ export const generateWasmOrReason = (
         const fits = (statements: readonly Statement[]): boolean => statements.every(inner => {
             if (--budget.left < 0) return false;
             switch (inner.kind) {
-                case "stamp": return true;
-                case "store": return columns[inner.column].component >= 0 && rowAddresses.has(inner.column) && cheap(inner.value);
+                // Both arms' columns are read and written back whichever runs, so one the archetype may lack branches.
+                case "stamp": return columns[inner.column].optional !== true;
+                case "store": return columns[inner.column].optional !== true && columns[inner.column].component >= 0 && rowAddresses.has(inner.column) && cheap(inner.value);
                 case "set": return !accumulators.includes(inner.local) && cheap(inner.value);
                 case "resourceStore": return cheap(inner.element) && cheap(inner.value);
                 case "arrayStore": return false;
@@ -3004,6 +3042,26 @@ export const generateWasmOrReason = (
             case "next": code.push(op.br, ...unsigned(labels.length - 1 - labels.lastIndexOf("next"))); return;
             case "find": return emitFind(current.handle, current.lookup, current.entity);
             case "lookupStore": return emitLookupStore(current.handle, current.read, current.path, current.value);
+            // Appends the entity, any value and the command's index to the block its caller gives, handing it back when it's full.
+            case "command": {
+                const at = (): number[] => [op.localGet, ...unsigned(commandsParameter), op.localGet, ...unsigned(commandsLocal), op.i32Add];
+                code.push(...at());
+                emit(current.entity);
+                code.push(op.f64Store, 3, 0);
+                if (current.value !== null) {
+                    // A boolean component takes `true` or `false`, which an f64 doesn't tell from a number.
+                    if (typeOf(current.value) !== "number") throw unsupported("it gives a command a value that may be a boolean");
+                    code.push(...at());
+                    emit(current.value);
+                    code.push(op.f64Store, 3, 8);
+                }
+                code.push(...at(), op.i32Const, ...signed(current.command), op.i32Store, 2, 16);
+                code.push(op.localGet, ...unsigned(commandsLocal), op.i32Const, ...signed(commandBytes), op.i32Add, op.localTee, ...unsigned(commandsLocal));
+                code.push(op.i32Const, ...signed(commandBlockBytes), op.i32Eq, op.if, 0x40);
+                emitTakeCommands();
+                code.push(op.i32Const, 0, op.localSet, ...unsigned(commandsLocal), op.end);
+                return;
+            }
             case "lookupStamp": return emitLookupStamp(current.handle, current.read);
             case "probe": return emitProbe(current.list, current.first, current.probe, current.values);
             case "listRow": return emitListRow(current.row, current.list, current.index);
@@ -3048,7 +3106,12 @@ export const generateWasmOrReason = (
     const vectorConstant = (values: readonly number[]): number[] => wide
         ? [...simd(vop.const), ...[0, 1].flatMap(lane => float64(values[lane] ?? 0))]
         : [...simd(vop.const), ...[0, 1, 2, 3].flatMap(lane => float32(values[lane] ?? 0))];
-    const splatConstant = (value: number): number[] => vectorConstant([value, value, value, value]);
+    /** Leaves a vector of constant lanes. */
+    const emitConstant = (values: readonly number[]): void => {
+        const constant = vectorConstant(values);
+        invariantVector(`constant ${constant.join()}`, () => { code.push(...constant); });
+    };
+    const emitSplatConstant = (value: number): void => emitConstant([value, value, value, value]);
     const arithmeticVector = wide
         ? { "+": vop.f64Add, "-": vop.f64Sub, "*": vop.f64Mul, "/": vop.f64Div }
         : { "+": vop.f32Add, "-": vop.f32Sub, "*": vop.f32Mul, "/": vop.f32Div };
@@ -3076,12 +3139,16 @@ export const generateWasmOrReason = (
     /** A value that's the same for every lane, splatted: demoted to f32 for f32 lanes, as a lane computes. */
     const emitSplat = (expression: Expression): void => {
         if (expression.kind === "number") {
-            code.push(...vectorConstant(new Array<number>(4).fill(expression.value)));
+            emitSplatConstant(expression.value);
             return;
         }
-        emit(expression);
-        if (wide) code.push(...simd(vop.f64Splat));
-        else code.push(op.f32DemoteF64, ...simd(vop.f32Splat));
+        const splat = (): void => {
+            emit(expression);
+            if (wide) code.push(...simd(vop.f64Splat));
+            else code.push(op.f32DemoteF64, ...simd(vop.f32Splat));
+        };
+        if (rowIndependent(expression)) invariantVector(`splat ${expressionKey(expression)}`, splat);
+        else splat();
     };
     /** `Math` functions with a vector equivalent; `fround` is the identity in f32 and a demotion and promotion in f64. */
     const emitVectorMath = (functionName: string, count: number): void => {
@@ -3162,22 +3229,26 @@ export const generateWasmOrReason = (
 
     const vectorTruthy = (type: Type): void => {
         if (type === "boolean") {
-            code.push(...splatConstant(0), ...simd(comparisonVector["!="] ?? vop.f32Ne));
+            emitSplatConstant(0);
+            code.push(...simd(comparisonVector["!="] ?? vop.f32Ne));
             return;
         }
         const value = scratch(v128Type);
-        code.push(op.localTee, ...unsigned(value), ...splatConstant(0), ...simd(comparisonVector["!="] ?? vop.f32Ne));
+        code.push(op.localTee, ...unsigned(value));
+        emitSplatConstant(0);
+        code.push(...simd(comparisonVector["!="] ?? vop.f32Ne));
         code.push(op.localGet, ...unsigned(value), op.localGet, ...unsigned(value), ...simd(comparisonVector["=="] ?? vop.f32Eq), ...simd(vop.and));
     };
     /** A lane mask as a value: 1 where set, 0 elsewhere. */
     const maskValue = (): void => {
-        code.push(...splatConstant(1), ...simd(vop.and));
+        emitSplatConstant(1);
+        code.push(...simd(vop.and));
     };
 
     const rowsEmit = (expression: Expression): void => {
         switch (expression.kind) {
-            case "number": code.push(...splatConstant(expression.value)); return;
-            case "boolean": code.push(...splatConstant(expression.value ? 1 : 0)); return;
+            case "number": return emitSplatConstant(expression.value);
+            case "boolean": return emitSplatConstant(expression.value ? 1 : 0);
             case "local": code.push(op.localGet, ...unsigned(rowsLocal(expression.local))); return;
             case "resource": case "args": case "shared": return emitSplat(expression);
             case "column":
@@ -3201,7 +3272,7 @@ export const generateWasmOrReason = (
                     const rightType = typeOf(right);
                     if (leftType === "mixed" || rightType === "mixed") throw unsupported("it compares with === or !== a value that may be a boolean or a number");
                     if (leftType !== rightType) {
-                        code.push(...splatConstant(operator === "===" ? 0 : 1));
+                        emitSplatConstant(operator === "===" ? 0 : 1);
                         return;
                     }
                 }
@@ -3365,12 +3436,15 @@ export const generateWasmOrReason = (
         groupRows = vectorLanes;
         const vectorEnd = scratch(i32Type);
         code.push(op.localGet, 1, op.localGet, 0, op.i32Sub, op.i32Const, ...signed(-groupRows), op.i32And, op.localGet, 0, op.i32Add, op.localSet, ...unsigned(vectorEnd));
+        const own: Invariants = invariants = { at: code.length, code: [], vectors: new Map() };
         code.push(op.block, 0x40, op.loop, 0x40);
         code.push(op.localGet, ...unsigned(rowLocal), op.localGet, ...unsigned(vectorEnd), op.i32GeS, op.brIf, 1);
         mask = null;
         rowsGroup();
         code.push(op.localGet, ...unsigned(rowLocal), op.i32Const, ...signed(groupRows), op.i32Add, op.localSet, ...unsigned(rowLocal), op.br, 0);
         code.push(op.end, op.end);
+        code.splice(own.at, 0, ...own.code);
+        invariants = null;
     };
     /** One group of a vector's lanes of rows, from the row local, under `mask` if any. */
     const rowsGroup = (): void => {
@@ -3637,11 +3711,12 @@ export const generateWasmOrReason = (
     const floatVector = (expression: Expression): void => {
         work.spent++;
         if (expression.kind === "number") {
-            code.push(...simd(vop.const), ...[0, 1, 2, 3].flatMap(() => float32(expression.value)));
+            const lanes = [0, 1, 2, 3].flatMap(() => float32(expression.value));
+            invariantVector(`constant bytes ${lanes.join()}`, () => { code.push(...simd(vop.const), ...lanes); });
             return;
         }
         if (hoisted.has(expression) || rowIndependent(expression)) {
-            invariantVector(`f32 ${JSON.stringify(expression)}`, () => {
+            invariantVector(`f32 ${expressionKey(expression)}`, () => {
                 emit(expression);
                 code.push(op.f32DemoteF64, ...simd(vop.f32Splat));
             });
@@ -3710,11 +3785,11 @@ export const generateWasmOrReason = (
         if (expression.kind === "number") {
             // `| 0` is JS's ToInt32, as `emitInteger` computes it.
             const bytes = new Uint8Array(new Int32Array(4).fill(expression.value | 0).buffer);
-            code.push(...simd(vop.const), ...bytes);
+            invariantVector(`constant bytes ${bytes.join()}`, () => { code.push(...simd(vop.const), ...bytes); });
             return;
         }
         if (hoisted.has(expression) || rowIndependent(expression)) {
-            invariantVector(`i32 ${JSON.stringify(expression)}`, () => {
+            invariantVector(`i32 ${expressionKey(expression)}`, () => {
                 emitInteger(expression);
                 code.push(...simd(vop.i32Splat));
             });
@@ -3912,7 +3987,7 @@ export const generateWasmOrReason = (
     const maskVector = (expression: Expression): void => {
         work.spent++;
         if (hoisted.has(expression) || rowIndependent(expression)) {
-            invariantVector(`mask ${JSON.stringify(expression)}`, () => {
+            invariantVector(`mask ${expressionKey(expression)}`, () => {
                 emitCondition(expression);
                 code.push(...simd(vop.i32Splat), ...simd(vop.i32Neg));
             });
@@ -4551,6 +4626,7 @@ export const generateWasmOrReason = (
                     case "store": countExpression(statement.value); break;
                     case "branchIf": countExpression(statement.test); break;
                     case "find": countExpression(statement.entity); break;
+                    case "command": countExpression(statement.entity); if (statement.value !== null) countExpression(statement.value); break;
                     case "lookupStore": countExpression(statement.value); break;
                     case "if": countExpression(statement.test); countStatements(statement.consequent); countStatements(statement.alternate); break;
                     case "block": case "loop": countStatements(statement.body); break;
@@ -4625,7 +4701,7 @@ export const generateWasmOrReason = (
                 const result = lanes.map(lane => lane === undefined ? undefined : part(lane));
                 return defined.every(({ i }) => result[i] !== undefined) ? result : null;
             };
-            if (defined.every(({ lane }) => JSON.stringify(lane) === JSON.stringify(first))) return { kind: "splat", expression: first };
+            if (defined.every(({ lane }) => expressionKey(lane) === expressionKey(first))) return { kind: "splat", expression: first };
             if (defined.every(({ lane }) => lane.kind === "number")) return { kind: "constant", values: lanes.map(lane => lane?.kind === "number" ? lane.value : 0) };
             if (first.kind === "local") {
                 const pack = packOfLocal.get(first.local);
@@ -4730,7 +4806,7 @@ export const generateWasmOrReason = (
         switch (expression.kind) {
             case "pack": code.push(op.localGet, ...unsigned(expression.pack.local)); return;
             case "load": return loadWindow(expression.column, expression.window);
-            case "constant": code.push(...vectorConstant(expression.values)); return;
+            case "constant": return emitConstant(expression.values);
             case "splat": return emitSplat(expression.expression);
             case "binary":
                 emitVectorExpression(expression.left);
@@ -4829,6 +4905,7 @@ export const generateWasmOrReason = (
                 case "block": case "loop": hoist(current.body); break;
                 case "branchIf": visit(current.test); break;
                 case "find": visit(current.entity); break;
+                case "command": visit(current.entity); if (current.value !== null) visit(current.value); break;
                 case "lookupStore": visit(current.value); break;
                 case "probe": current.values.forEach(visit); break;
                 case "listRow": visit(current.index); break;
@@ -4995,7 +5072,7 @@ export const generateWasmOrReason = (
     const prepareSpreads = (expression: VectorExpression): void => {
         switch (expression.kind) {
             case "splat":
-                if (!rowIndependent(expression.expression) && !spreads.has(JSON.stringify(expression.expression))) spreads.set(JSON.stringify(expression.expression), rowsOf(expression.expression));
+                if (!rowIndependent(expression.expression) && !spreads.has(expressionKey(expression.expression))) spreads.set(expressionKey(expression.expression), rowsOf(expression.expression));
                 return;
             case "binary": prepareSpreads(expression.left); return prepareSpreads(expression.right);
             case "negate": return prepareSpreads(expression.operand);
@@ -5018,9 +5095,9 @@ export const generateWasmOrReason = (
                 elementAddress(expression.column);
                 loadLanes(laneBytes * vector);
                 return;
-            case "constant": code.push(...vectorConstant([0, 1, 2, 3].map(lane => expression.values[((laneBytes * vector + leafBytes * lane) % stride) / leafBytes] ?? 0))); return;
+            case "constant": return emitConstant([0, 1, 2, 3].map(lane => expression.values[((laneBytes * vector + leafBytes * lane) % stride) / leafBytes] ?? 0));
             case "splat": {
-                const rows = spreads.get(JSON.stringify(expression.expression));
+                const rows = spreads.get(expressionKey(expression.expression));
                 if (rows === undefined) return emitSplat(expression.expression);
                 return spread(rows, vector, stride);
             }
@@ -5049,12 +5126,15 @@ export const generateWasmOrReason = (
         groupRows = 4;
         const vectorEnd = scratch(i32Type);
         code.push(op.localGet, 1, op.localGet, 0, op.i32Sub, op.i32Const, ...signed(-4), op.i32And, op.localGet, 0, op.i32Add, op.localSet, ...unsigned(vectorEnd));
+        const own: Invariants = invariants = { at: code.length, code: [], vectors: new Map() };
         code.push(op.block, 0x40, op.loop, 0x40);
         code.push(op.localGet, ...unsigned(rowLocal), op.localGet, ...unsigned(vectorEnd), op.i32GeS, op.brIf, 1);
         mask = null;
         elementsGroup({ groups, packs, skipped: skippedSets }, null);
         code.push(op.localGet, ...unsigned(rowLocal), op.i32Const, 4, op.i32Add, op.localSet, ...unsigned(rowLocal), op.br, 0);
         code.push(op.end, op.end);
+        code.splice(own.at, 0, ...own.code);
+        invariants = null;
     };
     /**
      * Four rows' elements from the row local. `rows` is the rows' mask, in vectors of rows as `rowsOf` gives values:
@@ -5120,7 +5200,6 @@ export const generateWasmOrReason = (
 
     try {
         const parameterCount = beforeLookups + lookupParameters + indexParameters + upParameters;
-        collectFinds(program.body);
         /** Leaves 1 if any filter's tick at `(row >> shift) * 4` in its `parameter` array is newer than `lastRun`. */
         const anyNewer = (parameter: (filter: number) => number, shift: number): void => {
             for (let filter = 0; filter < filters; filter++) {
@@ -5224,12 +5303,16 @@ export const generateWasmOrReason = (
         let acrossOnly = false;
         const generate = (scalarCount: number, mode: Mode): void => {
             code.length = 0;
+            // A mode that gave up midway leaves its loop's.
+            invariants = null;
             extraLocals.length = 0;
             rowsLocals.length = 0;
             // With reductions, the partials' address follows the scalars.
             const partialsParameter = parameterCount + scalarCount;
-            localBase = partialsParameter + (accumulators.length > 0 ? 1 : 0);
+            commandsParameter = partialsParameter + (accumulators.length > 0 ? 1 : 0);
+            localBase = commandsParameter + (program.commands === undefined ? 0 : 1);
             rowLocal = scratch(i32Type);
+            if (program.commands !== undefined) commandsLocal = scratch(i32Type);
             code.push(op.localGet, 0, op.localSet, ...unsigned(rowLocal));
             // The run's tick, as stored: its low 32 bits.
             if (filters > 0 || watching || indexParameters > 0 || columns.some(column => column.component < 0 && column.view === "u32") || lookups.some(lookup => (lookup.written?.length ?? 0) > 0)) {
@@ -5413,6 +5496,11 @@ export const generateWasmOrReason = (
             });
             // Each value the same for every row that f32 arithmetic reads, converted once a call, before the rows.
             code.splice(f32ScalarsAt, 0, ...[...f32Scalars.values()].flatMap(({ parameter, local: own }) => [op.localGet, ...unsigned(parameter), op.f32DemoteF64, op.localSet, ...unsigned(own)]));
+            if (program.commands !== undefined) {
+                code.push(op.localGet, ...unsigned(commandsLocal), op.if, 0x40);
+                emitTakeCommands();
+                code.push(op.end);
+            }
             // The function's end.
             code.push(op.end);
         };
@@ -5422,7 +5510,7 @@ export const generateWasmOrReason = (
         // Within a row, f64 lanes would split a component's leaves across vectors, so filtered kernels at the body's
         // precision run one row at a time.
         // An array of numbers' elements are addressed per row, by its record, so its loops run one row at a time.
-        let mode: Mode = !simdEnabled || accumulators.length > 0 || upMode || readsArrays(program.body) ? "scalar" : "rows";
+        let mode: Mode = !simdEnabled || accumulators.length > 0 || upMode || program.commands !== undefined || readsArrays(program.body) ? "scalar" : "rows";
         // A SIMD mode throws `notVectorizable` for a program it can't run, and the next is tried.
         // Whole elements across rows, where the plan covers the body, outrun interleaved rows, which outrun fusing within rows.
         // Filtered rows run across rows under the mask of those passing, or fuse within each row.
@@ -5464,6 +5552,7 @@ export const generateWasmOrReason = (
             if (upMode) parameterNames.push("rows", "parents", "found", ...upColumns.map((_, k) => `u${k}`));
             for (const scalar of scalars) parameterNames.push(identifierOf(scalar.source === "args" ? ["input", ...scalar.path].join("_") : [`${scalar.source === "shared" ? "shared" : "r"}${scalar.index}`, ...scalar.path].join("_")));
             if (accumulators.length > 0) parameterNames.push("partials");
+            if (program.commands !== undefined) parameterNames.push("commands");
             const localNames = [
                 ...parameterNames,
                 ...Array.from({ length: program.locals }, (_, k) => identifierOf(program.names?.[k] ?? `t_${k}`)),
@@ -5474,7 +5563,7 @@ export const generateWasmOrReason = (
             // Subsections have a section's form: function names (1), then local names (2).
             return section(0, [...name("name"), ...section(1, vector(functions)), ...section(2, vector(locals))]);
         };
-        const parameterTypes = [i32Type, i32Type, f64Type, f64Type, ...columns.map(() => i32Type), ...new Array<number>(3 * filters).fill(i32Type), ...new Array<number>(lookupParameters).fill(f64Type), ...new Array<number>(indexParameters).fill(f64Type), ...new Array<number>(upParameters).fill(i32Type), ...scalars.map(() => f64Type), ...accumulators.length > 0 ? [i32Type] : []];
+        const parameterTypes = [i32Type, i32Type, f64Type, f64Type, ...columns.map(() => i32Type), ...new Array<number>(3 * filters).fill(i32Type), ...new Array<number>(lookupParameters).fill(f64Type), ...new Array<number>(indexParameters).fill(f64Type), ...new Array<number>(upParameters).fill(i32Type), ...scalars.map(() => f64Type), ...accumulators.length > 0 ? [i32Type] : [], ...program.commands === undefined ? [] : [i32Type]];
         const localTypesList = Array.from({ length: program.locals }, (_, k) => wideLocals[k] ? i64Type : integerLocal(k) === null && !booleanLocals[k] ? f64Type : i32Type);
         // Locals in order: program locals, then extras in creation order; the row index was the first extra.
         const declared = [...localTypesList.map(type => [1, type]), ...extraLocals.map(type => [1, type])];
@@ -5499,8 +5588,6 @@ export const generateWasmOrReason = (
         return { bytes, scalars, imports, vectorized, lanes: !vectorized ? null : mode === "interleaved" ? "interleaved" : wide ? "f64" : "f32" };
     }
     catch (error) {
-        const reason = typeof error === "object" && error !== null ? reasons.get(error) : undefined;
-        if (reason !== undefined) return reason;
-        throw error;
+        return reasonOf(error);
     }
 };

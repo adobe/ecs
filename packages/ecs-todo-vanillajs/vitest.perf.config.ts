@@ -1,12 +1,11 @@
 // © 2026 Adobe. MIT License. See /LICENSE for details.
-import { Compiler } from "@adobe/ecs/compiler";
+import { Architecture } from "@adobe/ecs-architecture/vite";
 import { playwright } from "@vitest/browser-playwright";
 import { defineConfig } from "vitest/config";
-import { isolation } from "./isolation.ts";
 
 // `*.perf-browser-test.ts` runs in chromium, with real workers; it logs numbers and asserts none.
 export default defineConfig({
-    plugins: [Compiler.plugin(), isolation],
+    plugins: [Architecture.plugin({ map: false, crossOriginIsolation: true })],
     test: {
         // The default reporter drops the console lines of passing tests, which hold the results.
         reporters: "verbose",

@@ -28,6 +28,7 @@ System.create({ components: { with: [position], optional: [velocity, pilot] } },
 
 // A CPU kernel reads them as a body run as written does; GPU kernels don't read components an archetype may lack yet.
 System.create({ kernel: true, components: { with: [position], optional: [velocity] } }, row => { void row[velocity]; });
+System.create({ kernel: "wasm", components: { with: [position], optional: [velocity] } }, row => { void row[velocity]; });
 System.create({
     // @ts-expect-error a GPU kernel can't have optional components yet
     kernel: "gpu",

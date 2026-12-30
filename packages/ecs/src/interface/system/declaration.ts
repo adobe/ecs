@@ -23,13 +23,17 @@ export type Declaration = {
      * can't, computes as written.
      * - Without it, a system with components compiles when its body is in the kernel subset and its declaration allows
      *   it, and otherwise runs as written. A system without components runs once, as written.
-     * - `true`: compiles, or the build fails saying why.
+     * - `true`: compiles, or the build fails saying why. Some bodies compile to a JS kernel and to no WASM.
+     * - `"wasm"`: as `true`, and its body has WASM, or the build fails saying why; where only the world can tell, from
+     *   what it knows of the values' layouts, registering the system fails instead. It says what the body compiles to, not
+     *   what runs: the JS kernel still runs where the world can't run WASM, as in a page that isn't cross-origin isolated
+     *   or whose content security policy forbids it, and over entities lacking an optional component the body uses.
      * - `false`: runs as written, on its thread.
      * - `"gpu"`: also has no lookups, change filters, commands or loops, and only 4-byte scalar values, its `up`
      *   included. It runs as a compute shader in a world with a GPU, and as a kernel on the pool in one without. Every
      *   matched row counts as changed in what it writes.
      */
-    readonly kernel?: boolean | "gpu";
+    readonly kernel?: boolean | "wasm" | "gpu";
     /** The entities it runs over. Omitted for a system that runs once per run. */
     readonly components?: ComponentAccess;
     readonly lookup?: { readonly [name: string]: SystemLookup };

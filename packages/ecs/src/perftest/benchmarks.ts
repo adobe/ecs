@@ -28,6 +28,7 @@ import { numberArrayBenchmarks } from "./number-arrays.js";
 import { structReplace, valueBenchmarks } from "./values.js";
 import { filterBenchmarks } from "./filters.js";
 import { optionalBenchmarks } from "./optional.js";
+import { commandingBenchmarks } from "./commanding.js";
 import { sharedBenchmarks } from "./shared.js";
 import { createWorld } from "../implementation/index.js";
 import { workers } from "../interface/resources/workers.js";
@@ -43,6 +44,8 @@ import { chainedBenchmarks } from "./chained.js";
 import { traitChangesBenchmarks } from "./trait-changes.js";
 import { transientBenchmarks } from "./transients.js";
 import { referenceBenchmarks } from "./references.js";
+import { splitBenchmarks } from "./splits.js";
+import { literalBenchmarks } from "./literals.js";
 
 /** A world whose kernels run on this thread, which the benchmarks without a placement measure; `workers` ones use the pool. */
 const inline = (): World => createWorld({ [workers]: 0 });
@@ -125,7 +128,7 @@ const runBest = { bytes: 64, basis: "A run reads at least one cache line of its 
 const ignore = (): void => {};
 
 /** The pool's benchmarks node runs too, on `worker_threads`. */
-const pooledInNode = new Set(["move workers", "follow workers", "emit workers", "spawn bulk kernel workers", "sync point grow 100 archetypes workers"]);
+const pooledInNode = new Set(["move workers", "follow workers", "emit workers", "spawn bulk kernel workers", "sync point grow 100 archetypes workers", "up optional workers"]);
 
 /** Benchmarks shared by vitest (`*.perf-test.ts`) and the bundled node runner (`run.ts`). */
 export const benchmarks: readonly Benchmark[] = [
@@ -793,7 +796,7 @@ export const benchmarks: readonly Benchmark[] = [
             return best;
         },
     },
-    ...placed([main]).filter(benchmark => benchmark.name === "emit main"),
+    ...placed([main]).filter(benchmark => benchmark.name === "emit main" || benchmark.name === "up optional main"),
     ...placed([pooled]).filter(benchmark => pooledInNode.has(benchmark.name)),
     wake,
     ...remoteBenchmarks,
@@ -813,12 +816,15 @@ export const benchmarks: readonly Benchmark[] = [
     structReplace("main", 0),
     ...filterBenchmarks,
     ...optionalBenchmarks,
+    ...commandingBenchmarks([main, pooled]),
     ...sharedBenchmarks,
     ...invariantBenchmarks,
+    ...splitBenchmarks,
     ...journalBenchmarks,
     ...tableBenchmarks,
     ...chainedBenchmarks,
     ...traitChangesBenchmarks,
     ...transientBenchmarks,
     ...referenceBenchmarks,
+    ...literalBenchmarks,
 ];

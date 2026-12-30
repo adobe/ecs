@@ -6,6 +6,7 @@ import { checkExports } from './implementation/check/exports.js';
 import { checkImports } from './implementation/check/imports.js';
 import { checkPublic } from './implementation/check/public.js';
 import { checkConnect } from './implementation/check/connect.js';
+import { checkKernels, type WithoutWasmOf } from './implementation/check/kernels.js';
 import { checkArchetypeOwnership } from './implementation/check/archetypes.js';
 import { checkTypeSpaceTypes } from './implementation/check/types.js';
 import type { AccessOf } from './implementation/map/access.js';
@@ -17,9 +18,10 @@ import type { Violation } from './violation.js';
 /**
  * The violations of the standard in an application's source: `files` is every `.ts` and `.md` file of its source
  * folder, by its path in that folder, posix, to its text. `accessOf` gives what each system reads and writes, as the
- * build infers it, for checking the `public` trait.
+ * build infers it, for checking the `public` trait, and `withoutWasmOf` which systems it gives no WASM, which are
+ * checked only with it.
  */
-export const check = async (files: Readonly<Record<string, string>>, config?: Config, accessOf?: AccessOf): Promise<readonly Violation[]> => {
+export const check = async (files: Readonly<Record<string, string>>, config?: Config, accessOf?: AccessOf, withoutWasmOf?: WithoutWasmOf): Promise<readonly Violation[]> => {
     const settings = settingsOf(config);
     const { context, violations } = createContext(analyze(files, settings, await loadParser()), settings);
     checkRoot(context);
@@ -46,5 +48,6 @@ export const check = async (files: Readonly<Record<string, string>>, config?: Co
     checkPublic(context, accessOf);
     checkConnect(context);
     checkArchetypeOwnership(context);
+    if (withoutWasmOf !== undefined) await checkKernels(context, withoutWasmOf);
     return violations;
 };

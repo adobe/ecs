@@ -1,5 +1,6 @@
 // © 2026 Adobe. MIT License. See /LICENSE for details.
 /// <reference types="node" />
+import type { Schema } from '../../interface/schema/schema.js';
 import { describe, expect, it } from 'vitest';
 import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
@@ -13,6 +14,10 @@ import { printWat } from '../compiler/wat.js';
 import type { Program } from './kernel.js';
 import { generateWasmOrReason, type ArrayItems, type WasmArray, type WasmColumn } from './wasm.js';
 import { generateWgsl } from './wgsl.js';
+
+const numbers: Schema = { type: "array", items: { type: "number", precision: 1 } };
+const structs: Schema = { type: "array", items: { type: "object", properties: { position: { type: "array", items: { type: "number", precision: 1 }, minItems: 3, maxItems: 3 }, mass: { type: "number", precision: 1 }, resting: { type: "boolean" } }, required: ["position", "mass", "resting"] } };
+const route: Schema = { type: "array", items: { type: "array", items: { type: "number", precision: 1 }, minItems: 3, maxItems: 3 } };
 
 const parse = (code: string) => estreeOf(parseAst(code));
 
@@ -43,7 +48,7 @@ const compile = async (body: string, components = "samples, order"): Promise<{ r
     const result = await transformKernels(source, "/test.js", parse, async specifier => specifier === "ecs" ? ownCopy : null,
         index => JSON.stringify(`kernel:${index}`), createLinker({
             packages: nodeCopies,
-            arrays: file => new Map(file === "/test.js" ? [["samples", "numbers"], ["bodies", "structs"], ["route", "structs"], ["weights", "numbers"]] as const : []),
+            schemas: file => ({ schemas: new Map<string, Schema>(file === "/test.js" ? [["samples", numbers], ["bodies", structs], ["route", route], ["weights", numbers], ["order", { type: "number" }]] : []), files: [] }),
             // The package's own modules, which `Vec3` comes from, are read from their files.
             resolve: async (specifier, importer) => {
                 if (specifier === "ecs") return ownCopy.index;
@@ -59,13 +64,13 @@ const compile = async (body: string, components = "samples, order"): Promise<{ r
             },
         }, parse));
     if (result === null || "failure" in result) throw new Error(result === null ? "no kernel" : result.failure.message);
-    const found = /\nprogram: (.*),\nreducedShapes/.exec(result.code);
+    const found = / program: (.*?), reducedShapes: /.exec(result.code);
     if (found === null) throw new Error("no program");
     // The description prints its program as JSON.
     const program = JSON.parse(found[1] ?? "null") as Program;
     // Its columns as the world gives them: `samples`' handles, `order`'s f64s, and tick columns.
-    const kinds = [.../\ncolumns: \[(.*)\],\n/.exec(result.code)?.[1]?.matchAll(/kind: "(\w+)"/g) ?? []].map(match => match[1]);
-    const arrays = [.../\ncolumns: \[(.*)\],\n/.exec(result.code)?.[1]?.matchAll(/kind: "array", component: (\w+)/g) ?? []].map(match => match[1]);
+    const kinds = [.../ columns: \[(.*?)\], shapes: /.exec(result.code)?.[1]?.matchAll(/kind: "(\w+)"/g) ?? []].map(match => match[1]);
+    const arrays = [.../ columns: \[(.*?)\], shapes: /.exec(result.code)?.[1]?.matchAll(/kind: "array", component: (\w+)/g) ?? []].map(match => match[1]);
     let array = 0;
     const columns = kinds.map((kind): WasmColumn => kind === "array" ? (arrays[array++] === "bodies"
         ? { view: "u32", stride: 4, offset: 0, boolean: false, component: 0, items: bodyItems }
@@ -105,12 +110,12 @@ for (const value of values) row[order] = row[order] + value;`);
         expect(text).not.toContain("nan");
     });
 
-    it("check an index they can't prove, reading NaN and dropping a write past the end", async () => {
+    it("check an index they can't prove, reading undefined and dropping a write past the end", async () => {
         const compiled = await compile(`const values = row[samples];
 const at = row[order];
 values[at] = 1;
 row[order] = values[at + 1];`);
-        expect(compiled.js).toMatch(/\(a0\[i\]\[\(?[a-z_0-9]+ \+ 1\)?\] \?\? NaN\)/);
+        expect(compiled.js).toMatch(/ = a0\[i\]\[\(?[a-z_0-9]+ \+ 1\)?\];/);
         const text = wat(compiled);
         // A read selects NaN past the end; a write is behind a test.
         expect(text).toContain("select");
@@ -122,13 +127,11 @@ row[order] = values[at + 1];`);
 let total = 0;
 for (let i = 0; i < row[order]; i++) if (i < values.length) total += values[i];
 row[order] = total;`);
-        expect(guarded.js).not.toContain("?? NaN");
         expect(wat(guarded)).not.toContain("nan");
         const strided = await compile(`const values = row[samples];
 let total = 0;
 for (let i = 0; i + 1 < values.length; i += 2) total += values[i] * values[i + 1];
 row[order] = total;`);
-        expect(strided.js).not.toContain("?? NaN");
         expect(wat(strided)).not.toContain("nan");
         const hoisted = await compile(`const values = row[samples];
 const n = 4;
@@ -137,7 +140,6 @@ for (let i = 0; i < n; i++) total += values[i];
 row[order] = total;`);
         // One check of the bound against the length picks the loop that reads without a check; the other checks each.
         expect(hoisted.js).toContain("(4 <= a0[i].length)");
-        expect(count(hoisted.js, /\?\? NaN/g)).toBe(1);
         expect(count(hoisted.js, /a0\[i\]\[i_\d+\]/g)).toBe(2);
     });
 

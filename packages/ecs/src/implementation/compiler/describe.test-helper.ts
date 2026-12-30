@@ -1,5 +1,5 @@
 // © 2026 Adobe. MIT License. See /LICENSE for details.
-import { Entity, type F32, System, Vec2, Vec3 } from '../../index.js';
+import { Entity, type F32, Index, System, Vec2, Vec3 } from '../../index.js';
 
 /** Systems of each kind the descriptions tell apart (`describe.test.ts`), compiled by the plugin and described from this source. */
 
@@ -14,6 +14,8 @@ export const flag = Symbol("describeTest/flag");
 export const target = Symbol("describeTest/target");
 export const aim = Symbol("describeTest/aim");
 export const delta = Symbol("describeTest/delta");
+export const center = Symbol("describeTest/center");
+export const above = Symbol("describeTest/above");
 export const total = Symbol("describeTest/total");
 
 declare module "@adobe/ecs" {
@@ -21,6 +23,7 @@ declare module "@adobe/ecs" {
         [position]: { type: Vec3 };
         [velocity]: { type: Vec3 };
         [spot]: { type: Vec2 };
+        [above]: { type: Entity; reference: "weak" };
         [drift]: { type: Vec2 };
         [label]: { type: string };
         [bonus]: { type: F32 };
@@ -32,6 +35,7 @@ declare module "@adobe/ecs" {
     export interface Resources {
         [delta]: { type: F32; default: 0.5 };
         [total]: { type: number; reduce: "+" };
+        [center]: { type: Vec3; default: [1, 2, 3] };
     }
 }
 
@@ -80,6 +84,11 @@ export const looked = System.create({ components: { with: [target, aim] }, looku
     row[aim] = found === null ? 0 : found[flag] ? found[score] : -found[score];
 });
 
+export const lookupWriting = System.create({ components: { with: [target, aim] }, lookup: { other: { with: [flag], write: [score] } } }, (row, { lookup }) => {
+    const found = lookup.other(row[target]);
+    if (found !== null) found[score] = row[aim];
+});
+
 export const summed = System.create({ components: { with: [score] } }, (row, { reduce }) => {
     reduce[total](row[score]);
 });
@@ -90,6 +99,41 @@ export const inputs = System.create({ components: { with: [score] } }, (row, _co
 
 export const hypotenuse = System.create({ components: { with: [score] } }, row => {
     row[score] = Math.hypot(row[score], 1, 2);
+});
+
+const less = (low: Vec3, x: F32): F32 => x - low[0];
+export const passed = System.create({ components: { with: [score] } }, (row, { resources }) => {
+    row[score] = less(resources[center], row[score]);
+});
+
+export const passedInput = System.create({ components: { with: [score] } }, (row, _context, input: { readonly low: Vec3 }) => {
+    row[score] = less(input.low, row[score]);
+});
+
+export const lacking = System.create({ components: { with: [aim], optional: [bonus] }, up: { through: above } }, (row, { up }) => {
+    row[bonus] = up === null ? row[aim] : 1;
+});
+
+const byScore = Index.create({ key: [score], sorted: true });
+export const interleaved = System.create({ components: { with: [aim], optional: [bonus] }, order: byScore }, row => {
+    row[aim] = row[bonus] ?? 1;
+});
+
+export const commanding = System.create({ components: { with: [score] } }, (row, { commands }) => {
+    if (row[score] < 0) commands.remove(row.entity, bonus);
+});
+export const spawning = System.create({ components: { with: [score] } }, (row, { commands }) => {
+    if (row[score] < 0) commands.spawn([bonus])({ [bonus]: 1 });
+});
+export const uniform = System.create({ components: { with: [score] } }, (row, { commands }) => { commands.remove(row.entity, bonus); });
+export const valued = System.create({ components: { with: [score] } }, (row, { commands }) => {
+    if (row[score] < 0) commands.add(row.entity, [aim, bonus], { [aim]: row[score], [bonus]: 2 });
+});
+
+export const unguarded = System.create({ components: { with: [target, aim] }, lookup: { other: { with: [score] } } }, (row, { lookup }) => {
+    const found = lookup.other(row[target]);
+    // @ts-expect-error a target may be gone
+    row[aim] = found[score];
 });
 
 export const nested = (): unknown => System.create({ components: { with: [score] } }, row => {

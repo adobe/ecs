@@ -7,12 +7,16 @@ import { children, declaredIn, isFunction } from './estree.js';
 import { fail, failureOf, type Failure } from './failure.js';
 import { isPending, type Link, type Linker } from './link.js';
 import { createModule, locateIn, type Module, type ModuleBinding } from './module-scope.js';
+import type { Schema } from '../../interface/schema/schema.js';
 import type { PackageCopies, PackageCopy } from './package-copies.js';
 import { archetypeFunction } from './archetypes.js';
 import { despawnSites, listSites, spawnSites } from './spawns.js';
 import { kernelOf, type KernelRequest } from './signature.js';
-import { usedBy, type Used } from './body-access.js';
-import { arrayUsesOf, escapeRewrites, mapFunction, sliceWith, type Rewrite } from './number-arrays.js';
+import { noUses, usedBy, type Assignment, type Used } from './body-access.js';
+import { codeOf } from './literals.js';
+import { inlinedOf, unassignable, type Inlined } from './single-values.js';
+import { arrayUsesOf, escapeRewrites, mapFunction } from './number-arrays.js';
+import { rewritten, withWholeNodes, wrapping, type Rewrite } from './rewrites.js';
 import type { ArrayKind } from './augmentations.js';
 import { checkPredicate, predicatesOf } from './predicates.js';
 import { accessText, followsAll, inOrder, resolvedDeclaration, unrequired, type QueryKeys } from './inferred.js';
@@ -40,8 +44,6 @@ export type KernelUrl = (index: number, identity: string) => string;
 export type TransformResult =
     | { readonly code: string; readonly kernels: readonly string[]; readonly dependencies: readonly string[]; readonly warnings: readonly string[] }
     | { readonly failure: Failure; readonly dependencies: readonly string[] };
-
-type Edit = { readonly start: number; readonly end: number; readonly text: string };
 
 /** The module's local names of the package's `System`, and the copy of the package the first of them comes from. */
 const systemLocals = async (program: Program, resolveSystemImport: ResolveSystemImport): Promise<{ readonly locals: ReadonlyMap<string, "System">; readonly copy: PackageCopy | null }> => {
@@ -86,33 +88,44 @@ export const positionsOf = (created: Created, declaration: ObjectExpression): { 
 };
 
 /**
+ * A site's function, `name`, taking `parameters` and running `statements`, in which `p` is `value`, prepared once and
+ * read in module scope, so no binding the function declares can capture a key in it (`hygiene.test.ts`). It's a `const`
+ * before the module's first statement, so there before any of them runs a system. A `hoisted` one is a function
+ * preparing `value` at its first call, for a system a function declaration makes, which a module importing this one in
+ * a cycle may call before this one's first statement; that costs a check a call, so no other site is.
+ */
+const siteFunction = (name: string, value: string, parameters: readonly string[], statements: string, hoisted: boolean): string => hoisted
+    ? `var ${name}$site; function ${name}$made() { return ${value}; } function ${name}(${parameters.join(", ")}) { const p = ${name}$site ??= ${name}$made(); ${statements} }`
+    : `const ${name} = (p => (${parameters.join(", ")}) => { ${statements} })(${value});`;
+
+/** A name for each value a site passes. */
+const valueNames = (count: number): readonly string[] => Array.from({ length: count }, (_, k) => `v${k}`);
+
+/**
  * A spawn site's function: the components, then one parameter per value, so values pass without an object to a
  * spawner generated for the site's key order and the list's shape (`PreparedSpawn` in `world/prepared-spawn.ts`).
- * The keys are read in module scope, as the prepared spawn's argument, so no binding the function declares can capture
- * one (`hygiene.test.ts`).
  */
-const spawnFunction = (name: string, prepare: string, keys: readonly string[]): string => {
-    const values = keys.map((_, k) => `v${k}`).join(", ");
-    return [
-        `const ${name} = (p => (c, l${keys.length > 0 ? `, ${values}` : ""}) => {`,
-        "const s = p.begin(c, l);",
-        `return s === null ? p.fallback(c, l, [${values}]) : s(${values});`,
-        `})(${prepare}(() => [${keys.join(", ")}]));`,
-    ].join("\n");
+const spawnFunction = (name: string, prepare: string, keys: readonly string[], hoisted: boolean): string => {
+    const values = valueNames(keys.length);
+    return siteFunction(name, `${prepare}(() => [${keys.join(", ")}])`, ["c", "l", ...values],
+        `const s = p.begin(c, l); return s === null ? p.fallback(c, l, [${values.join(", ")}]) : s(${values.join(", ")});`, hoisted);
 };
 
 /**
  * An add site's function: the entity, the components, then one parameter per value, each appended straight to the
- * commands' buffer (`PreparedAdd` in `world/prepared-spawn.ts`). Its keys are read in module scope, as a spawn site's are.
+ * commands' buffer (`PreparedAdd` in `world/prepared-spawn.ts`).
  */
-const addFunction = (name: string, prepare: string, keys: readonly string[]): string => {
-    const values = keys.map((_, k) => `v${k}`);
-    return [
-        `const ${name} = (p => (c, e, l${values.map(value => `, ${value}`).join("")}) => {`,
-        `if (p.begin(c, e, l)) { ${values.map((value, k) => `p.value(${k}, ${value}); `).join("")}p.end(); }`,
-        `else p.fallback(c, e, l, [${values.join(", ")}]);`,
-        `})(${prepare}(() => [${keys.join(", ")}]));`,
-    ].join("\n");
+const addFunction = (name: string, prepare: string, keys: readonly string[], hoisted: boolean): string => {
+    const values = valueNames(keys.length);
+    return siteFunction(name, `${prepare}(() => [${keys.join(", ")}])`, ["c", "e", "l", ...values],
+        `if (p.begin(c, e, l)) { ${values.map((value, k) => `p.value(${k}, ${value}); `).join("")}p.end(); } else p.fallback(c, e, l, [${values.join(", ")}]);`, hoisted);
+};
+
+/** A lookup site's function: the lookup, then one parameter per value of its key (`world/prepared-lookup.ts`). */
+const lookupFunction = (name: string, prepare: string, shape: string, count: number, hoisted: boolean): string => {
+    const value = `${prepare}(${shape}).find`;
+    const parameters = ["l", ...valueNames(count)];
+    return hoisted ? siteFunction(name, value, parameters, `return p(${parameters.join(", ")});`, hoisted) : `const ${name} = ${value};`;
 };
 
 /**
@@ -163,10 +176,10 @@ const uniqueName = (code: string, base: string): string => {
 };
 
 /** Compiles a kernel, loading what it imports as compiling reaches it. */
-const compileLinked = async (declaration: ObjectExpression, body: Node, module: Module, request: KernelRequest, link: Link | null, packages: PackageCopies | null): Promise<CompiledKernel> => {
+const compileLinked = async (declaration: ObjectExpression, body: Node, module: Module, request: KernelRequest, link: Link | null, packages: PackageCopies | null, constants: ReadonlyMap<string, Inlined>): Promise<CompiledKernel> => {
     for (;;) {
         try {
-            return compileKernel(declaration, body, module, request.target, link, !request.required, packages);
+            return compileKernel(declaration, body, module, request.target, link, !request.required, packages, constants);
         } catch (error) {
             if (!isPending(error)) throw error;
             await error.pending;
@@ -243,6 +256,8 @@ export const transformKernels = async (
     packages: PackageCopies | null = linker?.packages ?? null,
     /** Reads what describing the module's systems needs, after its kernels compiled; the plugin never passes it. */
     describe?: (sites: TransformedSites) => Promise<void>,
+    /** Which of the calls declaring `kernel: "wasm"` have no WASM, and why (`describe.ts`); called only with such calls. */
+    withoutWasm?: (sites: TransformedSites, nodes: readonly SimpleCallExpression[]) => Promise<ReadonlyMap<SimpleCallExpression, string>>,
 ): Promise<TransformResult | null> => {
     if (!code.includes("System") || id.includes("\0")) return null;
     const program = parse(code);
@@ -259,6 +274,10 @@ export const transformKernels = async (
     const warnings: string[] = [];
     const accessName = uniqueName(code, "access$");
     let accessing = false;
+    /** Depends on a module whose types were read, and on the files they were read from. */
+    const dependOnTypes = (declaring: string): void => {
+        for (const read of [declaring, ...linker?.schemaFilesOf?.(declaring) ?? []]) if (read !== file) dependencies.add(read);
+    };
     const link: Link | null = linker === undefined ? null : {
         module: dependency => {
             if (dependency !== file) dependencies.add(dependency);
@@ -268,7 +287,19 @@ export const transformKernels = async (
         reductionOf: linker.reductionOf,
         sharedOf: linker.sharedOf,
         arrayOf: linker.arrayOf,
-        loadArrays: linker.loadArrays,
+        loadSchemas: async dependency => {
+            const files = await linker.loadSchemas?.(dependency) ?? [];
+            dependOnTypes(dependency);
+            return files;
+        },
+        ...linker.schemaOf === undefined ? {} : {
+            schemaOf: (dependency: string, binding: string) => {
+                const schema = linker.schemaOf?.(dependency, binding);
+                dependOnTypes(dependency);
+                return schema;
+            },
+            objectOf: linker.objectOf,
+        },
         packages: linker.packages,
     };
     const attach = uniqueName(code, "attachKernel$");
@@ -290,13 +321,17 @@ export const transformKernels = async (
         const binding = module.bindings.get(name);
         return binding?.kind === "import" && specifiers.has(binding.specifier) ? vectorSizes.get(binding.imported) : undefined;
     };
+    /** What compiled code names the global `Array` by: another name where the module declares one of its own anywhere. */
+    let array = module.bindings.has("Array") ? "globalThis.Array" : "Array";
+    declaredIn(program, name => { if (name === "Array") array = "globalThis.Array"; });
     /** The functions of the sites of structs' members in arrays, and how many there are. */
     const arraySites: string[] = [];
     let sites = 0;
     let mapping = false;
-    /** Rewrites keeping bodies' arrays of numbers inside their runs (`number-arrays.ts`). */
-    const arrayRewrites: Rewrite[] = [];
-    const sliced = sliceWith(code, arrayRewrites);
+    /** Whether a body's arrays of numbers have rewrites keeping them inside its runs (`number-arrays.ts`). */
+    let copies = false;
+    /** The bodies whose arrays are rewritten, by where each starts and its positions: one given by name may be several systems'. */
+    const arrayBodies = new Set<string>();
     /** The keys, as written, that name arrays of numbers. */
     let arrayKeys: ReadonlyMap<string, ArrayKind> = new Map();
     const isArray = (key: string): boolean => arrayKeys.has(key);
@@ -304,12 +339,15 @@ export const transformKernels = async (
     let indexing = false;
     let looking = false;
     let terminals = false;
-    const edits: Edit[] = [];
+    const rewrites: Rewrite[] = [];
     const kernels: string[] = [];
     /** Each compiled kernel's description, by its call, and whether its declaration required it. */
     const compiled = new Map<Node, { readonly description: string; readonly required: boolean; readonly used: Used }>();
-    /** Module-scope declarations of prepared spawns, appended after everything they name is declared. */
-    const prepared: string[] = [];
+    /** What bodies prepare once, declared before the module's first statement, so there for a top-level `await` running them. */
+    const early: string[] = [];
+    /** What's usable before its statement runs, appended to the module: functions, and variables bodies give their values. */
+    const late: string[] = [];
+    let prepared = 0;
     let adding = false;
     let spawning = false;
     /** The names `outermost`, the outermost function around a node, declares anywhere: any may shadow a module's key there. */
@@ -327,11 +365,9 @@ export const transformKernels = async (
      * What a body uses with the arrays of numbers it's given: elements it writes, as changes inside their values, and
      * the rewrites keeping them inside its run. A system reading only, and every sync system, writes none.
      */
-    const arraysIn = (used: Used, created: Created, declared: ObjectExpression, body: Node, positions: { readonly row: number; readonly context: number }): Used => {
+    const arraysIn = (used: Used, created: Created, declared: ObjectExpression, body: Node, positions: { readonly row: number; readonly context: number }, around: ReadonlySet<string>): Used => {
         if (arrayKeys.size === 0) return used;
-        const uses = arrayUsesOf(body, positions, module.bindings, arrayKind, { map: mapName, copy: copyName, site: base => `${base}${sites++}`, into: intoName, copyInto: copyIntoName, vector });
-        arraySites.push(...uses.sites);
-        mapping = mapping || uses.maps;
+        const uses = arrayUsesOf(body, positions, module.bindings, arrayKind, { map: mapName, copy: copyName, site: base => `${base}${sites++}`, into: intoName, copyInto: copyIntoName, vector, around, array });
         const reading = created !== "system" || declaresTrue(declared, "readonly");
         const written = [...uses.row, ...uses.resources];
         if (reading && written.length > 0) fail(body, `this system only reads, so it doesn't write the elements of ${written[0]}`);
@@ -340,7 +376,15 @@ export const transformKernels = async (
             const lists = group === "row" ? used.query : used.resources;
             return lists === null || lists.write.has(key) || uses[group].has(key);
         };
-        arrayRewrites.push(...escapeRewrites(uses, writes, copyName));
+        const escaping = escapeRewrites(uses, writes, copyName);
+        const given = `${body.start} ${positions.row} ${positions.context}`;
+        if (!arrayBodies.has(given)) {
+            arrayBodies.add(given);
+            rewrites.push(...escaping);
+            arraySites.push(...uses.sites);
+            mapping = mapping || uses.maps;
+            copies = copies || escaping.length > 0;
+        }
         return withElementWrites(used, uses);
     };
     const visit = (node: Node, nested: boolean, outermost: Node | null = null): void => {
@@ -382,100 +426,91 @@ export const transformKernels = async (
                 fail(used.lookupChanged.at, `this changes something inside ${used.lookupChanged.key}, which a lookup writes only whole: assign it a new value instead`);
             }
             // A kernel's body is kept for where it runs as written, so it's rewritten as any other.
-            const withArrays = arraysIn(used, created, declared, body, positions);
+            const literals = given === body ? inlined.get(node) : undefined;
+            for (const { at, text } of literals?.reads ?? []) rewrites.push({ start: at.start, end: at.end, text: () => text });
+            const withArrays = arraysIn(literals === undefined ? used : withoutReads(used, name => literals.names.has(name)), created, declared, body, positions, given === body ? shadowedBy(outermost) : new Set());
             accessing = true;
             const access = accessText(withArrays, where, whereReads.has(node) ? whereReads.get(node) ?? null : undefined);
             if (kernel !== undefined) {
-                // `first` is the declaration: a kernel's call has one written in place.
-                const call = `${sliced(node.start, first.start)}${accessName}(${sliced(first.start, first.end)}, ${access})${sliced(first.end, node.end)}`;
-                edits.push({ start: node.start, end: node.end, text: `${attach}(${call}, ${kernel.description}${kernel.required ? "" : ", true"})` });
+                rewrites.push(wrapping(first, `${accessName}(`, `, ${access})`), wrapping(node, `${attach}(`, `, ${kernel.description}${kernel.required ? "" : ", true"})`));
                 return;
             }
-            // Edits within a body apply only to one written in place; a body given by name is only read.
+            // Rewrites within a body apply only to one written in place; a body given by name is only read.
             if (given !== body) {
-                edits.push({ start: first.start, end: first.start, text: `${accessName}(` }, { start: first.end, end: first.end, text: `, ${access})` });
+                rewrites.push(wrapping(first, `${accessName}(`, `, ${access})`));
                 return;
             }
             // A system whose body never reaches its commands is terminal where its declaration allows (`world/tails.ts`).
-            const terminalBody = created === "system" && neverReachesCommands(body, positions.context);
-            if (terminalBody) terminals = true;
-            if (alone) {
-                // The body is the system's first argument, which takes what it uses, outside its terminal mark.
-                edits.push(
-                    { start: body.start, end: body.start, text: `${accessName}(${terminalBody ? `${terminal}(` : ""}` },
-                    { start: body.end, end: body.end, text: `${terminalBody ? ")" : ""}, ${access})` },
-                );
+            if (created === "system" && neverReachesCommands(body, positions.context)) {
+                terminals = true;
+                rewrites.push(wrapping(body, `${terminal}(`, ")"));
             }
-            else {
-                edits.push({ start: first.start, end: first.start, text: `${accessName}(` }, { start: first.end, end: first.end, text: `, ${access})` });
-                if (terminalBody) edits.push({ start: body.start, end: body.start, text: `${terminal}(` }, { start: body.end, end: body.end, text: ")" });
-            }
+            // A body alone is the system's first argument, which takes what it uses, outside its terminal mark.
+            rewrites.push(wrapping(first, `${accessName}(`, `, ${access})`));
             // Names declared around the body may shadow a module's keys, so only the module's own are hoisted.
             const shadowed = shadowedBy(outermost);
-            const spawns = spawnSites(body, module.bindings, positions.context, shadowed);
-            // Index lookups pass their key positionally, through a list of their own (`world/prepared-lookup.ts`).
-            const lookups = declaration?.type !== "ObjectExpression" ? [] : lookupSites(body, declaration, positions.context);
-            const spawned = spawns?.sites ?? [];
+            // Only a function declaration's system may be made before the module's first statement runs.
+            const hoisted = outermost?.type === "FunctionDeclaration";
+            const declare = (text: string): void => void (hoisted ? late : early).push(text);
             // Lists of keys its commands take are made once, with an index, rather than on every call.
-            const made = new Map<number, { readonly end: number; readonly text: string }>();
-            const listed = listSites(body, module.bindings, positions.context, shadowed);
-            for (const site of listed) {
-                const inside = [...spawned, ...lookups].some(other => other.start <= site.start && site.end <= other.end && !("components" in other && other.components.start === site.start));
-                if (inside) continue;
-                const name = `${listName}${prepared.length}`;
-                prepared.push(`var ${name};`);
+            for (const site of listSites(body, module.bindings, positions.context, shadowed)) {
+                const name = `${listName}${prepared++}`;
+                late.push(`var ${name};`);
                 indexing = true;
-                made.set(site.start, { end: site.end, text: `(${name} ??= ${archetypeName}([${site.names.join(", ")}]))` });
+                rewrites.push({ start: site.start, end: site.end, text: () => `(${name} ??= ${archetypeName}([${site.names.join(", ")}]))` });
             }
             // Literal declarations its commands despawn by are made once too, so each is read once.
             for (const site of despawnSites(body, module.bindings, positions.context, shadowed)) {
-                const name = `${listName}${prepared.length}`;
-                prepared.push(`var ${name};`);
-                made.set(site.start, { end: site.end, text: `(${name} ??= ${sliced(site.start, site.end)})` });
+                const name = `${listName}${prepared++}`;
+                late.push(`var ${name};`);
+                rewrites.push(wrapping(site, `(${name} ??= `, ")"));
             }
-            for (const site of lookups) {
-                if (spawned.some(other => other.start < site.end && site.start < other.end)) continue;
-                const name = `${lookupName}${prepared.length}`;
-                prepared.push(`const ${name} = ${prepareLookupName}(${JSON.stringify(site.shape)}).find;`);
+            // Index lookups pass their key positionally, through a list of their own (`world/prepared-lookup.ts`).
+            for (const site of declaration?.type !== "ObjectExpression" ? [] : lookupSites(body, declaration, positions.context)) {
+                const name = `${lookupName}${prepared++}`;
+                declare(lookupFunction(name, prepareLookupName, JSON.stringify(site.shape), site.values.length, hoisted));
                 looking = true;
-                const values = [site.callee, ...site.values].map(value => sliced(value.start, value.end));
-                edits.push({ start: site.start, end: site.end, text: `${name}(${values.join(", ")})` });
+                rewrites.push({ start: site.start, end: site.end, text: slice => `${name}(${[site.callee, ...site.values].map(value => slice(value.start, value.end)).join(", ")})` });
             }
-            if (spawns !== null && spawns.sites.length > 0) {
-                for (const site of spawns.sites) {
-                    const name = `${spawnName}${prepared.length}`;
-                    prepared.push(site.kind === "spawn" ? spawnFunction(name, prepare, site.keys) : addFunction(name, prepareAddName, site.keys));
-                    if (site.kind === "add") adding = true;
-                    else spawning = true;
-                    const values = [...site.entity === null ? [] : [site.entity], site.components, ...site.values].map(value => {
-                        const list = made.get(value.start);
-                        if (list === undefined || list.end !== value.end) return sliced(value.start, value.end);
-                        made.delete(value.start);
-                        return list.text;
-                    });
-                    edits.push({ start: site.start, end: site.end, text: `${name}(${[spawns.commands, ...values].join(", ")})` });
-                }
-                for (const [start, { end, text }] of made) edits.push({ start, end, text });
-                return;
+            const spawns = spawnSites(body, module.bindings, positions.context, shadowed);
+            for (const site of spawns?.sites ?? []) {
+                const name = `${spawnName}${prepared++}`;
+                declare(site.kind === "spawn" ? spawnFunction(name, prepare, site.keys, hoisted) : addFunction(name, prepareAddName, site.keys, hoisted));
+                if (site.kind === "add") adding = true;
+                else spawning = true;
+                const values = [...site.entity === null ? [] : [site.entity], site.components, ...site.values];
+                rewrites.push({ start: site.start, end: site.end, text: slice => `${name}(${[spawns?.commands, ...values.map(value => slice(value.start, value.end))].join(", ")})` });
             }
-            for (const [start, { end, text }] of made) edits.push({ start, end, text });
         }
         const inner = nested || isFunction(node);
         for (const child of children(node)) visit(child, inner, outermost ?? (isFunction(node) ? node : null));
     };
-    /** For describing: each kernel compiled and each tried body's failure, by its call. */
+    /** For describing, and for kernels requiring WASM: each kernel compiled and each tried body's failure, by its call. */
     const compiledKernels = new Map<Node, { readonly kernel: CompiledKernel; readonly required: boolean }>();
     const tried = new Map<Node, Failure>();
+    /** Each kernel compiled, in the module's order. */
+    const linked: { readonly node: SimpleCallExpression; readonly kernel: CompiledKernel; readonly required: boolean; readonly used: Used }[] = [];
+    /** The calls declaring `kernel: "wasm"`. */
+    const requiringWasm: SimpleCallExpression[] = [];
+    /** The resources of one value the module's bodies read, by their keys as written, and each body's reads the build writes it in. */
+    let constants: ReadonlyMap<string, Inlined> = new Map();
+    let inlined: ReadonlyMap<Node, InlinedReads> = new Map();
+    /** A kernel's declaration, without the resources it reads as literals. */
+    const kernelDeclaration = (declaration: ObjectExpression, used: Used): ObjectExpression => resolvedDeclaration(declaration, withoutReads(used, name => {
+        const value = constants.get(name);
+        return typeof value === "number" || typeof value === "boolean";
+    }));
     /** The keys kernels name that the module doesn't bind, which it imports, by local name. */
     const keyImports = new Map<string, KeyImport>();
     try {
         await checkPredicates(program, module, locals, link, whereReads);
         queries = await readQueries(program, module, locals, link);
         arrayKeys = await readArrayKeys(program, module, locals, link);
+        ({ constants, inlined } = await readConstants(program, module, locals, link));
         for (const { node, declaration, body, request, used } of kernelSites(program, locals, automatic, module, queryKeys, arrayKind)) {
             let kernel: CompiledKernel;
             try {
-                kernel = await compileLinked(resolvedDeclaration(declaration, used), body, module, request, link, packages);
+                kernel = await compileLinked(kernelDeclaration(declaration, used), body, module, request, link, packages, constants);
             } catch (error) {
                 // A body tried unflagged that leaves the subset runs as written.
                 const failure = failureOf(error);
@@ -485,46 +520,48 @@ export const transformKernels = async (
                 }
                 throw error;
             }
+            linked.push({ node, kernel, required: request.required, used });
+            if (describe !== undefined || request.wasm) compiledKernels.set(node, { kernel, required: request.required });
+            if (request.wasm) requiringWasm.push(node);
+        }
+        const sites: TransformedSites = {
+            program, module, locals, link, kernels: compiledKernels, tried,
+            compile: async (declaration, body, target) => {
+                try {
+                    const positions = positionsOf("system", declaration);
+                    const elements = readsArrays(body, isArray) ? arrayUsesOf(body, positions, module.bindings, arrayKind, unwritten) : null;
+                    const used = withElementWrites(inOrder(usedBy(declaration, body, module.bindings, positions), declaration, queryKeys), elements);
+                    if (!followsAll(used, declaration)) return fail(body, "a kernel's body indexes its row and context by key directly, or destructures them by key, so the build sees what it reads and writes; it can't pass them on, alias or spread them");
+                    return await compileLinked(kernelDeclaration(declaration, used), body, module, { target, required: true, wasm: false }, link, packages, constants);
+                } catch (error) {
+                    const failure = failureOf(error);
+                    if (failure === undefined) throw error;
+                    return failure;
+                }
+            },
+        };
+        if (requiringWasm.length > 0) {
+            if (withoutWasm === undefined) throw new Error("Compiling kernel: \"wasm\" needs withoutWasm.");
+            const reasons = await withoutWasm(sites, requiringWasm);
+            for (const [node, reason] of reasons) fail(node, `kernel: "wasm" requires WASM, and this system has none: ${reason}`);
+        }
+        // A build emits a kernel's chunk as its url is made, so only once every kernel compiled.
+        for (const { node, kernel, required, used } of linked) {
             for (const item of kernel.imports) keyImports.set(item.local, item);
             const source = `export const create = ${kernel.create};\n`;
-            compiled.set(node, { description: kernel.description(kernelUrl(kernels.length, `${kernel.description("")}\n${source}`)), required: request.required, used });
-            if (describe !== undefined) compiledKernels.set(node, { kernel, required: request.required });
+            compiled.set(node, { description: kernel.description(kernelUrl(kernels.length, `${kernel.description("")}\n${source}`)), required, used });
             kernels.push(source);
         }
         visit(program, false);
         if (describe !== undefined) {
-            await describe({
-                program, module, locals, link, kernels: compiledKernels, tried,
-                compile: async (declaration, body, target) => {
-                    try {
-                        const positions = positionsOf("system", declaration);
-                        const elements = readsArrays(body, isArray) ? arrayUsesOf(body, positions, module.bindings, arrayKind, unwritten) : null;
-                        const used = withElementWrites(inOrder(usedBy(declaration, body, module.bindings, positions), declaration, queryKeys), elements);
-                        if (!followsAll(used, declaration)) return fail(body, "a kernel's body indexes its row and context by key directly, or destructures them by key, so the build sees what it reads and writes; it can't pass them on, alias or spread them");
-                        return await compileLinked(resolvedDeclaration(declaration, used), body, module, { target, required: true }, link, packages);
-                    } catch (error) {
-                        const failure = failureOf(error);
-                        if (failure === undefined) throw error;
-                        return failure;
-                    }
-                },
-            });
+            await describe(sites);
         }
     } catch (error) {
         const failure = failureOf(error);
         if (failure === undefined) throw error;
         return { failure, dependencies: [...dependencies] };
     }
-    // Rewrites inside another edit are in its text; the outermost of the rest are edits of their own.
-    for (const rewrite of arrayRewrites) {
-        const inEdit = edits.some(edit => edit.start < edit.end && edit.start <= rewrite.start && rewrite.end <= edit.end);
-        const inRewrite = arrayRewrites.some(other => other !== rewrite && other.start <= rewrite.start && rewrite.end <= other.end
-            && (other.start < rewrite.start || rewrite.end < other.end || arrayRewrites.indexOf(rewrite) < arrayRewrites.indexOf(other)));
-        if (!inEdit && !inRewrite) edits.push({ start: rewrite.start, end: rewrite.end, text: sliced(rewrite.start, rewrite.end) });
-    }
-    if (edits.length === 0) return null;
-    let result = code;
-    for (const edit of [...edits].sort((a, b) => b.start - a.start)) result = result.slice(0, edit.start) + edit.text + result.slice(edit.end);
+    if (rewrites.length === 0) return null;
     const imports = [
         ...kernels.length > 0 ? [`import { attachKernel as ${attach} } from ${JSON.stringify(copy.attachKernel)};`] : [],
         ...spawning ? [`import { prepareSpawn as ${prepare} } from ${JSON.stringify(copy.preparedSpawn)};`] : [],
@@ -532,16 +569,27 @@ export const transformKernels = async (
         ...[...keyImports.values()].map(item => `import { ${item.imported} as ${item.local} } from ${JSON.stringify(specifierOf(file, item.file))};`),
         ...looking ? [`import { prepareLookup as ${prepareLookupName} } from ${JSON.stringify(copy.preparedLookup)};`] : [],
     ];
+    // On a line of the module's, so none moves: after a hashbang and directives, which come first, and before the first
+    // statement's comments, which may be about it, and the module's own imports, so what a body calls has run before any
+    // module importing this one in a cycle.
+    const directive = program.body.filter(statement => "directive" in statement && typeof statement.directive === "string").at(-1);
+    const after = directive?.end ?? /^#!.*/.exec(code)?.[0].length ?? 0;
+    const from = after + code.slice(after).search(/\S/);
+    const added = [...imports, ...early].map(text => `${text} `).join("");
+    // A directive without a semicolon ends at its line's end, which a comment may come before.
+    const ending = added !== "" && directive !== undefined && !code.slice(directive.start, directive.end).endsWith(";") ? "; " : "";
+    const made = rewritten(code, withWholeNodes(program, rewrites));
+    const result = made.slice(0, from) + ending + added + made.slice(from);
     const marking = terminals ? [`function ${terminal}(body) { const set = Symbol.for(${JSON.stringify(terminalBodiesName)}); (globalThis[set] || (globalThis[set] = new WeakSet())).add(body); return body; }`] : [];
     // An internal factory may have given its declaration what its body uses first, which stands.
     const giving = accessing ? [`function ${accessName}(made, uses) { const key = Symbol.for(${JSON.stringify(accessName$)}); const map = globalThis[key] || (globalThis[key] = new WeakMap()); if (!map.has(made)) map.set(made, uses); return made; }`] : [];
     const indexed = indexing ? [archetypeFunction(archetypeName)] : [];
     const copying = [
-        ...arrayRewrites.length > 0 ? [`function ${copyName}(value) { return ArrayBuffer.isView(value) ? Array.from(value) : typeof value?.toArray === "function" ? value.toArray() : value; }`] : [],
+        ...copies ? [`function ${copyName}(value) { return ArrayBuffer.isView(value) ? ${array}.from(value) : typeof value?.toArray === "function" ? value.toArray() : value; }`] : [],
         ...new Set(arraySites),
-        ...mapping ? [mapFunction(mapName)] : [],
+        ...mapping ? [mapFunction(mapName, array)] : [],
     ];
-    return { code: [...imports, result, ...prepared, ...marking, ...giving, ...indexed, ...copying].join("\n"), kernels, dependencies: [...dependencies], warnings };
+    return { code: [result, ...late, ...marking, ...giving, ...indexed, ...copying].join("\n"), kernels, dependencies: [...dependencies], warnings };
 };
 
 /** The keys, as written, a node indexes or destructures by: identifiers and namespace members in computed positions. */
@@ -555,7 +603,7 @@ const computedKeys = (node: Node, found: Map<string, Node>): void => {
 };
 
 /** Names for rewrites that are read for what they find, never written into the module. */
-const unwritten = { map: "", copy: "", site: (base: string): string => base, into: "", copyInto: "", vector: (): undefined => undefined };
+const unwritten = { map: "", copy: "", site: (base: string): string => base, into: "", copyInto: "", vector: (): undefined => undefined, around: new Set<string>(), array: "" };
 
 /** How many numbers each of the package's vector namespaces' values hold. */
 const vectorSizes: ReadonlyMap<string, number> = new Map([["Vec2", 2], ["Vec3", 3], ["Vec4", 4]]);
@@ -596,7 +644,7 @@ const readArrayKeys = async (program: Program, module: Module, locals: ReadonlyM
                 const definition = keyDefinitionOf(node, module, link);
                 if (definition !== null) {
                     const [file = "", binding = ""] = definition.split("\0");
-                    await link.loadArrays?.(file);
+                    await link.loadSchemas?.(file);
                     const kind = link.arrayOf(file, binding);
                     if (kind !== undefined) arrays.set(name, kind);
                 }
@@ -608,6 +656,131 @@ const readArrayKeys = async (program: Program, module: Module, locals: ReadonlyM
         }
     }
     return arrays;
+};
+
+/** A list of keys a declaration's `resources` gives as written or reduced into, which types leave to the build. */
+type ListedAssignments = { readonly list: Node; readonly declaration: ObjectExpression; readonly verb: Assignment["verb"] };
+
+const listedAssignments = (declaration: ObjectExpression): readonly ListedAssignments[] => {
+    const property = (object: ObjectExpression, name: string): Node | undefined => object.properties.flatMap(item =>
+        item.type === "Property" && !item.computed && item.key.type === "Identifier" && item.key.name === name ? [item.value] : [])[0];
+    const resources = property(declaration, "resources");
+    if (resources?.type !== "ObjectExpression") return [];
+    return ([["write", "assigns"], ["reduce", "reduces into"]] as const).flatMap(([name, verb]) => {
+        const list = property(resources, name);
+        return list === undefined ? [] : [{ list, declaration, verb }];
+    });
+};
+
+/** The reads of a body the build writes as literals, and the resources it reads nowhere else, which leave its access. */
+type InlinedReads = { readonly reads: readonly { readonly at: Node; readonly text: string }[]; readonly names: ReadonlySet<string> };
+
+/** What a body uses without the resources `inlined` says it reads as literals. */
+const withoutReads = (used: Used, inlined: (name: string) => boolean): Used => used.resources === null ? used
+    : { ...used, resources: { ...used.resources, read: new Set([...used.resources.read].filter(name => !inlined(name))) } };
+
+/** The nodes that start an expression statement, before which a parenthesis or a minus would join the line above. */
+const statementStarts = (body: Node): ReadonlySet<number> => {
+    const starts = new Set<number>();
+    const visit = (node: Node): void => {
+        if (node.type === "ExpressionStatement") starts.add(node.start);
+        for (const child of children(node)) visit(child);
+    };
+    visit(body);
+    return starts;
+};
+
+/**
+ * The resources whose declared type is one value that the module's bodies read, with that value, and by each system's
+ * call the reads in its body to write it in. Fails the build where a system gives one a value, even its own, since
+ * its readers hold it as a literal. Loads what declares the resources as reading reaches it.
+ */
+const readConstants = async (program: Program, module: Module, locals: ReadonlyMap<string, "System">, link: Link | null): Promise<{ readonly constants: ReadonlyMap<string, Inlined>; readonly inlined: ReadonlyMap<Node, InlinedReads> }> => {
+    const constants = new Map<string, Inlined>();
+    const inlined = new Map<Node, InlinedReads>();
+    if (link?.schemaOf === undefined) return { constants, inlined };
+    const { schemaOf } = link;
+    const assignments: Assignment[] = [];
+    const bodies: { readonly node: Node; readonly body: Node; readonly uses: ReturnType<typeof noUses> }[] = [];
+    const listed: ListedAssignments[] = [];
+    const collect = (node: Node): void => {
+        const created = node.type === "CallExpression" ? createdBy(node, locals) : null;
+        if (node.type === "CallExpression" && created !== null) {
+            const [first, second] = node.arguments;
+            const declaration = literalOf(first);
+            const given = declaration === undefined && second === undefined ? first : second;
+            const body = given?.type === "Identifier" ? functionOf(module.bindings.get(given.name)) : given;
+            if (declaration !== undefined) listed.push(...listedAssignments(declaration));
+            if (body !== undefined && isFunction(body)) {
+                // A system made from its body alone takes only its context.
+                const uses = noUses();
+                usedBy(declaration ?? empty, body, module.bindings, positionsOf(created, declaration ?? empty), uses);
+                assignments.push(...uses.assignments);
+                bodies.push({ node, body, uses });
+            }
+        }
+        for (const child of children(node)) collect(child);
+    };
+    collect(program);
+    /** Runs a check again once what it waits for has loaded. */
+    const loaded = async (check: () => void): Promise<void> => {
+        for (;;) {
+            try {
+                return check();
+            } catch (error) {
+                if (!isPending(error)) throw error;
+                await error.pending;
+            }
+        }
+    };
+    const checkType = (at: Node, name: string, schema: Schema | undefined, verb: Assignment["verb"]): void => {
+        const why = schema === undefined ? null : unassignable(name, schema, verb);
+        if (why !== null) fail(at, why);
+    };
+    for (const { list, declaration, verb } of listed) {
+        await loaded(() => {
+            const lists = createLists(module, link, [declaration]);
+            const names = lists.names(list);
+            if ("error" in names) return;
+            // A key written in the list is where it fails; one of a list it names or spreads, that list.
+            const written = list.type === "ArrayExpression" ? list.elements.filter(element => element !== null) : [];
+            for (const name of names) {
+                const key = written.find(element => writtenName(element) === name);
+                checkType(key ?? list, key === undefined ? lists.bindingOf(name) ?? name : name, lists.schema(name), verb);
+            }
+        });
+    }
+    const schemaOfKey = (key: Node): Schema | undefined => {
+        const [file, binding] = keyDefinitionOf(key, module, link)?.split("\0") ?? [];
+        return file === undefined || binding === undefined ? undefined : schemaOf(file, binding);
+    };
+    for (const { key, verb } of assignments) await loaded(() => checkType(key, writtenName(key) ?? "the resource", schemaOfKey(key), verb));
+    const known = new Set<string>();
+    for (const { uses } of bodies) {
+        for (const { key, name } of [...uses.reads, ...uses.otherReads]) {
+            if (known.has(name)) continue;
+            known.add(name);
+            await loaded(() => {
+                const schema = schemaOfKey(key);
+                const value = schema === undefined ? undefined : inlinedOf(schema);
+                if (value !== undefined) constants.set(name, value);
+            });
+        }
+    }
+    if (constants.size === 0) return { constants, inlined };
+    for (const { node, body, uses } of bodies) {
+        const starts = statementStarts(body);
+        const others = new Set(uses.otherReads.map(({ name }) => name));
+        const reads = uses.reads.flatMap(({ at, name }) => {
+            const value = constants.get(name);
+            if (value === undefined) return [];
+            if (!starts.has(at.start)) return [{ at, text: `(${codeOf(value)})` }];
+            others.add(name);
+            return [];
+        });
+        if (reads.length > 0) inlined.set(node, { reads, names: new Set(uses.reads.flatMap(({ name }) => constants.has(name) && !others.has(name) ? [name] : [])) });
+    }
+    return { constants, inlined };
 };
 
 /** The specifiers a module imports the package's `System` from: the package's own, whose values are fixed. */

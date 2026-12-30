@@ -1,7 +1,7 @@
 // © 2026 Adobe. MIT License. See /LICENSE for details.
 import { describe, expect, test } from 'vitest';
 import { parseAst } from 'vite';
-import { augmentationInsertions, declaredArrayKinds, registeredReductionsIn } from './augmentations.js';
+import { arrayKindOf, augmentationInsertions, declaredSchemas, registeredReductionsIn, registeredSchemasIn, registeredTypesIn } from './augmentations.js';
 import { insertInto } from './source-map.js';
 import { hostOf } from './type-host.test-helper.js';
 import { moduleOf } from './type-schemas.js';
@@ -485,7 +485,25 @@ describe("registeredReductionsIn", () => {
     });
 });
 
-describe("declaredArrayKinds", () => {
+describe("registeredSchemasIn", () => {
+    test("reads the types a library's built JavaScript registers", () => {
+        const program = parseAst(`const spot = Symbol("spot"); declare$(spot, "component", { type: { type: "array", items: { type: "number" }, minItems: 2, maxItems: 2 } });`);
+        expect([...registeredSchemasIn(program)]).toEqual([["spot", { type: "array", items: { type: "number" }, minItems: 2, maxItems: 2 }]]);
+    });
+});
+
+describe("registeredTypesIn", () => {
+    test("reads the package's own registrations, and which keys have no schema, so are objects", () => {
+        const types = registeredTypesIn(parseAst(`const clock = Symbol("clock"); registerResource(clock, { type: { type: "number" }, default: 0 });
+const device = Symbol("device"); registerResource(device, {});
+const canvas = Symbol("canvas"); declare$(canvas, "component", { thread: "main" });
+const read = Symbol("read"); declare$(read, "resource", { type: schemaOf(read) });`));
+        expect([...types.schemas]).toEqual([["clock", { type: "number" }]]);
+        expect([...types.objects ?? []].sort()).toEqual(["canvas", "device"]);
+    });
+});
+
+describe("declaredSchemas", () => {
     test("reads arrays of numbers and of structs through aliases of their own and imported ones", async () => {
         const code = `${header}${keys("levels", "trail", "points", "names")}type Levels = readonly F32[];
 type Point = { readonly at: Vec3; readonly weight: F32 };
@@ -494,7 +512,8 @@ declare module "@adobe/ecs" {
     interface Components { [levels]: { type: Levels }; [trail]: { type: Path | null }; [points]: { type: ReadonlyArray<Point> }; [names]: { type: readonly string[] } }
 }`;
         const host = hostOf({ "/src/path.ts": `import type { Vec3 } from "@adobe/ecs";\nexport type Path = readonly Vec3[];\n` });
-        const kinds = await declaredArrayKinds(moduleOf("/src/keys.ts", code, host.parse(code, "/src/keys.ts")), host);
-        expect([...kinds]).toEqual([["levels", "numbers"], ["trail", "structs"], ["points", "structs"]]);
+        const { schemas, files } = await declaredSchemas(moduleOf("/src/keys.ts", code, host.parse(code, "/src/keys.ts")), host);
+        expect([...schemas].map(([key, schema]) => [key, arrayKindOf(schema)])).toEqual([["levels", "numbers"], ["trail", "structs"], ["points", "structs"], ["names", undefined]]);
+        expect(files).toContain("/src/path.ts");
     });
 });

@@ -79,7 +79,7 @@ describe("a module's systems described", () => {
         const system = described("automatic");
         expect(source.slice(system.start, system.end)).toMatch(/^System\.create\(\{ components: \{ with: \[velocity, position\] \} \}[\s\S]*\}\)$/);
         expect(source.split("\n")[system.line - 1]?.slice(system.column - 1)).toMatch(/^System\.create\(/);
-        expect([...systems.keys()]).toEqual(["automatic", "asserted", "shaded", "spawn", "observe", "named", "optional", "unflagged", "draw", "filtered", "looked", "summed", "inputs", "hypotenuse", null]);
+        expect([...systems.keys()]).toEqual(["automatic", "asserted", "shaded", "spawn", "observe", "named", "optional", "unflagged", "draw", "filtered", "looked", "lookupWriting", "summed", "inputs", "hypotenuse", "passed", "passedInput", "lacking", "interleaved", "commanding", "spawning", "uniform", "valued", "unguarded", null]);
     });
 
     it("gives an automatic kernel's JS, its WASM in f32 lanes at storage precision, and the shader it would be as a GPU kernel", () => {
@@ -123,11 +123,35 @@ describe("a module's systems described", () => {
         expect(system.runs).toBe(`Its body as written, on the "world" thread`);
     });
 
-    it("says why a body reading an optional component has no WASM, and can't be a GPU kernel", () => {
+    it("shows the WASM of a body reading an optional component, and says why it can't be a GPU kernel", () => {
         const system = described("optional");
-        expect(system).toMatchObject({ js: { kind: "compiled" }, runs: "The JS kernel, on the kernel pool's workers" });
-        expect(reasonOf(system.wasm)).toBe("it uses ??, which WASM and the GPU have no null for");
+        expect(system).toMatchObject({ js: { kind: "compiled" }, wasm: { kind: "compiled" }, runs: expect.stringMatching(/^WASM on the kernel pool's workers/) });
         expect(reasonOf(system.wgsl)).toMatch(/^GPU kernels need `kernel: "gpu"`, and this body can't be one: a GPU kernel can't have optional components/);
+    });
+
+    it("gives WASM to a tuple resource passed to a helper whole", () => {
+        expect(described("passed")).toMatchObject({ wasm: { kind: "compiled" }, wgsl: { kind: expect.stringMatching(/eligible|none/) } });
+    });
+
+    it("names what a body holds whole, and says a lookup is read untested only where one is", () => {
+        expect(reasonOf(described("passedInput").wasm)).toBe("it holds `low`, a local or an argument given a value whole, whose fields the build can't tell by its type: give it the numbers it needs, or a tuple of them");
+        expect(reasonOf(described("unguarded").wasm)).toBe("it reads a lookup's result, or `up`, without testing it against null first, which WASM needs");
+    });
+
+    it("says why a kernel with optional components has no WASM", () => {
+        expect(reasonOf(described("lacking").wasm)).toBe("it writes an optional component where no test shows the entity has it, which fails the system, as WASM can't: test it against undefined first");
+        expect(reasonOf(described("interleaved").wasm)).toBe("it has optional components and runs in an index's order, which interleaves rows with and without them, where a JS kernel is faster");
+    });
+
+    it("gives WASM to a body issuing commands it can, and says why another has none", () => {
+        expect(described("commanding").wasm.kind).toBe("compiled");
+        expect(reasonOf(described("uniform").wasm)).toBe("all it does is issue one command for every row, which its JS kernel issues for all of them at once");
+        expect(reasonOf(described("valued").wasm)).toBe("a command gives a component a value that isn't a number, or may be missing, or gives more than one: WASM issues despawns, removes, and adds giving at most one number");
+        expect(reasonOf(described("spawning").wasm)).toBe("it spawns entities, which WASM and the GPU don't");
+    });
+
+    it("gives WASM to a kernel writing through a lookup", () => {
+        expect(described("lookupWriting").wasm.kind).toBe("compiled");
     });
 
     it("says why kernels with change filters, lookups and reductions can't be GPU kernels, from the GPU compile's own failures", () => {
@@ -143,7 +167,7 @@ describe("a module's systems described", () => {
     });
 
     it("gives, for every kernel, the WASM and shader a world generates when it binds the kernel", async () => {
-        const kernels = { automatic: fixture.automatic, asserted: fixture.asserted, shaded: fixture.shaded, optional: fixture.optional, filtered: fixture.filtered, looked: fixture.looked, summed: fixture.summed, inputs: fixture.inputs, hypotenuse: fixture.hypotenuse };
+        const kernels = { automatic: fixture.automatic, asserted: fixture.asserted, shaded: fixture.shaded, optional: fixture.optional, filtered: fixture.filtered, looked: fixture.looked, lookupWriting: fixture.lookupWriting, summed: fixture.summed, inputs: fixture.inputs, hypotenuse: fixture.hypotenuse };
         for (const [binding, system] of Object.entries(kernels)) {
             const kernel = bound(system);
             const generated = await kernel.generateWasm();
@@ -165,6 +189,102 @@ describe("a module's systems described", () => {
         if ("failure" in compiled || "failure" in again) throw new Error("a failure");
         expect(again.code).toBe(compiled.code);
         expect(again.kernels).toEqual(compiled.kernels);
+    });
+});
+
+describe("systems requiring WASM", () => {
+    const module = (kernel: string, body: string, keys = "") => `import { clock, Index, System, type F32 } from "../../index.js";
+${keys === "" ? "" : `import { ${keys} } from "./describe.test-helper.js";`}
+const width = Symbol();
+declare module "@adobe/ecs" {
+    export interface Components {
+        [width]: { type: F32 };
+    }
+}
+export const system = System.create({ kernel: ${kernel}, components: { with: [width${keys === "" ? "" : `, ${keys}`}] } }, ${body});
+`;
+    const compile = (source: string) => compiler.compile(`${root}/src/implementation/compiler/requiring.test-helper.ts`, source, index => JSON.stringify(`kernel:${index}`), { describe: true });
+    const hypotenuse = "row => { row[width] = Math.hypot(row[width], 1, 2); }";
+
+    it("fail the build at the system where the WASM generator can't run a body its JS kernel runs", async () => {
+        const source = module('"wasm"', hypotenuse);
+        const line = source.split("\n").findIndex(text => text.includes("System.create"));
+        expect(await compile(source)).toEqual({
+            failure: 'kernel: "wasm" requires WASM, and this system has none: it calls Math.hypot with more than two arguments, and WASM imports it taking two',
+            location: { line: line + 1, column: "export const system = ".length + 1 },
+        });
+        expect(await compile(module("true", hypotenuse))).toMatchObject({ systems: [{ kernel: true, wasm: { kind: "none" } }] });
+    });
+
+    it("are described with their kernel and their WASM", async () => {
+        expect(await compile(module('"wasm"', "row => { row[width] = row[width] * 2; }"))).toMatchObject({ systems: [{ kernel: "wasm", js: { kind: "compiled" }, wasm: { kind: "compiled" }, wgsl: { kind: "eligible" } }] });
+    });
+
+    it("build where a struct's field has spaces in its name, in a row and through up", async () => {
+        const source = `import { Entity, System, type F32 } from "../../index.js";
+const size = Symbol();
+const above = Symbol();
+declare module "@adobe/ecs" {
+    export interface Components {
+        [size]: { type: { "line height": F32; "a  b": F32 } };
+        [above]: { type: Entity; reference: "weak" };
+    }
+}
+export const rows = System.create({ kernel: "wasm", components: { with: [size] } }, row => {
+    row[size] = { "line height": row[size]["line height"] * 2, "a  b": row[size]["a  b"] };
+});
+export const parents = System.create({ kernel: "wasm", components: { with: [size] }, up: { through: above } }, (row, { up }) => {
+    if (up !== null) row[size] = { "line height": up[size]["line height"], "a  b": up[size]["a  b"] };
+});
+`;
+        expect(await compile(source)).toMatchObject({ systems: [{ binding: "rows", wasm: { kind: "compiled" } }, { binding: "parents", wasm: { kind: "compiled" } }] });
+    });
+
+    it("fail the build by the types of another module's keys, and of the package's own", async () => {
+        const failure = expect.stringContaining("requires WASM, and this system has none: it calls Math.hypot");
+        expect(await compile(module('"wasm"', "row => { row[width] = Math.hypot(row[score], 1, 2); }", "score"))).toMatchObject({ failure });
+        expect(await compile(module('"wasm"', "(row, { resources }) => { row[width] = Math.hypot(resources[clock].delta, 1, 2); }"))).toMatchObject({ failure });
+        expect(await compile(module('"wasm"', "(row, { resources }) => { row[width] = row[score] * resources[clock].delta; }", "score"))).toMatchObject({ systems: [{ kernel: "wasm", wasm: { kind: "compiled" } }] });
+    });
+
+    it("build where only registering them tells, as with a lookup through an index", async () => {
+        const source = module('"wasm", lookup: { same: { index: byWidth } }', "(row, { lookup }) => { row[width] = Math.hypot(lookup.same(row[width]).length, 1, 2); }")
+            .replace("export const system", "const byWidth = Index.create({ key: [width] });\nexport const system");
+        expect(await compile(source)).toMatchObject({ systems: [{ kernel: "wasm", wasm: { kind: "registration" } }] });
+    });
+});
+
+describe("the keys of another module", () => {
+    const keys = `${root}/src/implementation/compiler/apart.test-helper.ts`;
+    const declared = `import type { F32 } from "../../index.js";
+export const width = Symbol();
+export const box = Symbol();
+export const canvas = Symbol();
+export const samples = Symbol();
+declare module "@adobe/ecs" {
+    export interface Components { [width]: { type: F32 }; [box]: { type: Box } }
+    export interface Resources { [canvas]: { type: HTMLCanvasElement | null; thread: "main" }; [samples]: { type: Float32Array; length: 16 } }
+}
+interface Box { readonly low: F32; readonly high: F32 }
+`;
+    const describeOne = async (body: string): Promise<SystemDescription> => {
+        const apart = createMemoryCompiler({ files: new Map([...files, [keys, declared]]), packageRoot: root, ...await wasmHost() });
+        const compiled = await apart.compile(`${root}/src/implementation/compiler/reading.test-helper.ts`, `import { System } from "../../index.js";
+import * as Keys from "./apart.test-helper.js";
+export const system = System.create({ components: { with: [Keys.width, Keys.box] } }, ${body});
+`, index => JSON.stringify(`kernel:${index}`), { describe: true });
+        const [system] = "failure" in compiled ? [] : compiled.systems ?? [];
+        if (system === undefined) throw new Error("failure" in compiled ? compiled.failure : "no system");
+        return system;
+    };
+
+    it("are laid out by their types there: a struct's, and a typed array's of its length", async () => {
+        expect((await describeOne("row => { row[Keys.width] = row[Keys.box].high - row[Keys.box].low; }")).wasm).toMatchObject({ kind: "compiled" });
+        expect((await describeOne("(row, { resources }) => { row[Keys.width] = resources[Keys.samples][Math.floor(row[Keys.width])]; }")).wasm).toMatchObject({ kind: "compiled" });
+    });
+
+    it("are objects where their types aren't data, which WASM can't read", async () => {
+        expect((await describeOne("(row, { resources }) => { row[Keys.width] = resources[Keys.canvas].width; }")).wasm).toMatchObject({ kind: "none" });
     });
 });
 

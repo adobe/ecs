@@ -1,7 +1,8 @@
 // © 2026 Adobe. MIT License. See /LICENSE for details.
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
 import { viewerFolder } from '../map/app.js';
 import { run } from './run.js';
@@ -69,6 +70,55 @@ describe('ecs-architecture check', () => {
         expect((await run(['check'], join(root, 'app'))).code).toBe(0);
         const wrong = repository(valid, { ecsArchitecture: { kind: [] } });
         expect(await run(['check'], join(wrong, 'app'))).toEqual({ output: '"ecsArchitecture.kind" isn\'t a setting: source, layers, kinds, maxLines, headless, banned or agents.\n', code: 2 });
+    });
+});
+
+describe('ecs-architecture check, of systems over rows', () => {
+    const component = (name: string, type: string): string =>
+        `/** A ${name}. */\nexport const ${name} = Symbol();\n\ndeclare module '@adobe/ecs' {\n    interface Components {\n        [${name}]: { type: ${type} };\n    }\n}\n`;
+    /** An app whose `label` and `weight` are apart from the system `step`, of this declaration's start and body. */
+    const app = (kernel: string, body: string, installed = true): string => {
+        const root = repository({
+            ...valid,
+            'features/thing/model/index.ts': "export * from './component.label.js';\nexport * from './component.weight.js';\nexport * from './system.step.js';\n",
+            'features/thing/model/component.label.ts': component('label', 'string'),
+            'features/thing/model/component.weight.ts': component('weight', 'number'),
+            'features/thing/model/system.step.ts': `import { System } from '@adobe/ecs';\nimport { label } from './component.label.js';\nimport { weight } from './component.weight.js';\n\n/** Steps. */\nexport const step: System = System.create({ ${kernel}components: { with: [label, weight] } }, (row, { commands }) => {\n    ${body}\n});\n`,
+            'features/main/model/entry.page.ts': "import { World } from '@adobe/ecs';\nimport { label, step, weight } from '../../thing/model/index.js';\n\nvoid World.create().run(step);\nconsole.log(label, weight);\n",
+        });
+        rmSync(join(root, 'app', 'src', 'features', 'thing', 'model', 'component.thing.ts'));
+        if (installed) {
+            mkdirSync(join(root, 'app', 'node_modules', '@adobe'), { recursive: true });
+            symlinkSync(fileURLToPath(new URL('../../../node_modules/@adobe/ecs', import.meta.url)), join(root, 'app', 'node_modules', '@adobe', 'ecs'));
+        }
+        return join(root, 'app');
+    };
+    const ok = { output: 'architecture ok: 8 files, no violations\n', code: 0 };
+
+    it('reports one without WASM, with the reason of the app\'s @adobe/ecs, by the types of other modules\' components', async () => {
+        const text = await run(['check'], app('', 'row[weight] = row[label].length; void commands;'));
+        expect(text.output).toContain("features/thing/model/system.step.ts\n  [system-without-wasm] system `step` has no WASM: its body isn't a kernel: ");
+        expect(text.output).toContain('1 violation(s)');
+        expect(text.code).toBe(1);
+        const spawning = await run(['check'], app('', 'if (row[weight] > 1) commands.spawn([weight])({ [weight]: 1 });'));
+        expect(spawning.output).toContain('system `step` has no WASM: it spawns entities');
+    });
+
+    it('takes one with WASM, and one that says how it runs', async () => {
+        expect(await run(['check'], app('', 'row[weight] = row[weight] * 2;'))).toEqual(ok);
+        expect(await run(['check'], app('kernel: false, ', 'row[weight] = row[label].length;'))).toEqual(ok);
+        expect(await run(['check'], app('kernel: true, ', 'if (row[weight] > 1) commands.spawn([weight])({ [weight]: 1 });'))).toEqual(ok);
+    });
+
+    it('says what it couldn\'t check, and fails nothing for it: without a compiler to ask, or a file that doesn\'t compile', async () => {
+        const without = app('', 'row[weight] = row[label].length;', false);
+        expect(await run(['check'], without)).toEqual({ output: expect.stringMatching(/^architecture ok: 8 files, no violations\nSystems without WASM weren't checked in 1 file\(s\), such as features\/thing\/model\/system\.step\.ts: the installed @adobe\/ecs has no compiler/), code: 0 });
+        expect((await run(['check', '--format', 'github'], without)).output).toMatch(/^::warning title=system-without-wasm::Systems without WASM weren't checked/);
+        const notice = expect.stringMatching(/^Systems without WASM weren't checked in 1 file\(s\), such as features\/thing\/model\/system\.step\.ts: .*\n$/);
+        expect(await run(['check', '--format', 'json'], without)).toEqual({ output: '[]\n', notice, code: 0 });
+        expect(await run(['check', '--format', 'json', '--map'], without, {})).toEqual({ output: '[]\n', notice, code: 0 });
+        const broken = await run(['check'], app('', 'row[weight] = 1; });\nexport const other = System.create({ kernel: true, components: { with: [weight] } }, row => { console.log(row[weight]);'));
+        expect(broken.output).toContain("Systems without WASM weren't checked in 1 file(s), such as features/thing/model/system.step.ts: ");
     });
 });
 

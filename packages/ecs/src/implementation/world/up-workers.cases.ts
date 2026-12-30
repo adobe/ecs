@@ -11,4 +11,12 @@ export const upWorkersCases = (load: () => Promise<typeof Fixture>) => describe(
         expect(parallel.values).toEqual(alone.values);
         expect(parallel.windows).toBeGreaterThan(0);
     });
+    it("runs archetypes with and without an optional component across workers, as on the main thread alone", async () => {
+        const fixture = await load();
+        const alone = await fixture.simulateGroups(0, false);
+        const parallel = await fixture.simulateGroups(3, true);
+        expect(parallel.values).toEqual(alone.values);
+        expect(alone.values.at(-1)).toBeGreaterThan(0);
+        expect(parallel.windows).toBeGreaterThan(0);
+    });
 });

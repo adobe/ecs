@@ -3,8 +3,9 @@ import { allocateArray, freeArray } from './arrays.js';
 import { emptyBuffer, type CommandBuffer } from './buffer.js';
 import type { Memory } from './memory.js';
 import { maximumPieces, startRanges } from './claims.js';
-import { controlWords, splitCount, done, epoch, lineWords, posted, ringBase, ringCapacity, ringCursor, ringNeeded, ringSize, signal, taskFields, taskWords, type ToWorker, type WorkerError } from './protocol.js';
+import { controlWords, splitCount, done, epoch, lineWords, posted, ringBase, ringCapacity, ringCursor, ringNeeded, ringSize, signal, statusWords, taskFields, taskWords, timedTask, type ToWorker, type WorkerError } from './protocol.js';
 import type { MergeTag, Segment } from './command-ring.js';
+import { commandBlockBytes } from './wasm-runtime.js';
 import type { WorkerPort } from './worker-platform.js';
 
 type Task = Extract<ToWorker, { task: number }>;
@@ -15,6 +16,9 @@ type Request = Task extends infer T ? T extends Task ? Omit<T, "task"> : never :
  * task's commands and spawns are its segment of its worker's command ring, which the world drains.
  */
 export type TaskResult = { readonly commands: CommandBuffer; readonly segment?: Segment; readonly error?: Error; readonly kernels?: number };
+
+/** Where tasks add the milliseconds they took: NaN once one's is lost, as when its worker died. */
+type Spent = { spent: number };
 
 /** A WASM kernel task: everything is a number, so it travels through shared memory instead of a message. */
 export type FastTask = {
@@ -48,10 +52,12 @@ export type Pool = {
      * each from its own home range first, then from others' (`claims.ts`), so faster workers take more and a worker
      * mapped to the same range each tier finds its rows in cache. With no room for claims, splits the range evenly.
      */
-    readonly claimed: (first: number, workers: number, task: FastTask, grain: number) => Promise<TaskResult>[];
+    readonly claimed: (first: number, workers: number, task: FastTask, grain: number, spent?: Spent | null) => Promise<TaskResult>[];
     /** How many workers were posted a task since the last call, which starts the count again. */
     readonly takePosted: () => number;
     readonly close: () => void;
+    /** Whether a worker died, so tasks posted to it fail. */
+    readonly damaged: () => boolean;
     /**
      * At a sync point, once its segments are drained and while no task runs: empties every command ring, growing each
      * one a task overflowed to what its tasks needed.
@@ -80,6 +86,11 @@ type Slot = {
     readonly pending: Map<number, Pending>;
     /** Set once the worker fails to load, crashes or exits; it gets no more tasks. */
     dead: Error | null;
+    /** By ring task's number, what it failed with, until the task's waiter takes it, and the waiters whose error is still to arrive. */
+    readonly failures: Map<number, Error>;
+    /** Failed ring tasks whose status a later task's may replace before their waiters read it. */
+    readonly failed: Set<number>;
+    readonly awaiting: Map<number, (error: Error) => void>;
 };
 
 type Block = { readonly offset: number; readonly bytes: number };
@@ -99,7 +110,7 @@ export const createPool = (ports: readonly WorkerPort[], arena: Memory): Pool =>
     let nextTask = 0;
     const lines: Block[] = [];
     const control = allocateLines(arena, size * controlWords, lines);
-    const statuses = allocateLines(arena, size * ringSize, lines);
+    const statuses = allocateLines(arena, size * ringSize * statusWords, lines);
     const payloads = allocateArray(arena, Float64Array, size * ringSize * taskWords);
     const claims = allocateLines(arena, splitCount * size * lineWords, lines);
     /** Splits' claim slots no split in flight uses: one is reused only once every task of its split is done. */
@@ -108,6 +119,8 @@ export const createPool = (ports: readonly WorkerPort[], arena: Memory): Pool =>
     /** Whether each worker was ever given a window or a run, and so may touch the control state. */
     const windowed = new Array<boolean>(size).fill(false);
     const sent = new Array<number>(size).fill(0);
+    /** By ring slot, the last of its tasks whose waiter read its status. */
+    const read = new Array<number>(size * ringSize).fill(0);
     /** Writes held back by a full ring, chained so they stay in order. */
     const waiting = new Array<number>(size).fill(0);
     const chains = Array.from({ length: size }, (): Promise<void> => Promise.resolve());
@@ -116,6 +129,8 @@ export const createPool = (ports: readonly WorkerPort[], arena: Memory): Pool =>
         const bytes = initialRingBytes;
         return { offset: arena.allocate(bytes), bytes };
     });
+    /** Each worker's block of commands its WASM kernels append, which it empties into its ring. */
+    const commandBlocks: Block[] = Array.from({ length: size }, () => ({ offset: arena.allocate(commandBlockBytes), bytes: commandBlockBytes }));
     const placeRing = (worker: number): void => {
         const base = worker * controlWords;
         Atomics.store(control, base + ringBase, rings[worker].offset);
@@ -134,14 +149,25 @@ export const createPool = (ports: readonly WorkerPort[], arena: Memory): Pool =>
         postedTo[worker] = 1;
         postedCount++;
     };
-    const kill =(slot: Slot, error: Error): void => {
+    let damaged = false;
+    const kill = (slot: Slot, error: Error): void => {
         slot.dead ??= error;
+        damaged = true;
         for (const { settle } of slot.pending.values()) settle({ commands: emptyBuffer, error: slot.dead });
         slot.pending.clear();
+        for (const settle of slot.awaiting.values()) settle(slot.dead);
+        slot.awaiting.clear();
     };
     const slots: Slot[] = ports.map((port, worker) => {
-        const slot: Slot = { port, pending: new Map(), dead: null };
+        const slot: Slot = { port, pending: new Map(), dead: null, failures: new Map(), failed: new Set(), awaiting: new Map() };
         port.onMessage(message => {
+            if (message.kind === "windowFailed") {
+                const settle = slot.awaiting.get(message.count);
+                if (settle === undefined) slot.failures.set(message.count, errorOf(message.error));
+                else settle(errorOf(message.error));
+                slot.awaiting.delete(message.count);
+                return;
+            }
             const pending = slot.pending.get(message.task);
             slot.pending.delete(message.task);
             if (pending === undefined) return;
@@ -154,9 +180,17 @@ export const createPool = (ports: readonly WorkerPort[], arena: Memory): Pool =>
             pending.settle(message.kind === "done" ? { commands: emptyBuffer, segment } : { commands: emptyBuffer, segment, error: errorOf(message.error) });
         });
         port.onDeath(error => kill(slot, error));
-        port.post({ kind: "memory", memory, header: arena.header.byteOffset, control: control.byteOffset + worker * controlWords * 4 });
+        port.post({ kind: "memory", memory, header: arena.header.byteOffset, control: control.byteOffset + worker * controlWords * 4, commands: commandBlocks[worker].offset });
         return slot;
     });
+    /** What a worker's failed ring task threw, whose message may arrive after the failure shows. */
+    const failureOf = (slot: Slot, count: number): Promise<Error> => {
+        const failure = slot.failures.get(count);
+        slot.failures.delete(count);
+        return failure !== undefined ? Promise.resolve(failure)
+            : slot.dead !== null ? Promise.resolve(slot.dead)
+            : new Promise(settle => slot.awaiting.set(count, settle));
+    };
     const wake = (worker: number): void => {
         Atomics.add(control, worker * controlWords + signal, 1);
         Atomics.notify(control, worker * controlWords + signal);
@@ -195,7 +229,7 @@ export const createPool = (ports: readonly WorkerPort[], arena: Memory): Pool =>
         }
     };
 
-    const post = (worker: number, task: FastTask, line: number, grain: number, self: number, participants: number): Promise<TaskResult> => {
+    const post = (worker: number, task: FastTask, line: number, grain: number, self: number, participants: number, spent: Spent | null): Promise<TaskResult> => {
         markPosted(worker);
         const slot = slots[worker];
         if (slot.dead !== null) return Promise.resolve({ commands: emptyBuffer, error: slot.dead });
@@ -207,7 +241,9 @@ export const createPool = (ports: readonly WorkerPort[], arena: Memory): Pool =>
             ensureOpen(worker);
             const current = Atomics.load(control, worker * controlWords + epoch);
             const base = (worker * ringSize + ring) * taskWords;
-            payloads.set([task.kernel, task.archetype, task.start, task.end, task.tick, task.lastRun, current, task.scalars.length, line, grain, self, participants], base);
+            // The slot's last task is done, but its waiter may not have read its status, which this task's replaces.
+            if (count > ringSize && read[worker * ringSize + ring] < count - ringSize && Atomics.load(statuses, (worker * ringSize + ring) * statusWords) === ringSize - count) slot.failed.add(count - ringSize);
+            payloads.set([task.kernel, task.archetype, task.start, task.end, task.tick, task.lastRun, current, task.scalars.length + (spent === null ? 0 : timedTask), line, grain, self, participants], base);
             payloads.set(task.partials < 0 ? task.scalars : [...task.scalars, task.partials, task.partialBytes], base + taskFields);
             Atomics.store(control, worker * controlWords + posted, count);
             wake(worker);
@@ -229,14 +265,17 @@ export const createPool = (ports: readonly WorkerPort[], arena: Memory): Pool =>
         return (async (): Promise<TaskResult> => {
             await written;
             await whenDone(worker, count);
+            // Lost once a later task may have taken its slot.
+            if (spent !== null) spent.spent += slot.dead === null && sent[worker] - count < ringSize ? statuses[(worker * ringSize + ring) * statusWords + 1] / 1e6 : NaN;
             if (slot.dead !== null) return { commands: emptyBuffer, error: slot.dead };
-            // The worker records each task's number, negated if it failed, so a reused slot can't hide a failure.
-            const failed = Atomics.load(statuses, worker * ringSize + ring) === -count;
-            return failed ? { commands: emptyBuffer, error: new Error("A world worker's kernel failed.") } : { commands: emptyBuffer };
+            // The worker records each task's number, negated if it failed; `failed` holds it once the slot is reused.
+            const failed = Atomics.load(statuses, (worker * ringSize + ring) * statusWords) === -count || (slot.failed.size > 0 && slot.failed.delete(count));
+            read[worker * ringSize + ring] = Math.max(read[worker * ringSize + ring], count);
+            return failed ? { commands: emptyBuffer, error: await failureOf(slot, count) } : { commands: emptyBuffer };
         })();
     };
 
-    const claimed = (first: number, workers: number, task: FastTask, grain: number): Promise<TaskResult>[] => {
+    const claimed = (first: number, workers: number, task: FastTask, grain: number, spent: Spent | null = null): Promise<TaskResult>[] => {
         const pieces = Math.ceil((task.end - task.start) / grain);
         const split = pieces <= maximumPieces ? freeSplits.pop() : undefined;
         if (split === undefined) {
@@ -246,11 +285,11 @@ export const createPool = (ports: readonly WorkerPort[], arena: Memory): Pool =>
                 post((first + i) % size, {
                     ...task, start: task.start + i * share, end: Math.min(task.end, task.start + (i + 1) * share),
                     partials: task.partials < 0 ? -1 : task.partials + (i * share / grain) * task.partialBytes,
-                }, -1, grain, 0, 0));
+                }, -1, grain, 0, 0, spent));
         }
         const line = split * size;
         startRanges(claims.subarray(line * lineWords, (line + workers) * lineWords), workers, pieces);
-        const results = Array.from({ length: workers }, (_, i) => post((first + i) % size, task, line, grain, i, workers));
+        const results = Array.from({ length: workers }, (_, i) => post((first + i) % size, task, line, grain, i, workers, spent));
         void Promise.all(results).then(() => freeSplits.push(split));
         return results;
     };
@@ -258,6 +297,7 @@ export const createPool = (ports: readonly WorkerPort[], arena: Memory): Pool =>
     return {
         size,
         claimed,
+        damaged: () => damaged,
         takePosted: () => {
             const count = postedCount;
             if (count !== 0) {
@@ -296,7 +336,14 @@ export const createPool = (ports: readonly WorkerPort[], arena: Memory): Pool =>
             // Its command ring is in the control state, so `terminate` waits for it to leave, as for a window.
             windowed[worker] = true;
             slot.pending.set(task, { settle, tag: message.kind === "run" ? { tick: message.tick, archetype: message.archetype, start: message.start } : null });
-            slot.port.post({ ...message, task });
+            try {
+                slot.port.post({ ...message, task });
+            }
+            catch (error) {
+                // A value that can't be cloned fails its task alone.
+                slot.pending.delete(task);
+                settle({ commands: emptyBuffer, error: error instanceof Error ? error : new Error(String(error)) });
+            }
         }),
         terminate: async () => {
             close();
@@ -317,7 +364,7 @@ export const createPool = (ports: readonly WorkerPort[], arena: Memory): Pool =>
             await Promise.all(slots.map(slot => slot.port.terminate()));
             if (!released) return;
             for (const { offset, bytes } of lines) arena.free(offset, bytes);
-            for (const { offset, bytes } of rings) arena.free(offset, bytes);
+            for (const { offset, bytes } of [...rings, ...commandBlocks]) arena.free(offset, bytes);
             freeArray(arena, payloads);
         },
     };

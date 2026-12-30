@@ -87,11 +87,16 @@ correctness, then optimization. Remove an item once it's decided or done.
 - **Resources `spawnTables` sets in a run's changes:** a run asked for its changes reports the resources its systems
   declare they write or reduce into; one a body sets through `commands.spawnTables(tables, { resources })` isn't
   among them.
-- **Arrays of structs in kernels: elements copied whole, and other whole values:** a kernel holds an element or member
-  whole as the leaves the body reads of it, so one copied whole without naming its members, `points[i] = points[j]`,
-  fails at registration; it would need the element's shape, from its layout, which registration knows and the build
-  may not. A kernel replaces an array whole only by a same-length map of itself reading no other element; literals,
-  `Array.from` and spreads run the system as written, where the build fills storage straight from them.
+- **Arrays of structs in kernels: whole new arrays:** a kernel replaces an array whole only by a same-length map of
+  itself reading no other element; literals, `Array.from` and spreads run the system as written, where the build fills
+  storage straight from them.
+- **Keys in a bundled library's namespaces:** a library's build turns `export * as View` into a runtime object of
+  getters, `__exportAll({ target: () => target })`, which the compiler can't read, so a system naming `View.target` of
+  `@adobe/ecs-gpu` runs as written, and fails the build with `kernel: true`. It's the first thing that keeps the GPU
+  views sample's `aim` and the voxel editor's `aimView` from being kernels; both also have bodies outside the subset.
+  Read that form in `lists.ts`, or build libraries with their modules preserved.
+- **The input's structs passed to a kernel's helpers whole** have no WASM: the build reads components' and resources'
+  types for their leaves, and not yet the input's schema, which it has.
 - **Whole values written as written: more of their sources:** the build reads a tuple or struct literal, a map's
   element's members and `Vec2`/`Vec3`/`Vec4`'s componentwise arithmetic per number; any other function returning a
   vector (`Vec3.cross`, `Quat` and matrix functions, a module's own) makes its array, and a member read whole as a
@@ -137,6 +142,10 @@ correctness, then optimization. Remove an item once it's decided or done.
   sides, at the sync the thread joined at.
 - **A system that hasn't run for `2 ** 29` ticks or more may find rows changed that didn't.** Clamping raises ticks
   older than that, and such a system's `lastRun`, as Bevy does; it never misses a change. Recommended: accept.
+- **Under a fixed cadence, a tick whose `clock.now` is before a wake can mark it served.** `served` is set once the
+  beat's time reaches the wake, but the beat's ticks are at whole steps before that: with a step of 10 and a wake of
+  10.5, a beat at 11 ticks at 10. A system testing `clock.now >= deadline` isn't due yet, asks for the same wake again
+  and never gets it. To decide: what `served` compares with, the beat's time or the last tick's `clock.now`.
 - **The guide sometimes runs a chapter it's leaving once more.** On CI's runners, about one run in three, going from
   Resources back to Systems framed Resources' run again before Systems' new one (`app.page.test.ts`, "runs a chapter
   shown again once"); it doesn't reproduce locally, even with the page throttled 12 times. The frame is replaced only
@@ -159,10 +168,14 @@ correctness, then optimization. Remove an item once it's decided or done.
 - **Transactions, future:** never by default, since they would cost every run. An explicit declarative option on a
   one-off system, making its run all or nothing.
 
-- **Describing systems** (`compiler/describe.ts`, for the guide) lays out only the keys its module declares: a kernel
-  reading a key of another module, or looking up through an index, whose key layout the world builds, gets its WASM
-  and WGSL only at registration, and a system's thread comes only from its module's declarations. Reading them through
-  the build's type converter would close both.
+- **Describing systems** (`compiler/describe.ts`): a kernel looking up through an index, whose key layout the world
+  builds, gets its WASM only at registration, so `kernel: "wasm"` without it fails there rather than in the build, and
+  `ecs-architecture check` doesn't report one that says nothing. A system's thread comes only from its module's
+  declarations.
+- **An array destructured into a name a function holds is copied late:** `const { [items]: all } = row; keep(() => all[0]);`
+  in a system only reading it copies `all` each time the function runs, not before the run ends as
+  `const all = row[items]` does, so one called after the run reads the storage as it is then. The build would have to
+  give the pattern another name and declare `all` as its copy (`compiler/number-arrays.ts`, `followName`).
 
 ## Optimization
 
@@ -201,6 +214,8 @@ correctness, then optimization. Remove an item once it's decided or done.
 - Index step 5 items.
 - Starting the pool for large index builds.
 - `order` on workers.
+- Splitting by cost kernels that reduce, over few rows that cost much: pieces fixed by the number of rows,
+  run as the same pieces on the world's thread, would keep a fold the same wherever it runs.
 - Chromium timer clamps.
 - The `transfer` cost: compare its changes by `transfer small bitmaps`, since moving large bitmaps varies twofold
   in the browser.

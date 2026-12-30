@@ -112,6 +112,19 @@ export const integerRangeAt = (schema: Schema, path: readonly (number | string)[
     return minimum !== undefined && maximum !== undefined && Number.isFinite(minimum) && Number.isFinite(maximum) ? [minimum, maximum] : null;
 };
 
+/** The one value a schema allows, as a literal type or `null` does; null where it allows others. */
+export const singleValueOf = (schema: Schema): { readonly value: unknown } | null => {
+    if ("const" in schema) return { value: schema.const };
+    if ("type" in schema && schema.type === "null") return { value: null };
+    if (!("anyOf" in schema)) return null;
+    const [first, ...rest] = schema.anyOf.map(singleValueOf);
+    return first !== undefined && first !== null && rest.every(other => other !== null && isSingleValue(first.value, other.value)) ? first : null;
+};
+
+/** Whether `value` is `single`, the one value of its type: -0 is 0, as a value read back from JSON is. */
+export const isSingleValue = (single: unknown, value: unknown): boolean =>
+    single === value || (typeof single === "object" && single !== null && typeof value === "object" && JSON.stringify(single) === JSON.stringify(value));
+
 /** Whether a schema is a typed array's, which lives in shared memory and is written in place. */
 export const isTypedArray = (schema: Schema): schema is Extract<Schema, { readonly type: "typedArray" }> => "type" in schema && schema.type === "typedArray";
 

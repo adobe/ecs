@@ -56,7 +56,7 @@ const runsOf = (factory: string, declaration: ObjectExpression | undefined): Sys
     if (propertyOf(declaration, 'systems') !== undefined) return 'group';
     const kernel = propertyOf(declaration, 'kernel');
     if (kernel?.type === 'Literal' && kernel.value === 'gpu') return 'gpu kernel';
-    if (kernel?.type === 'Literal' && kernel.value === true) return 'kernel';
+    if (kernel?.type === 'Literal' && (kernel.value === true || kernel.value === 'wasm')) return 'kernel';
     return propertyOf(declaration, 'readonly') === undefined ? 'system' : 'readonly';
 };
 

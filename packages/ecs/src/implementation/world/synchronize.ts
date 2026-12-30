@@ -15,7 +15,7 @@ import { createArrivals, logArrival } from './arrivals.js';
 import { noteEdge, noteEmptied, noteResourceLeft, reclaimEmptied } from './reclaim.js';
 import { beginStructure, countChanged, endStructure, flushDirectory } from './layout-directory.js';
 import { beginLog, deliveredTag, logAppend, logMove, logSet, logSwap, publishLog, tagOf } from './move-log.js';
-import { record } from './journal.js';
+import { record, recordDespawn } from './journal.js';
 import { archetypeWord, endBlock, limitBlock, entityArchetype, entityRow, entityWords, indexOf, kill, locate, materialize, placeEntity, recycle, release, releaseRows, reserved, rowWord, unreserve, type Reserved } from './entities.js';
 import { activate } from './activate.js';
 import { clearEntered, enteredPending, refreshSyncSystemIndexes, runEntered, runSyncSystems, stageEntered, type Thrown } from './sync-systems.js';
@@ -842,7 +842,7 @@ const sort = (state: State, queued: readonly Queued[], tick: number): void => {
         const fromRow = fromId < 0 ? -1 : entityRow(entities, index);
         plan.pair[entry] = -1;
         if (plan.despawned[entry] === 1) {
-            record(state.journal, index, entities.length);
+            recordDespawn(state.journal, index, entities.length);
             plan.row[entry] = fromRow;
             if (fromRow >= 0) leaving++;
             if (fromId >= 0) state.touched?.add(archetypes[fromId]);

@@ -2,6 +2,7 @@
 import { Entity } from "../interface/entity/entity.js";
 import { System } from "../interface/system/system.js";
 import type { F32 } from "../interface/math/index.js";
+import { Vec3 } from "../interface/math/vec3/index.js";
 
 export const local = Symbol("hierarchy/local");
 export const world = Symbol("hierarchy/world");
@@ -109,5 +110,47 @@ export const gpuForest = System.create({
     for (let r = 0; r < input.roots; r++) {
         let previous = commands.spawn(gpuRoot)({ [offset]: 1, [placed]: 0 });
         for (let d = 1; d < input.depth; d++) previous = commands.spawn(gpuChild)({ [offset]: 1, [placed]: 0, [parent]: previous });
+    }
+});
+
+export const own = Symbol("hierarchy/own");
+export const composed = Symbol("hierarchy/composed");
+
+type Transform = { readonly position: Vec3; readonly scale: F32 };
+
+declare module "@adobe/ecs" {
+    export interface Components {
+        [own]: { type: Transform };
+        [composed]: { type: Transform };
+    }
+}
+
+/** Each row's transform in the world: its parent's by its own, or its parent's where it's a group without one. */
+export const compose = System.create({
+    kernel: true,
+    components: { with: [composed], optional: [own] },
+    up: { through: parent },
+}, (row, { up }) => {
+    const transform = row[own];
+    if (up === null) {
+        if (transform !== undefined) row[composed] = transform;
+    }
+    else if (transform === undefined) row[composed] = up[composed];
+    else row[composed] = { position: Vec3.add(up[composed].position, Vec3.scale(transform.position, up[composed].scale)), scale: up[composed].scale * transform.scale };
+});
+
+const identity: Transform = { position: [0, 0, 0], scale: 1 };
+
+/** `forest` of transforms, of which every other row, at each depth and down each chain, is a group without its own. */
+export const groupedForest = System.create({
+}, ({ commands }, input: { readonly roots: number; readonly depth: number }) => {
+    const value: Transform = { position: [1, 2, 3], scale: 1 };
+    for (let r = 0; r < input.roots; r++) {
+        let previous = r % 2 === 0
+            ? commands.spawn([own, composed])({ [own]: value, [composed]: identity })
+            : commands.spawn([composed])({ [composed]: identity });
+        for (let d = 1; d < input.depth; d++) previous = (r + d) % 2 === 0
+            ? commands.spawn([own, composed, parent])({ [own]: value, [composed]: identity, [parent]: previous })
+            : commands.spawn([composed, parent])({ [composed]: identity, [parent]: previous });
     }
 });

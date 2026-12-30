@@ -11,9 +11,17 @@ export type Journal = {
     /** The position of `indexes[0]`. */
     first: number;
     readers: number;
+    /** How many of its readers are indexes, which alone read `despawned`. */
+    indexReaders: number;
+    /**
+     * By entity index, the position after the entry of its last despawn, or 0: an index alive again since is another
+     * entity's. Kept past the entries dropped. And the newest of them.
+     */
+    despawned: Float64Array;
+    lastDespawned: number;
 };
 
-export const createJournal = (): Journal => ({ indexes: new Int32Array(0), length: 0, first: 0, readers: 0 });
+export const createJournal = (): Journal => ({ indexes: new Int32Array(0), length: 0, first: 0, readers: 0, indexReaders: 0, despawned: new Float64Array(0), lastDespawned: 0 });
 
 /** The position after the last entry. */
 export const journalEnd = (journal: Journal): number => journal.first + journal.length;
@@ -37,4 +45,16 @@ export const record = (journal: Journal, index: number, limit: number): void => 
         journal.indexes = grown;
     }
     journal.indexes[journal.length++] = index;
+};
+
+/** `record` for an entity despawned, whose index another may take. */
+export const recordDespawn = (journal: Journal, index: number, limit: number): void => {
+    record(journal, index, limit);
+    if (journal.indexReaders === 0) return;
+    if (index >= journal.despawned.length) {
+        const grown = new Float64Array(Math.max(limit, index + 1, 2 * journal.despawned.length));
+        grown.set(journal.despawned);
+        journal.despawned = grown;
+    }
+    journal.despawned[index] = journal.lastDespawned = journalEnd(journal);
 };

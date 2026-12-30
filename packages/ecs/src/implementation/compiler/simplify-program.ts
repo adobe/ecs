@@ -4,6 +4,7 @@ import type { Program } from '../world/kernel.js';
 type Expression = Program.Expression;
 type Statement = Program.Statement;
 type Literal = Extract<Expression, { kind: "number" | "boolean" }>;
+/** Literals by the local holding them, and by `~column`, whether a call's archetype has the component a `present` tests. */
 type Constants = ReadonlyMap<number, Literal>;
 
 const isLiteral = (expression: Expression): expression is Literal => expression.kind === "number" || expression.kind === "boolean";
@@ -63,11 +64,20 @@ const evaluateUnary = (operator: Extract<Expression, { kind: "unary" }>["operato
     }
 };
 
+/** The constants, and what a test being `truthy` tells of the components its call's archetype has: the same for every row. */
+const given = (constants: Constants, test: Expression, truthy: boolean): Constants => {
+    if (test.kind === "present") return new Map([...constants, [~test.column, { kind: "boolean", value: truthy }]]);
+    if (test.kind === "unary" && test.operator === "!") return given(constants, test.operand, !truthy);
+    if (test.kind === "logical" && test.operator === (truthy ? "&&" : "||")) return given(given(constants, test.left, truthy), test.right, truthy);
+    return constants;
+};
+
 /** An expression with the constants' locals replaced by their literals, and operations on literals computed. */
 const foldExpression = (expression: Expression, constants: Constants): Expression => {
     const fold = (inner: Expression): Expression => foldExpression(inner, constants);
     switch (expression.kind) {
         case "local": return constants.get(expression.local) ?? expression;
+        case "present": return constants.get(~expression.column) ?? expression;
         case "unary": {
             const operand = fold(expression.operand);
             return isLiteral(operand) ? literalOf(evaluateUnary(expression.operator, operand.value)) : { ...expression, operand };
@@ -85,8 +95,8 @@ const foldExpression = (expression: Expression, constants: Constants): Expressio
         }
         case "conditional": {
             const test = fold(expression.test);
-            const consequent = fold(expression.consequent);
-            const alternate = fold(expression.alternate);
+            const consequent = foldExpression(expression.consequent, given(constants, test, true));
+            const alternate = foldExpression(expression.alternate, given(constants, test, false));
             if (isLiteral(test)) return test.value ? consequent : alternate;
             return { ...expression, test, consequent, alternate };
         }
@@ -125,6 +135,7 @@ const countUses = (statements: readonly Statement[], sets: Map<number, number>, 
             case "block": case "loop": countUses(statement.body, sets, reads); break;
             case "branchIf": read(statement.test); break;
             case "find": read(statement.entity); break;
+            case "command": read(statement.entity); if (statement.value !== null) read(statement.value); break;
             case "lookupStore": read(statement.value); break;
             case "probe": statement.values.forEach(read); break;
             case "listRow": read(statement.index); break;
@@ -143,7 +154,7 @@ const foldStatements = (statements: readonly Statement[], inherited: Constants, 
     const constants = new Map(inherited);
     const result: Statement[] = [];
     const fold = (expression: Expression): Expression => foldExpression(expression, constants);
-    const nested = (body: readonly Statement[]): Statement[] => foldStatements(body, constants, single);
+    const nested = (body: readonly Statement[], known: Constants = constants): Statement[] => foldStatements(body, known, single);
     for (const statement of statements) {
         switch (statement.kind) {
             case "set": {
@@ -157,12 +168,13 @@ const foldStatements = (statements: readonly Statement[], inherited: Constants, 
             case "if": {
                 const test = fold(statement.test);
                 if (isLiteral(test)) result.push(...nested(test.value ? statement.consequent : statement.alternate));
-                else result.push({ ...statement, test, consequent: nested(statement.consequent), alternate: nested(statement.alternate) });
+                else result.push({ ...statement, test, consequent: nested(statement.consequent, given(constants, test, true)), alternate: nested(statement.alternate, given(constants, test, false)) });
                 break;
             }
             case "block": case "loop": result.push({ ...statement, body: nested(statement.body) }); break;
             case "branchIf": result.push({ ...statement, test: fold(statement.test) }); break;
             case "find": result.push({ ...statement, entity: fold(statement.entity) }); break;
+            case "command": result.push({ ...statement, entity: fold(statement.entity), value: statement.value && fold(statement.value) }); break;
             case "lookupStore": result.push({ ...statement, value: fold(statement.value) }); break;
             case "probe": result.push({ ...statement, values: statement.values.map(fold) }); break;
             case "listRow": result.push({ ...statement, index: fold(statement.index) }); break;
@@ -230,6 +242,7 @@ const renameStatements = (statements: readonly Statement[], renamed: ReadonlyMap
         case "block": case "loop": return { ...statement, body: renameStatements(statement.body, renamed) };
         case "branchIf": return { ...statement, test: rename(statement.test) };
         case "find": return { ...statement, entity: rename(statement.entity) };
+        case "command": return { ...statement, entity: rename(statement.entity), value: statement.value && rename(statement.value) };
         case "lookupStore": return { ...statement, value: rename(statement.value) };
         case "probe": return { ...statement, values: statement.values.map(rename) };
         case "listRow": return { ...statement, index: rename(statement.index) };
@@ -342,7 +355,7 @@ const dropUnchangedStores = (statements: readonly Statement[], held: Map<number,
 /** What a value reads, its locals and columns, or null where it reads anything else, which may change as statements run. */
 const readsOf = (expression: Expression, locals: Set<number>, columns: Set<number>): boolean => {
     switch (expression.kind) {
-        case "number": case "boolean": case "resource": case "args": case "shared": return true;
+        case "number": case "boolean": case "resource": case "args": case "shared": case "present": return true;
         case "local": locals.add(expression.local); return true;
         case "column": columns.add(expression.column); return true;
         case "unary": return readsOf(expression.operand, locals, columns);
@@ -407,10 +420,13 @@ export const simplifyProgram = (program: Program): Program => {
     let body = program.body;
     for (let pass = 0; pass < 8; pass++) {
         const sets = new Map<number, number>();
-        const reads = new Map<number, number>();
-        countUses(body, sets, reads);
+        countUses(body, sets, new Map());
         const single = new Set([...sets].filter(([local, count]) => count === 1 && !accumulators.has(local)).map(([local]) => local));
-        const folded = dropAssignments(foldStatements(mergeTails(hoistCommon(body, single)), new Map(), single), new Set([...sets.keys()].filter(local => !accumulators.has(local) && (reads.get(local) ?? 0) === 0)));
+        // Hoisting makes one arm's reads those of the other's local, which nothing may have read before.
+        const hoisted = mergeTails(hoistCommon(body, single));
+        const reads = new Map<number, number>();
+        countUses(hoisted, new Map(), reads);
+        const folded = dropAssignments(foldStatements(hoisted, new Map(), single), new Set([...sets.keys()].filter(local => !accumulators.has(local) && (reads.get(local) ?? 0) === 0)));
         const unchanged = same(folded, body);
         body = folded;
         if (unchanged) break;
@@ -422,5 +438,6 @@ export const simplifyProgram = (program: Program): Program => {
     countUses(stored, sets, reads);
     const kept = dropAssignments(stored, new Set([...sets.keys()].filter(local => !accumulators.has(local) && (reads.get(local) ?? 0) === 0)));
     const single = new Set([...sets].filter(([local, count]) => count === 1 && !accumulators.has(local)).map(([local]) => local));
-    return { ...program, body: sinkAssignments(kept, single) };
+    // An assignment moved into an arm testing its component's presence reads its column alone.
+    return { ...program, body: foldStatements(sinkAssignments(kept, single), new Map(), new Set()) };
 };

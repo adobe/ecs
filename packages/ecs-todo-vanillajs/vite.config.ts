@@ -2,7 +2,6 @@
 import { Architecture } from "@adobe/ecs-architecture/vite";
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "vite";
-import { isolation } from "./isolation.ts";
 
 /**
  * Serves and builds the page in `src`, into `dist`, cross-origin isolated for shared memory; with its architecture map,
@@ -11,6 +10,6 @@ import { isolation } from "./isolation.ts";
 export default defineConfig({
     root: fileURLToPath(new URL("src", import.meta.url)),
     publicDir: fileURLToPath(new URL("public", import.meta.url)),
-    plugins: [Architecture.plugin(), isolation],
+    plugins: [Architecture.plugin({ crossOriginIsolation: true })],
     build: { outDir: fileURLToPath(new URL("dist", import.meta.url)), emptyOutDir: true, sourcemap: true },
 });

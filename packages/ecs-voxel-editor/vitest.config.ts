@@ -1,8 +1,8 @@
 // © 2026 Adobe. MIT License. See /LICENSE for details.
+import { Architecture } from "@adobe/ecs-architecture/vite";
 import { Compiler } from "@adobe/ecs/compiler";
 import { playwright } from "@vitest/browser-playwright";
 import { defineConfig } from "vitest/config";
-import { isolation } from "./isolation.ts";
 
 /** A test's timeout only guards against a hang, which no test asserts on: long enough for a machine busy elsewhere. */
 const timeouts = { testTimeout: 30000, hookTimeout: 30000 };
@@ -26,7 +26,7 @@ export default defineConfig({
                 },
             },
             {
-                plugins: [Compiler.plugin(), isolation],
+                plugins: [Architecture.plugin({ map: false, crossOriginIsolation: true })],
                 test: {
                     ...timeouts,
                     name: "browser",

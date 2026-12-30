@@ -78,7 +78,7 @@ const fusible = (runner: Runner, leaf: Leaf): boolean => {
 /** Whether statements only compute their row: no early end, lookups, lists or input. */
 const rowsOnly = (statements: readonly Statement[]): boolean => statements.every(statement => {
     switch (statement.kind) {
-        case "next": case "find": case "probe": case "listRow": case "lookupStore": case "lookupStamp": return false;
+        case "next": case "find": case "probe": case "listRow": case "lookupStore": case "lookupStamp": case "command": return false;
         case "set": case "store": return pure(statement.value);
         case "resourceStore": case "arrayStore": return false;
         case "if": return pure(statement.test) && rowsOnly(statement.consequent) && rowsOnly(statement.alternate);
@@ -89,7 +89,7 @@ const rowsOnly = (statements: readonly Statement[]): boolean => statements.every
 });
 const pure = (expression: Expression): boolean => {
     switch (expression.kind) {
-        case "args": case "shared": case "found": case "lookupLeaf": case "lookupHas": case "lookupTruthy": case "upFound": case "upLeaf": case "listLength": case "listChanged": case "rowLeaf": case "rowEntity": case "resourceElement": case "arrayElement": case "arrayLength": return false;
+        case "args": case "shared": case "found": case "lookupLeaf": case "lookupHas": case "lookupTruthy": case "upFound": case "upLeaf": case "present": case "listLength": case "listChanged": case "rowLeaf": case "rowEntity": case "resourceElement": case "arrayElement": case "arrayLength": return false;
         case "unary": return pure(expression.operand);
         case "binary": case "logical": return pure(expression.left) && pure(expression.right);
         case "conditional": return pure(expression.test) && pure(expression.consequent) && pure(expression.alternate);
@@ -421,6 +421,7 @@ export const groupSetup = (group: FusedGroup, setupOf: (runner: Runner) => Kerne
         spawns: [],
         added: [],
         changed: [],
+        commands: [],
         reduces: false,
         wasm: { module: fused.module, scalars: fused.wasm.scalars, imports: fused.wasm.imports },
     };

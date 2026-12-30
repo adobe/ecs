@@ -2,7 +2,7 @@
 import type { Node, ObjectExpression } from 'estree';
 import { bind } from './bind.js';
 import { changedColumns } from './columns.js';
-import { expression } from './expression.js';
+import { checkComparisons, expression } from './expression.js';
 import { fail } from './failure.js';
 import type { Link } from './link.js';
 import type { PackageCopies } from './package-copies.js';
@@ -12,12 +12,15 @@ import { resolve, type Out } from './out.js';
 import type { Expression, Statement } from './ir.js';
 import { localName, printExpression, printStatements } from './print.js';
 import { printProgram, programDeclarations, type LookupLeaf } from './print-program.js';
-import { toProgram } from './program.js';
+import { toProgram, type Refusal } from './program.js';
+import type { Inlined } from './single-values.js';
 import { serialize } from './serialize.js';
+import { layoutOfKey, unstored } from './shapes.js';
 import { unconditionalChunks } from './stamps.js';
 import { blockShift, chunkShift, type Program } from '../world/kernel.js';
 import { rootScope } from './scope.js';
 import { signature, type Signature } from './signature.js';
+import type { Layout } from '../../interface/registry/layout.js';
 import type { Reduction } from '../../interface/resource/reduction.js';
 import { rowLabel, statement } from './statement.js';
 import { createUnit } from './unit.js';
@@ -43,7 +46,7 @@ const invariant = (expression: Expression, hoisted: ReadonlySet<number>): boolea
     switch (expression.kind) {
         case "number": case "boolean": case "string": case "nullish": case "args": case "resource": case "shared": return true;
         case "local": return hoisted.has(expression.local);
-        case "observe": case "lane": return same(expression.value);
+        case "observe": case "lane": case "defined": return same(expression.value);
         case "unary": return same(expression.operand);
         case "binary": case "logical": return same(expression.left) && same(expression.right);
         case "conditional": return same(expression.test) && same(expression.consequent) && same(expression.alternate);
@@ -119,14 +122,16 @@ export type CompiledKernel = {
 export type KernelExplanation = {
     readonly statements: readonly Statement[];
     readonly program: Program | null;
-    /** Why it has no program, when it has none for a reason other than its statements. */
-    readonly unprogrammed: string | null;
+    /** What its statements hold that WASM and the GPU can't run, where they alone don't show it; `name` is the local's. */
+    readonly refused: { readonly kind: "unguarded" | "untold" | "lacking" | "interleaved" | "uniform" | "valued" } | { readonly kind: "whole"; readonly name: string } | null;
     /** Each column by its identity: `entity`, `field <key> <path>`, or `changed`, `chunks`, `blocks` or `present` and its key. */
     readonly columns: readonly string[];
     readonly upColumns: readonly string[];
     readonly signature: Signature;
     /** Each accumulator's operator, in its description's `reductions` order. */
     readonly operators: readonly Reduction[];
+    /** The layout of a key it names, wherever it's declared (`layoutOfKey`). Throws a `Pending` while what declares it loads. */
+    readonly layout: (name: string) => Layout | string | undefined;
 };
 
 /**
@@ -142,7 +147,7 @@ const loops = (statements: readonly Program.Statement[]): boolean => statements.
 });
 
 /** `target` "gpu" also checks, before anything runs, what only a GPU kernel can't do; schemas are checked at registration. */
-export const compileKernel = (declaration: ObjectExpression, body: Node, module: Module, target: "cpu" | "gpu" = "cpu", link: Link | null = null, tried = false, packages: PackageCopies | null = link?.packages ?? null): CompiledKernel => {
+export const compileKernel = (declaration: ObjectExpression, body: Node, module: Module, target: "cpu" | "gpu" = "cpu", link: Link | null = null, tried = false, packages: PackageCopies | null = link?.packages ?? null, constants: ReadonlyMap<string, Inlined> = new Map()): CompiledKernel => {
     if (body.type !== "ArrowFunctionExpression" && body.type !== "FunctionExpression") {
         return fail(body, "a kernel body must be an inline function");
     }
@@ -150,7 +155,11 @@ export const compileKernel = (declaration: ObjectExpression, body: Node, module:
     if (body.params.length > 3) return fail(body, "a kernel body takes its row, context and input");
     const compileBody = (readInPlace: ReadonlySet<number>) => {
         const lists = createLists(module, link, [declaration, body]);
-        const unit = createUnit(signature(declaration, module.bindings, lists), module, lists, expression, statement, link, target, tried, packages, readInPlace);
+        const unit = createUnit(signature(declaration, module.bindings, lists), module, lists, expression, statement, link, target, tried, packages, readInPlace, constants);
+        for (const name of unit.signature.lookups.flatMap(lookup => lookup.read)) {
+            const problem = unstored(unit, name);
+            if (problem !== null) return fail(declaration, `a lookup reads ${problem}`);
+        }
         const scope = rootScope(unit, false);
         const prelude: Out = [];
         const rows: Out = [];
@@ -160,6 +169,7 @@ export const compileKernel = (declaration: ObjectExpression, body: Node, module:
         } else {
             statement({ type: "ExpressionStatement", expression: body.body, start: body.body.start, end: body.body.end }, scope, rows);
         }
+        checkComparisons(scope);
         return { unit, prelude, rows };
     };
     // Which resources the body writes shows only once it's compiled, so a body that writes any is compiled again.
@@ -202,20 +212,33 @@ export const compileKernel = (declaration: ObjectExpression, body: Node, module:
     // A body that only gives each row's entity the same command issues it for the call's rows at once.
     const uniform = listed || unit.presences.size > 0 || unit.stampedPerCall.size > 0 || unit.accumulators.length > 0 ? null
         : uniformCommand(perRow, unit.columnIndex.get("entity"), perCall);
-    // WASM doesn't read components an archetype may lack yet, so such a kernel runs as JS.
-    // WASM reads a lookup's rows only where every component it reads is there.
-    const optionalListed = unit.optionalColumns.size + unit.presences.size > 0 && listed;
+    // A chain of parents mixes archetypes with and without an optional component, so the WASM of a kernel with `up` runs
+    // both, telling them apart by a column of the component, whose address is 0 where the archetype lacks it. Other
+    // kernels' WASM runs only archetypes with every one, and a GPU kernel has none.
+    const presences = new Map<number, number>();
+    if (up !== null) {
+        const telling = new Map<number, number>();
+        for (const [identity, column] of unit.columnIndex) {
+            const key = unit.optionalColumns.get(column);
+            if (key !== undefined && (identity.startsWith("present ") || (identity.startsWith("field ") && !telling.has(key)))) telling.set(key, column);
+        }
+        for (const [column, key] of unit.optionalColumns) presences.set(column, telling.get(key) ?? column);
+    }
     /** By lookup, the indexes in its read of the components an entity it finds may lack. */
     const optionalReads = (lookup: number): ReadonlySet<number> => {
         const declared = unit.signature.lookups[lookup];
         return new Set(declared === undefined ? [] : declared.read.flatMap((name, read) => declared.optionalComponents.includes(name) ? [read] : []));
     };
-    const program = optionalListed ? null : toProgram(statements, target === "gpu" ? local => localName(unit, local) : undefined, accumulators, unit.up, listed, optionalReads);
+    // An index's order interleaves the archetypes, a call to each few rows, which JS makes faster than WASM.
+    const interleaved = up === null && ordered && unit.optionalColumns.size > 0;
+    let refused: Refusal | null = interleaved ? { kind: "interleaved" } : uniform !== null ? { kind: "uniform" } : null as Refusal | null;
+    const program = interleaved || uniform !== null ? null : toProgram(statements, target === "gpu" ? local => localName(unit, local) : undefined, accumulators, unit.up, listed, optionalReads, refusal => { refused ??= refusal; }, presences);
     if (target === "gpu") {
         if (lookups.length > 0) fail(declaration, "a GPU kernel can't use lookups yet");
         if (filtered) fail(declaration, "a GPU kernel can't use change filters yet");
         if (reduced.length > 0) fail(declaration, "a GPU kernel can't use reductions yet");
-        if (program === null) fail(body, "a GPU kernel can't issue commands or use values that aren't numbers or booleans");
+        if (program === null && refused?.kind === "untold") fail(body, "a GPU kernel can't tell whether this body's values are missing where it tests that: test or give a fallback, with ??, where each is read, rather than after a local or a branch kept it");
+        if (program === null || program.commands !== undefined) fail(body, "a GPU kernel can't issue commands or use values that aren't numbers or booleans");
         else if (loops(program.body)) fail(body, "a GPU kernel can't use lookups yet");
     }
     // Chunk, block and presence columns aren't read at a row's element.
@@ -235,7 +258,7 @@ export const compileKernel = (declaration: ObjectExpression, body: Node, module:
             ...unit.upColumns.map((_, index) => `const u${index} = upColumns[${index}];`),
         ],
     ];
-    const presences = [...unit.presences.values()];
+    const tested = [...unit.presences.values()];
     /** The row loop around a body. */
     const loop = (body: string): string => [
         listed
@@ -268,12 +291,13 @@ export const compileKernel = (declaration: ObjectExpression, body: Node, module:
     };
     const explain = (): KernelExplanation => ({
         statements,
-        program: program === null ? null : target === "gpu" ? program : toProgram(statements, local => localName(unit, local), accumulators, unit.up, listed, optionalReads),
-        unprogrammed: optionalListed ? "WASM doesn't read optional components of rows run as a list, in `up`'s or an index's order, yet" : null,
+        program: program === null ? null : target === "gpu" ? program : toProgram(statements, local => localName(unit, local), accumulators, unit.up, listed, optionalReads, undefined, presences),
+        refused: refused === null ? null : refused.kind === "whole" ? { kind: "whole", name: unit.names.get(refused.local) ?? "a value" } : refused,
         columns: [...unit.columnIndex.keys()],
         upColumns: [...unit.upColumnIndex.keys()],
         signature: unit.signature,
         operators: unit.accumulators.map(entry => unit.signature.reduced[entry.reduced]?.operator ?? fail(declaration, "unknown reduction")),
+        layout: name => layoutOfKey(unit.lists, name),
     });
     return {
         explain,
@@ -302,7 +326,8 @@ export const compileKernel = (declaration: ObjectExpression, body: Node, module:
                 return `{ resource: ${resource}, operator: ${JSON.stringify(operator)}, path: ${JSON.stringify(entry.path)} }`;
             }).join(", ")}],`,
             "}",
-        ].join("\n"),
+            // On one line, so the module it's written into keeps its lines.
+        ].join(" "),
         // Per-registration constants live in the closure. Each column's element index `i * s + o` is strength-reduced to
         // an induction variable in the loop update, which `continue rows` still runs.
         create: [
@@ -339,8 +364,8 @@ export const compileKernel = (declaration: ObjectExpression, body: Node, module:
                 ...(program?.reductions ?? []).map((local, k) => `${localName(unit, accumulators[k] ?? -1)} = p${local};`),
                 "} else {", loop(kernel), "}",
             ] : uniform !== null ? [uniformRows(uniform)] : specialized === null ? [loop(kernel)] : [
-                `if (${presences.map(index => `q${index}`).join(" && ")}) {`, loop(specialized[0]),
-                `} else if (${presences.map(index => `!q${index}`).join(" && ")}) {`, loop(specialized[1]),
+                `if (${tested.map(index => `q${index}`).join(" && ")}) {`, loop(specialized[0]),
+                `} else if (${tested.map(index => `!q${index}`).join(" && ")}) {`, loop(specialized[1]),
                 "} else {", loop(kernel), "}",
             ],
             ...accumulators.map((local, k) => `partials[partial + ${k}] = ${localName(unit, local)};`),

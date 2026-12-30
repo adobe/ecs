@@ -4,13 +4,14 @@ import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { check } from '../../check.js';
 import { loadBuildAccess } from '../map/build-access.js';
+import { loadWithoutWasm } from '../map/build-compiled.js';
 import { appAt, documentOfApp, filesOf, singleFileMap, viewerFolder, writeMap, type App } from '../map/app.js';
 import type { Config } from '../../config.js';
 import type { Violation } from '../../violation.js';
 import { agentFiles, claudeRules, copilotInstructions, parseRule, type RuleSource } from '../agents.js';
 
-/** What a command printed and the code it exits with. */
-export type Outcome = { readonly output: string; readonly code: number };
+/** What a command printed, what it says beside that on stderr, and the code it exits with. */
+export type Outcome = { readonly output: string; readonly notice?: string; readonly code: number };
 
 const usage = `Usage: ecs-architecture <command> [options], in the app's package folder
 
@@ -41,7 +42,7 @@ export const run = async (args: readonly string[], folder: string, environment: 
             const mapped = await runMap(options.filter(option => option !== '--json'), app, options.includes('--web') || (environment['CI'] ?? '') !== '');
             // A report in json or for GitHub stays as it is but for a map it couldn't write.
             const text = !options.includes('--format') || options[options.indexOf('--format') + 1] === 'text';
-            return { output: `${checked.output}${text || mapped.code !== 0 ? mapped.output : ''}`, code: Math.max(checked.code, mapped.code) };
+            return { ...checked, output: `${checked.output}${text || mapped.code !== 0 ? mapped.output : ''}`, code: Math.max(checked.code, mapped.code) };
         }
         case 'map': return runMap(options, app, options.includes('--web') || (environment['CI'] ?? '') !== '');
         case 'agents': return runAgents(options.includes('--check'), config.agents === undefined ? repositoryOf(folder) : join(folder, config.agents));
@@ -66,17 +67,24 @@ const runCheck = async (options: readonly string[], source: string, config: Conf
     const format = at < 0 ? 'text' : options[at + 1];
     if (format !== 'text' && format !== 'github' && format !== 'json') return { output: `Unknown format ${format}: text, github or json.\n`, code: 2 };
     const files = filesOf(source);
-    const violations = await check(files, config, await loadBuildAccess());
+    const withoutWasm = await loadWithoutWasm(source, files);
+    const violations = await check(files, config, await loadBuildAccess(), withoutWasm.of);
+    const [unread] = withoutWasm.unread;
+    const unchecked = unread === undefined ? undefined
+        : `Systems without WASM weren't checked in ${withoutWasm.unread.size} file(s), such as ${unread[0]}: ${unread[1]}`;
     const code = violations.length === 0 ? 0 : 1;
-    if (format === 'json') return { output: `${JSON.stringify(violations, null, 2)}\n`, code };
+    // Its output is only the violations, for what parses it.
+    if (format === 'json') return { output: `${JSON.stringify(violations, null, 2)}\n`, ...(unchecked === undefined ? {} : { notice: `${unchecked}\n` }), code };
     if (format === 'github') {
         const root = repositoryOf(source);
         const pathOf = (violation: Violation): string => relative(root, join(source, violation.file)).split(sep).join('/');
-        return { output: violations.map(violation => `::error file=${escapeProperty(pathOf(violation))},title=${escapeProperty(violation.rule)}::${escapeData(`${violation.problem} Fix: ${violation.fix}`)}\n`).join(''), code };
+        return { output: violations.map(violation => `::error file=${escapeProperty(pathOf(violation))},title=${escapeProperty(violation.rule)}::${escapeData(`${violation.problem} Fix: ${violation.fix}`)}\n`).join('')
+            + (unchecked === undefined ? '' : `::warning title=system-without-wasm::${escapeData(unchecked)}\n`), code };
     }
-    if (violations.length === 0) return { output: `architecture ok: ${Object.keys(files).length} files, no violations\n`, code };
+    const note = unchecked === undefined ? '' : `${unchecked}\n`;
+    if (violations.length === 0) return { output: `architecture ok: ${Object.keys(files).length} files, no violations\n${note}`, code };
     const listed = violations.map(violation => `${violation.file}\n  [${violation.rule}] ${violation.problem}\n  fix: ${violation.fix}\n`).join('\n');
-    return { output: `${listed}\n${violations.length} violation(s). The standard is node_modules/@adobe/ecs-architecture/standard.md.\n`, code };
+    return { output: `${listed}\n${violations.length} violation(s). The standard is node_modules/@adobe/ecs-architecture/standard.md.\n${note}`, code };
 };
 
 const runMap = async (options: readonly string[], app: App, web: boolean): Promise<Outcome> => {

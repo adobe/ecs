@@ -1,6 +1,7 @@
 // © 2026 Adobe. MIT License. See /LICENSE for details.
 import type { Path } from '../world/kernel.js';
 import type { Expression } from './ir.js';
+import type { Value } from './value.js';
 import { keyIndex, type Unit } from './unit.js';
 
 const column = (unit: Unit, identity: string, description: string): number => {
@@ -11,11 +12,16 @@ const column = (unit: Unit, identity: string, description: string): number => {
     return unit.columns.length - 1;
 };
 
+/** Records a column of a component the row may lack. */
+const noteOptional = (unit: Unit, component: string, index: number): void => {
+    if (unit.signature.optional.has(component) && !unit.optionalColumns.has(index)) unit.optionalColumns.set(index, keyIndex(unit, component));
+};
+
 /** The column of a scalar leaf of a component. */
 export const fieldColumn = (unit: Unit, component: string, path: Path): number => {
     const json = JSON.stringify(path);
     const index = column(unit, `field ${component} ${json}`, `{ kind: "field", component: ${component}, path: ${json} }`);
-    if (unit.signature.optional.has(component) && !unit.optionalColumns.has(index)) unit.optionalColumns.set(index, keyIndex(unit, component));
+    noteOptional(unit, component, index);
     return index;
 };
 
@@ -26,7 +32,7 @@ export const fieldColumn = (unit: Unit, component: string, path: Path): number =
 export const presence = (unit: Unit, component: string): Expression => {
     const index = column(unit, `present ${component}`, `{ kind: "present", component: ${component} }`);
     unit.presences.set(component, index);
-    keyIndex(unit, component);
+    noteOptional(unit, component, index);
     return { kind: "present", column: index };
 };
 
@@ -48,6 +54,7 @@ export const changedColumns = (unit: Unit, component: string): { readonly column
     const blocks = column(unit, `blocks ${component}`, `{ kind: "blocks", component: ${component} }`);
     unit.chunks.add(chunks);
     unit.blocks.add(blocks);
+    for (const index of [changed, chunks, blocks]) noteOptional(unit, component, index);
     return { column: changed, chunks, blocks };
 };
 
@@ -69,3 +76,11 @@ export const componentRead = (unit: Unit, value: { readonly component: string; r
     value.up === true ? upFieldRead(unit, value.component, [...value.path, ...path]) : fieldRead(unit, value.component, [...value.path, ...path]);
 
 export const entityRead = (unit: Unit): Expression => ({ kind: "column", column: column(unit, "entity", `{ kind: "entity" }`) });
+
+/** Whether the body reads or writes fields of a component's value at its path, of the row's or, through `up`, its parent's. */
+export const hasFields = (unit: Unit, value: Value): boolean => {
+    if (value.kind !== "component") return false;
+    const prefix = value.up === true ? `${value.component} ` : `field ${value.component} `;
+    const inside = `${JSON.stringify(value.path).slice(0, -1)}${value.path.length === 0 ? "" : ","}`;
+    return [...(value.up === true ? unit.upColumnIndex : unit.columnIndex).keys()].some(identity => identity.startsWith(`${prefix}${inside}`) && identity !== `${prefix}[]`);
+};

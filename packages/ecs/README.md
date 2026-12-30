@@ -56,6 +56,10 @@ export default defineConfig({ plugins: [Compiler.plugin()] });
 ```
 
 A library builds with `Compiler.plugin({ library: true })`, so its build ships the registrations its declarations give.
+An application never does: that build compiles no kernels.
+
+Kernels run as WASM on every core only in a cross-origin isolated page, whose server sends two headers: see
+[Setup](https://opensource.adobe.com/ecs/samples/#ecs-guide) in the guide.
 
 An app can follow the architecture standard of [`@adobe/ecs-architecture`](https://www.npmjs.com/package/@adobe/ecs-architecture), whose rules teach it
 to Claude Code and GitHub Copilot, with this package's rules for using the ECS:

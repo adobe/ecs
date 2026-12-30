@@ -1,6 +1,7 @@
 // © 2026 Adobe. MIT License. See /LICENSE for details.
+import type { Schema } from '../../interface/schema/schema.js';
 import type { ArrayKind } from './augmentations.js';
-import type { ArrayExpression, Expression, Node } from 'estree';
+import type { ArrayExpression, Expression, Node, ObjectExpression } from 'estree';
 import { children } from './estree.js';
 import { resolveBinding, resolveExport, type Link, type Resolved } from './link.js';
 import type { Module, ModuleBinding } from './module-scope.js';
@@ -21,10 +22,12 @@ export type KeyImport = { readonly local: string; readonly file: string; readonl
  */
 export type Lists = {
     /**
-     * The keys a list names: an array literal of `module`'s module-scope identifiers, or a constant, of `module` or
-     * imported through any re-exports and namespaces, holding an array literal.
+     * The keys a list names: an array literal of `module`'s module-scope identifiers, which may spread others, or a
+     * constant, of `module` or imported through any re-exports and namespaces, holding an array literal, itself or in
+     * a field of an object literal, at any depth.
      * A key `module` doesn't define in the kernel's module, or that another module's list names, is named by the
-     * kernel's binding of the same definition, else by the kernel's list itself, as `List[k]`, else by an import of its
+     * kernel's binding of the same definition, else by the kernel's list itself, as `List[k]`, `k` counting what the
+     * list spreads, else by an import of its
      * definition (`imports`).
      */
     readonly names: (node: Node, module?: Module) => ListNames;
@@ -45,6 +48,12 @@ export type Lists = {
     readonly key: (name: string, module: Module) => string | { readonly error: string };
     /** The keys the kernel names that its module doesn't bind, which its compiled module imports. */
     readonly imports: () => readonly KeyImport[];
+    /** The schema of the component or resource a key the kernel names declares; undefined for one the build can't read. */
+    readonly schema: (name: string) => Schema | undefined;
+    /** Whether a key the kernel names is of a type that isn't data, as its declaration's module says, so it's stored as an object. */
+    readonly object: (name: string) => boolean;
+    /** The binding its own module gives a key the kernel names, or null where it can't be followed. */
+    readonly bindingOf: (name: string) => string | null;
     /** The kind of array a key the kernel names is, as its declaration's module says; undefined for any other key. */
     readonly array: (name: string) => ArrayKind | undefined;
     /** Whether the component the kernel's module names `name` is declared `shared`, read through the build from the module declaring it. */
@@ -106,10 +115,8 @@ const follow = (name: string, binding: ModuleBinding, module: Module, kernel: Mo
             if (init.type === "ArrayExpression") return { literal: init, module, reference };
             const indexed = indexedList(init, module);
             if (indexed !== null) return { literal: indexed, module, reference };
-            if (init.type === "Identifier") {
-                const aliased = module.bindings.get(init.name);
-                if (aliased !== undefined) return follow(init.name, aliased, module, kernel, link, reference, wanted, seen);
-            }
+            const named = placeOf(init, module, link, seen);
+            if (named !== null) return followPlace(named, kernel, link, reference, wanted, seen);
             if (isKey(init, module)) return { key: identity };
             const declare = wanted === "list" ? "declare it as an array literal, `as const`" : "declare a key as Symbol(...), or a list as an array literal, `as const`";
             return { error: `${reference} is computed when ${fileOf(module, kernel)} runs, so ${unread}; ${declare}` };
@@ -139,28 +146,93 @@ const chain = (node: Node): readonly string[] | null => {
     return object === null ? null : [...object, node.property.name];
 };
 
-/** What a node of `scope` names: an array literal, or the definition an identifier or a namespace member chain names. */
+/**
+ * What a member chain has reached: a definition, a namespace, or a field of an object literal; or why it reached
+ * nothing: `absent` for a field its object doesn't have, `unlinked` where the build doesn't link imports, and
+ * `unreadable` for what is computed when its module runs.
+ */
+type Place = Resolved | { readonly kind: "field"; readonly node: Expression; readonly module: Module } | { readonly kind: "absent" | "unlinked" | "unreadable" };
+
+const unreadable: Place = { kind: "unreadable" };
+
+const isExpression = (node: Node): node is Expression => node.type !== "ObjectPattern" && node.type !== "ArrayPattern" && node.type !== "RestElement" && node.type !== "AssignmentPattern";
+
+/** The field `member` of an object literal, its last one winning, as in JavaScript, those it spreads among them. */
+const fieldOf = (object: ObjectExpression, module: Module, member: string, link: Link | null, seen: Set<string>): Place => {
+    for (const property of [...object.properties].reverse()) {
+        if (property.type === "SpreadElement") {
+            const spread = memberOfNode(property.argument, module, member, link, seen);
+            if (spread.kind === "absent" || (spread.kind === "error" && spread.cause === "missing")) continue;
+            return spread;
+        }
+        const { key } = property;
+        const name = !property.computed && key.type === "Identifier" ? key.name : key.type === "Literal" ? String(key.value) : null;
+        // A key computed when the module runs may be this one.
+        if (name === null) return unreadable;
+        if (name === member) return property.kind === "init" && !property.method && isExpression(property.value) ? { kind: "field", node: property.value, module } : unreadable;
+    }
+    return { kind: "absent" };
+};
+
+const memberOfNode = (node: Expression, module: Module, member: string, link: Link | null, seen: Set<string>): Place => {
+    if (node.type === "ObjectExpression") return fieldOf(node, module, member, link, seen);
+    const identity = `${module.file}\0${node.start}\0${member}`;
+    if (seen.has(identity)) return unreadable;
+    seen.add(identity);
+    const place = placeOf(node, module, link, seen);
+    return place === null ? unreadable : memberOf(place, member, link, seen);
+};
+
+const memberOf = (place: Place, member: string, link: Link | null, seen: Set<string>): Place => {
+    switch (place.kind) {
+        case "namespace": return link === null ? { kind: "unlinked" } : resolveExport(link, place.file, member);
+        case "binding": return place.binding.kind === "const" && !place.module.changed.has(place.name) ? memberOfNode(place.binding.init, place.module, member, link, seen) : unreadable;
+        case "field": return memberOfNode(place.node, place.module, member, link, seen);
+        default: return place;
+    }
+};
+
+/** What an identifier or a member chain of `module` reaches; null for any other node. */
+const placeOf = (node: Node, module: Module, link: Link | null, seen: Set<string>): Place | null => {
+    const [first, ...members] = chain(node) ?? [];
+    if (first === undefined) return null;
+    const binding = module.bindings.get(first);
+    if (binding === undefined) return { kind: "error", error: `${first} isn't bound at module scope` };
+    if (members.length > 0 && module.changed.has(first)) return unreadable;
+    const start: Place = binding.kind !== "import" && binding.kind !== "importNamespace" ? { kind: "binding", module, name: first, binding }
+        : link === null ? { kind: "unlinked" } : resolveBinding(link, module, first, binding);
+    return members.reduce<Place>((place, member) => memberOf(place, member, link, seen), start);
+};
+
+/** What a place names: the list or key its definition is, or a list written in an object's field. */
+const followPlace = (place: Place, kernel: Module, link: Link | null, reference: string, wanted: Wanted, seen: Set<string>): Followed => {
+    const what = wanted === "list" ? "a list" : "a key or a list";
+    switch (place.kind) {
+        case "field": {
+            const { node, module } = place;
+            const literal = node.type === "ArrayExpression" ? node : indexedList(node, module);
+            if (literal !== null) return { literal, module, reference };
+            const identity = `${module.file}\0${node.start}`;
+            if (seen.has(identity)) return { error: `${reference} refers to itself` };
+            seen.add(identity);
+            const named = placeOf(node, module, link, seen);
+            return named === null ? { error: `${reference} isn't ${what} the compiler can read` } : followPlace(named, kernel, link, reference, wanted, seen);
+        }
+        // Without a linker nothing imported can be read, so a name that may be one key is taken as one.
+        case "unlinked": return wanted === "list" ? { error: `${reference} is imported, and this build doesn't link imports` } : { key: null };
+        case "absent": return { error: `${reference} names a field its object doesn't have` };
+        case "unreadable": return { error: `${reference} isn't ${what} the compiler can read: it reads a module namespace's members and the fields of a const object literal the module doesn't change` };
+        default: return followResolved(place, kernel, link, reference, wanted, seen);
+    }
+};
+
+/** What a node of `scope` names: an array literal, or the definition an identifier or a member chain names. */
 const find = (node: Node, scope: Module, kernel: Module, link: Link | null, wanted: Wanted): Followed => {
     if (node.type === "ArrayExpression") return { literal: node, module: scope, reference: "" };
-    const names = chain(node);
-    if (names === null) return { error: "commands and kernel declarations name a list as an array literal, or a constant holding one" };
-    const [first, ...members] = names;
-    const reference = names.join(".");
-    const binding = scope.bindings.get(first);
-    if (binding === undefined) return { error: `${first} isn't bound at module scope` };
-    if (members.length === 0) return follow(first, binding, scope, kernel, link, reference, wanted, new Set());
-    const what = wanted === "list" ? "a list" : "a key or a list";
-    if (binding.kind !== "importNamespace" && binding.kind !== "import") return { error: `${first} isn't a module namespace, so ${reference} isn't ${what} the compiler can read` };
-    if (link === null) return wanted === "list" ? { error: `${reference} is imported, and this build doesn't link imports` } : { key: null };
-    // A namespace imported as one, or by name where a module re-exports one: `export * as Todo from "./index.js"`.
-    let resolved = resolveBinding(link, scope, first, binding);
-    if (resolved.kind === "binding") return { error: `${first} isn't a module namespace, so ${reference} isn't ${what} the compiler can read` };
-    for (const member of members) {
-        if (resolved.kind === "error") return followResolved(resolved, kernel, link, reference, wanted, new Set());
-        if (resolved.kind !== "namespace") return { error: `${reference} isn't ${what} the compiler can read` };
-        resolved = resolveExport(link, resolved.file, member);
-    }
-    return followResolved(resolved, kernel, link, reference, wanted, new Set());
+    const seen = new Set<string>();
+    const place = placeOf(node, scope, link, seen);
+    if (place === null) return { error: "commands and kernel declarations name a list as an array literal, or a constant holding one" };
+    return followPlace(place, kernel, link, chain(node)?.join(".") ?? "", wanted, seen);
 };
 
 /**
@@ -245,7 +317,12 @@ export const createLists = (kernel: Module, link: Link | null, nodes: readonly N
         const identity = binding === undefined ? null : definition(module, name, binding, link);
         return identity === null ? { error: `${name} isn't a key the build can follow from ${module.file}` } : nameOf(identity, null);
     };
-    const names = (node: Node, scope: Module = kernel): ListNames => {
+    /**
+     * Adds the keys a list of `scope` names to `result`; `within` holds the lists it's spread in. `through` is the
+     * list the kernel's module names that holds them, and where its own start in `result`: its elements name keys
+     * nothing else there does.
+     */
+    const collect = (node: Node, scope: Module, through: { readonly reference: string; readonly start: number } | null, within: readonly ArrayExpression[], result: string[]): { readonly error: string } | null => {
         const found = find(node, scope, kernel, link, "list");
         if ("key" in found) {
             const reference = chain(node)?.join(".") ?? "";
@@ -253,14 +330,14 @@ export const createLists = (kernel: Module, link: Link | null, nodes: readonly N
         }
         if (!("literal" in found)) return found;
         const { literal, module, reference } = found;
-        const result: string[] = [];
-        for (let k = 0; k < literal.elements.length; k++) {
-            const element = literal.elements[k];
-            // A list written where it's used may spread another it can read: `with: [...Unit, tagged]`.
-            if (element?.type === "SpreadElement" && module === scope) {
-                const spread = names(element.argument, scope);
-                if ("error" in spread) return spread;
-                result.push(...spread);
+        if (within.includes(literal)) return { error: `${reference} refers to itself` };
+        // A list reached from the kernel's module can name its own keys; one reached from a helper's can't.
+        const holder = through ?? (scope === kernel ? { reference, start: result.length } : null);
+        for (const element of literal.elements) {
+            // A list may spread another its module can read: `[...Unit, tagged]`.
+            if (element?.type === "SpreadElement") {
+                const failed = collect(element.argument, module, module === kernel ? null : holder, [...within, literal], result);
+                if (failed !== null) return failed;
                 continue;
             }
             // A key named through a namespace, `Todo.done`, is the key it resolves to.
@@ -279,14 +356,17 @@ export const createLists = (kernel: Module, link: Link | null, nodes: readonly N
                 result.push(element.name);
                 continue;
             }
-            // A list reached from the kernel's module can name its own keys; one reached from a helper's can't.
-            const fallback = scope === kernel ? `${reference}[${k}]` : null;
+            const fallback = holder === null ? null : `${holder.reference}[${result.length - holder.start}]`;
             const identity = definition(module, element.name, binding, link);
             const name = identity === null ? fallback ?? { error: `${element.name} isn't a key the build can follow from ${module.file}` } : nameOf(identity, fallback);
             if (typeof name !== "string") return name;
             result.push(name);
         }
-        return result;
+        return null;
+    };
+    const names = (node: Node, scope: Module = kernel): ListNames => {
+        const result: string[] = [];
+        return collect(node, scope, null, [], result) ?? result;
     };
     const component = (node: Node, scope: Module = kernel): Named => {
         const found = find(node, scope, kernel, link, "either");
@@ -346,5 +426,16 @@ export const createLists = (kernel: Module, link: Link | null, nodes: readonly N
         const [file = "", defined = ""] = identity.split("\0");
         return link?.arrayOf?.(file, defined);
     };
-    return { names, component, key, query, imports: () => [...imported.values()], reduction, shared, array };
+    const schema = (name: string): Schema | undefined => {
+        const identity = identityOf(name);
+        if (identity === null) return undefined;
+        const [file = "", defined = ""] = identity.split("\0");
+        return link?.schemaOf?.(file, defined);
+    };
+    const object = (name: string): boolean => {
+        const [file, defined] = identityOf(name)?.split("\0") ?? [];
+        return file !== undefined && defined !== undefined && link?.objectOf?.(file, defined) === true;
+    };
+    const bindingOf = (name: string): string | null => identityOf(name)?.split("\0")[1] ?? null;
+    return { schema, object, bindingOf, names, component, key, query, imports: () => [...imported.values()], reduction, shared, array };
 };

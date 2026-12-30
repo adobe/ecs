@@ -22,6 +22,7 @@ import { uploadBenchmarks } from "./uploads.js";
 import { gpuArrayBenchmarks } from "./gpu-arrays.js";
 import { arrayRenderBenchmarks } from "./array-render.js";
 import { renderOrderBenchmarks } from "./render-order.js";
+import { splitBenchmarks } from "./splits.js";
 
 /** Every worker's copy bandwidth together, through browser workers running the calibration script. */
 const browserThreadsBandwidth = async (): Promise<Curve> => {
@@ -89,6 +90,7 @@ const benchmarks = (device: GPUDevice): readonly Benchmark[] => [
     ...valueBenchmarks,
     structReplace("main", 0),
     structReplace("workers", threads, "threads"),
+    ...splitBenchmarks,
     wake,
     {
         name: "loop tick idle",

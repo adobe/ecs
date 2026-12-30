@@ -40,9 +40,9 @@ GPU kernel keeps an array's length too: only the world's thread gives one a new 
 and writes a number, or a struct's member, as one load or store at its element's offset, and checks an index only
 where it can't prove it one of the array's: the loops over `values.length` read and write without a check, while the
 write at `values.length` is checked, and dropped. It proves an index by a loop counting up to the length, `for…of`, a
-test such as `if (i < values.length)`, or one check of a loop's bound before it. A read past the end is `NaN` in a
-kernel, as `undefined` is in arithmetic. An element held whole, `const hit = values[i]`, is a local per member it
-reads, loaded where it's held. A kernel replaces an array whole only by a map of itself whose callback reads no other
+test such as `if (i < values.length)`, or one check of a loop's bound before it. A read past the end is `undefined`, so
+`NaN` in arithmetic, unless `??` gives it another value, `values[i] ?? 0`. An element held whole,
+`const hit = values[i]`, is a local per member it reads, loaded where it's held. A kernel replaces an array whole only by a map of itself whose callback reads no other
 element; a body giving an array any other whole new value, such as [`extend`](arrays.ts#L56-L58), runs as written,
 which the build rewrites too: each struct's member it reads or writes at an index, to that member's load or store. The
 lens above each system says what it compiles to, and its Compiled tab shows the code.
@@ -59,5 +59,7 @@ wrote is uploaded before the draw, and what a GPU kernel wrote is already there.
 A view is valid only while its system runs. The build follows each one through the body, its `const`s and the
 functions of its module it's passed to; where one may be kept past the run, by a closure, a return, an outer array or
 a function the build can't see, a system that only reads it [keeps a copy](arrays.ts#L85-L87), an array, and in a
-system that writes it, the build fails, since what it holds is the storage itself: copy it with `Array.from` to keep
-it. Outside systems, as in tables, a value is always an array, of plain objects for structs.
+system that writes it, the build fails, since what it holds is the storage itself: copy it with `Array.from(values)` or
+`[...values]` to keep it, an array of its numbers, or of plain objects for structs. `Array.from(values, f)` keeps what
+`f` makes of each element and its index. Outside systems, as in tables, a value is always an array, of plain objects
+for structs.

@@ -24,6 +24,10 @@ const double = System.create({ kernel: true, components: { with: [value] } }, ro
     row[value] = row[value] * 2;
 });
 
+const halve = System.create({ kernel: "wasm", components: { with: [value] } }, row => {
+    row[value] = row[value] / 2;
+});
+
 describe("kernels where WASM can't be compiled", () => {
     it("run as JS", async () => {
         const compile = WebAssembly.compile;
@@ -34,6 +38,8 @@ describe("kernels where WASM can't be compiled", () => {
             await world.run(seed);
             await world.run(double);
             expect(await readEach(world, await select(world, Query.create({ with: [value] })), value)).toEqual([0, 2, 4, 6, 8, 10, 12, 14, 16, 18]);
+            await world.run(halve);
+            expect(await readEach(world, await select(world, Query.create({ with: [value] })), value)).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
             await world.dispose();
         }
         finally {

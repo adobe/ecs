@@ -3,7 +3,7 @@ import type { World } from "../interface/world/world.js";
 import { workers } from "../interface/resources/workers.js";
 import { createWorld } from "../implementation/world/create.js";
 import type { Benchmark, Best } from "./benchmark.js";
-import { forest, propagate } from "./hierarchy.js";
+import { compose, forest, groupedForest, propagate } from "./hierarchy.js";
 import { fastest as particlesFastest, move, spawn } from "./particles.js";
 import { chain, emit, fastest, follow, hits, observe, poke, seeded } from "./suite.js";
 import * as structural from "./structural.js";
@@ -142,6 +142,18 @@ export const placed = (placements: readonly Placement[]): readonly Benchmark[] =
                 return fastest(() => world.run(propagate));
             }),
         })),
+        {
+            name: `up optional ${placement.label}`,
+            operation: "A kernel with `up` composing every row's transform with its parent's, over 100K chains of 10 whose every other row is a group without a transform of its own, an optional component: a scene graph.",
+            per: "rows",
+            n: 1_000_000,
+            typical: [1_000, 100_000],
+            best: { bytes: 44, basis: "Each row reads its parent's 16-byte result and 4-byte row and writes its 16-byte result, and half read their own 16 bytes.", on: placement.on },
+            run: () => measured(placement, async world => {
+                await world.run(groupedForest, { roots: 100_000, depth: 10 });
+                return fastest(() => world.run(compose));
+            }),
+        },
     ]),
     ...placements.map((placement): Benchmark => ({
         name: `sync point grow 100 archetypes ${placement.label}`,

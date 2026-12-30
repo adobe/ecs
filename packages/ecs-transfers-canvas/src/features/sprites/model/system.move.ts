@@ -7,6 +7,7 @@ import { velocity } from './internal/component.velocity.js';
 
 /** Moves each sprite, bouncing off the canvas's edges. */
 export const move: System = System.create({
+    kernel: false,
     components: { with: [texture, position, velocity] },
 }, (row, { resources }) => {
     const canvas = resources[surface];

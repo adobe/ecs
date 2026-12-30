@@ -7,9 +7,12 @@ differ in its last bits from the body as written. `U8`, `I8`, `U16` and `I16` va
 when stored. `number` values compute in 64 bits.
 
 The build makes a kernel of any row system whose body reads and writes only data, calls math, and touches no module
-state, without being asked: [`move`](kernels.ts#L21-L23) is one. Two flags change that:
+state, without being asked: [`move`](kernels.ts#L21-L23) is one. Three flags change that:
 
 - `kernel: true` asserts it. The build fails, saying why, if [the body](kernels.ts#L25-L27) can't be one.
+- `kernel: "wasm"` also asserts that the body has WASM, as [`mark`](kernels.ts#L34-L36) does. Some kernels run only as
+  JS: one that spawns, say. The build fails, saying why, or registering the system does where only the world can tell.
+  It doesn't promise that WASM runs: in a page that isn't [cross-origin isolated](setup.md), the kernel runs as JS.
 - `kernel: false` runs [the body as written](kernels.ts#L29-L31), on its thread: to step through it in a
   debugger, say.
 

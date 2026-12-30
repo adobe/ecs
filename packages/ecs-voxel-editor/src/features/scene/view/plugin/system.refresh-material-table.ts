@@ -6,6 +6,7 @@ import { bindMaterialTable } from "./system.bind-material-table.js";
 
 /** Writes a material's new look into the table the GPU reads, as its color, metallic or roughness changes. */
 export const refreshMaterialTable: System = System.create({
+    kernel: false,
     components: { with: [...Material.components], changed: [baseColor, metallic, roughness] },
     after: [bindMaterialTable],
 }, (row, { resources }) => {

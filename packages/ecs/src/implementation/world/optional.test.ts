@@ -170,7 +170,55 @@ const clearNear = System.create({ kernel: false, components: { with: [mark], opt
     if (row[near] !== undefined) row[near] = undefined;
 });
 
+/** A fallback for one optional component, read where another is there. */
+const eitherKernel = System.create({ kernel: true, components: { with: [mark], optional: [near, far] } }, row => {
+    row[mark] = (row[near] !== undefined ? row[far] : 1) ?? 5;
+});
+
+/** Whether the entity it last looked up of two is flagged, found by a lookup into a `let`. */
+const flagged = Symbol("optionalTest/flagged");
+declare module "@adobe/ecs" {
+    interface Components {
+        [flagged]: { type: boolean };
+    }
+}
+const spawnFlagged = System.create(({ commands }) => {
+    const plain = commands.spawn([position])({ [position]: 1 });
+    const target = commands.spawn([position, flagged])({ [position]: 2, [flagged]: true });
+    commands.spawn([other, order])({ [other]: target, [order]: 0 });
+    commands.spawn([other, order])({ [other]: plain, [order]: 0 });
+});
+const readFlag = System.create({
+    kernel: true, components: { with: [other, order] }, lookup: { target: { with: [position], optional: [flagged] } },
+}, (row, { lookup }) => {
+    let found: boolean | undefined = undefined;
+    for (let i = 0; i < 2; i++) found = lookup.target(row[other])?.[flagged];
+    row[order] = found === true ? 7 : 5;
+});
+
 describe("optional components", () => {
+    it("are missing in a kernel where only another one is tested", async () => {
+        await using world = inline();
+        await world.run(System.create(({ commands }) => {
+            commands.spawn([mark, near])({ [mark]: 0, [near]: 1 });
+            commands.spawn([mark, near, far])({ [mark]: 0, [near]: 1, [far]: 2 });
+            commands.spawn([mark])({ [mark]: 0 });
+        }));
+        await world.run(eitherKernel);
+        const marks: number[] = [];
+        await world.run(System.create({ readonly: true, components: { with: [mark] } }, row => { marks.push(row[mark]); }));
+        expect(marks.sort()).toEqual([1, 2, 5]);
+    });
+
+    it.each([false, true])("compare as the booleans a lookup finds, held by a let (WASM %s)", async wasm => {
+        await using world = createWorld({ [workers]: 0 }, { wasm });
+        await world.run(spawnFlagged);
+        await world.run(readFlag);
+        speeds.length = 0;
+        await world.run(readSpeeds);
+        expect(speeds.sort()).toEqual([5, 7]);
+    });
+
     it("never narrow what a system matches, and read undefined where an entity lacks one", async () => {
         await using world = inline();
         await world.run(spawn);

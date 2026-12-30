@@ -12,12 +12,14 @@ import { countingWorkers } from "./platforms.test-helper.js";
 const local = Symbol("upWorkersTest/local");
 const world = Symbol("upWorkersTest/world");
 const parent = Symbol("upWorkersTest/parent");
+const lift = Symbol("upWorkersTest/lift");
 
 declare module "@adobe/ecs" {
     interface Components {
         [local]: { type: number };
         [world]: { type: number };
         [parent]: { type: Entity; reference: "owner" };
+        [lift]: { type: number };
     }
 }
 
@@ -39,12 +41,48 @@ const grow = System.create({}, ({ commands }) => {
         }
     }
 });
+/** As `propagate`, where `lift` is there: rows without it are groups, giving their parent's value on. */
+const propagateLift = System.create({
+    kernel: true,
+    components: { with: [world], optional: [lift] },
+    up: { through: parent },
+}, (row, { up }) => {
+    const own = row[lift];
+    row[world] = (up === null ? 0 : up[world]) + (own ?? 0);
+    if (own !== undefined) row[lift] = own + 1;
+});
+/** 400 chains of 12, of which every other row, down and across, lacks `lift`. */
+const growGroups = System.create({}, ({ commands }) => {
+    for (let chain = 0; chain < 400; chain++) {
+        let at: Entity | null = null;
+        for (let depth = 0; depth < 12; depth++) {
+            const entity: Entity = commands.spawn([world])({ [world]: 0 });
+            if ((chain + depth) % 2 === 0) commands.add(entity, lift, chain + depth);
+            if (at !== null) commands.add(entity, parent, at);
+            at = entity;
+        }
+    }
+});
 const nudge = System.create({ components: { with: [local] } }, row => {
     if (row[local] === 7) row[local] = 70;
 });
 
+type Simulated = { readonly values: readonly (number | null)[]; readonly windows: number };
+
+/** Values after `propagateLift` runs twice, sorted, and the windows opened on workers meanwhile. */
+export const simulateGroups = async (count: number, wasm: boolean): Promise<Simulated> => {
+    const counting = countingWorkers();
+    await using ecs = createWorld({ [workers]: count }, { minimumChunk: 64, wasm, pool: counting.platform });
+    await ecs.run(growGroups);
+    const before = counting.posted("window");
+    await ecs.run(propagateLift);
+    await ecs.run(propagateLift);
+    const windows = counting.posted("window") - before;
+    return { values: (await readEach(ecs, await select(ecs, Query.create({ with: [world] })), world)).sort((a, b) => (a ?? 0) - (b ?? 0)), windows };
+};
+
 /** Values after `propagate` runs around a nudge, sorted, and the windows opened on workers meanwhile. */
-export const simulate = async (count: number, wasm: boolean): Promise<{ readonly values: readonly (number | null)[]; readonly windows: number }> => {
+export const simulate = async (count: number, wasm: boolean): Promise<Simulated> => {
     const counting = countingWorkers();
     const ecs = createWorld({ [workers]: count }, { minimumChunk: 64, wasm, pool: counting.platform });
     try {

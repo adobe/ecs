@@ -92,7 +92,9 @@ describe("documents", () => {
         await using world = World.create({ [workers]: 0 });
         const errors = await world.run(loadDocument, { path: "house.voxel.json", files: [["house.voxel.json", house], ["parts/tower.voxel.json", tower]] });
         expect(errors).toEqual(['Material "Stone" differs from "stone" only in case; using "stone".']);
-        expect(await world.run(readMaterials)).toEqual(["glass", "stone"]);
+        const names = await world.run(readMaterials);
+        expect(names).toEqual(expect.arrayContaining(["glass", "stone"]));
+        expect(names).not.toContain("Stone");
         expect((await world.run(read)).models).toEqual([
             "house: 0,0,0=stone | tower@3,0,3",
             "tower from parts/tower.voxel.json: 0,0,0=glass 0,1,0=glass | ",

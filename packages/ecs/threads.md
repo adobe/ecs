@@ -226,7 +226,8 @@ All derived from declarations and, for terminal systems, the plugin's analysis o
 
 The pool's ring (`pool.ts`, `protocol.ts`) carries WASM kernel tasks, all numbers, with claimed splits; a JS kernel's
 task, with its resources and input, is a message, which closes the pool's windows, and its commands come back through
-its worker's command ring. Pool workers are nested workers of the world's thread by default; the main thread may create
+its worker's command ring. A failed ring task posts what it threw as a message before its status shows the failure,
+which the world's thread then waits for, so a task that succeeds posts and reads nothing more. Pool workers are nested workers of the world's thread by default; the main thread may create
 them and pass their ports instead. Each ring has posted, done, epoch and signal words on their own cache lines, plus
 payload words. Workers wait in a window with `Atomics.wait`. The world's thread, and the main thread, wait with
 `Atomics.waitAsync`, or a posted message where that's unavailable.

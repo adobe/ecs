@@ -35,6 +35,7 @@ import { refreshDirectories } from './directories.js';
 import { createRegistrar, type Registration } from './register.js';
 import type { Schedule } from '../../interface/registry/schedule.js';
 import { ensureResources, findResource, initialOf, setResource } from './resources.js';
+import { checkSingle, singleTypeOf } from './single-resources.js';
 import { activate, addedResourcesChanged, ensureAddedResources, syncSystemCrossing, placeSyncSystems, releaseDroppedSyncSystems, reorderRunners, type Ensured } from './activate.js';
 import { orderSyncSystems } from './sync-system-order.js';
 import { isObserver, isWorldWritten, kindOf, scheduleOf, type Composite } from '../../interface/registry/index.js';
@@ -111,12 +112,13 @@ const createQueue = (): Queue => {
 };
 
 /**
- * For tests and benchmarks: the chunk size kernels split at, whether kernels may use WASM and SIMD and run fused, the loop's
+ * For tests and benchmarks: the chunk size kernels split at, whatever their rows cost, the clock kernels are timed by, whether kernels may use WASM and SIMD and run fused, the loop's
  * platform, such as `backToBack()` for ticks as fast as tasks run, and where pool workers come from, such as
  * `lentWorkers(...)` for workers another thread lent, or null for none; the platform's by default.
  */
 export type WorldOptions = {
     readonly minimumChunk?: number;
+    readonly now?: () => number;
     readonly wasm?: boolean;
     readonly simd?: boolean;
     readonly fuse?: boolean;
@@ -242,7 +244,7 @@ const loadAll = async (runners: readonly Runner[]): Promise<void> => {
 const workersOf = (platform: WorkerPlatform, value: unknown): number =>
     value === null ? platform.count : typeof value === "number" && value > 0 ? Math.floor(value) : 0;
 
-/** Rows below which a kernel's archetype runs on the main thread rather than paying for a round trip. */
+/** Rows below which a kernel's archetype runs on the main thread rather than paying for a round trip, unless they cost enough (`costs.ts`). */
 const defaultMinimumChunk = 16384;
 
 /** A report with more failures, or the same report without any. */
@@ -271,11 +273,16 @@ export const createWorld = (resources: InitialResources = {}, options: WorldOpti
     for (const key of Object.getOwnPropertySymbols(resources)) {
         if (kindOf(key) !== "resource") throw new Error(`"${labelOf(key)}" isn't a registered resource: ${whyUnregistered(key)}.`);
         if (isWorldWritten(key)) throw new Error(`"${labelOf(key)}" is written only by the world.`);
-        initial.set(key, Reflect.get(resources, key));
+        const value: unknown = Reflect.get(resources, key);
+        const single = singleTypeOf(key);
+        // Every world starts it at that value, as its own.
+        if (single === null) initial.set(key, value);
+        else checkSingle(key, single.value, value);
     }
     const device = resources[gpuDevice] ?? null;
     const state = createState(shared, options.wasm ?? true, options.simd ?? true, device !== null, initial);
     state.fuse = options.fuse ?? true;
+    if (options.now !== undefined) state.now = options.now;
     const outOfBand = createOutOfBand();
     if (device !== null) state.gpu = createGpu(device, outOfBand);
     const registrar = createRegistrar(state);
@@ -304,6 +311,36 @@ export const createWorld = (resources: InitialResources = {}, options: WorldOpti
 
     /** Starts the pool with as many of the wanted workers as the platform has, or none: then kernels run here. */
     const startPool = (): Pool | null => {
+        // One of those starting may have died.
+        if (warming?.damaged() === true) endWarming();
+        const started = warming ?? createWorkers();
+        warming = null;
+        if (started === null) {
+            followPoolThreshold();
+            return null;
+        }
+        pool = started;
+        context.workers = { pool: started, minimumChunk, next: 0 };
+        context.publish = createPublisher(state, started);
+        followPoolThreshold();
+        return started;
+    };
+
+    /** A pool whose workers are starting beside the world's runs, until `startPool` takes it. */
+    let warming: Pool | null = null;
+    const endWarming = (): void => {
+        if (warming !== null) void warming.terminate();
+        warming = null;
+    };
+
+    /**
+     * Whether workers started for a kernel's cost failed. Runs go on here without them, so nothing is reported, and none
+     * start for a cost again; they still start for rows enough.
+     */
+    let warmingFailed = false;
+
+    /** Starts the wanted workers, as many as the platform has, or null for none. */
+    const createWorkers = (): Pool | null => {
         const ports: WorkerPort[] = [];
         while (platform !== null && ports.length < workerCount) {
             const port = platform.start();
@@ -311,16 +348,37 @@ export const createWorld = (resources: InitialResources = {}, options: WorldOpti
             ports.push(port);
         }
         workerCount = state.workers = ports.length;
-        if (ports.length === 0) {
-            followPoolThreshold();
-            return null;
+        return ports.length === 0 ? null : createPool(ports, state.memory);
+    };
+
+    /**
+     * Starts workers for a kernel whose cost made it worth it, while runs go on here: once each answers, the pool takes
+     * its place between runs, which wait only while it loads the kernels, or ends if no kernel is left to load.
+     */
+    const warmWorkers = async (): Promise<void> => {
+        state.poolWorth = false;
+        if (pool !== null || warming !== null) return;
+        let started: Pool | null;
+        try {
+            started = warming = createWorkers();
         }
-        const started = createPool(ports, state.memory);
-        pool = started;
-        context.workers = { pool: started, minimumChunk, next: 0 };
-        context.publish = createPublisher(state, started);
-        followPoolThreshold();
-        return started;
+        catch {
+            warmingFailed = true;
+            return followPoolThreshold();
+        }
+        if (started === null) return followPoolThreshold();
+        const { size, request } = started;
+        await Promise.all(Array.from({ length: size }, (_, worker) => request(worker, { kind: "kernels", kernels: [] })));
+        await enqueue(async () => {
+            if (disposed || warming !== started) return;
+            if (started.damaged()) warmingFailed = true;
+            else {
+                state.poolWanted = true;
+                await startWorkers(true);
+            }
+            if (warming === started) endWarming();
+            followPoolThreshold();
+        });
     };
 
     /**
@@ -341,36 +399,44 @@ export const createWorld = (resources: InitialResources = {}, options: WorldOpti
 
     /** Whether an archetype a kernel matches has rows enough for workers, as kernels loading look before the pool starts. */
     const kernelsWarrant = (): boolean => {
-        for (const runner of registrar.kernels()) for (const archetype of runner.matched()) if (archetype.count >= state.poolThreshold) return true;
+        for (const runner of registrar.kernels()) {
+            if (runner.kernel?.local() === true) continue;
+            for (const archetype of runner.matched()) if (archetype.count >= state.poolThreshold) return true;
+        }
         return false;
     };
 
     /** Lets kernels running here want the pool, at half a piece, while one could start; once started, none want it. */
     const followPoolThreshold = (): void => {
         state.poolThreshold = pool === null && workerCount > 0 && !workersFailed ? minimumChunk / 2 : Infinity;
-        state.poolWanted = false;
+        state.poolWanted = state.poolWorth = false;
+        // One worker saves nothing while the world's thread waits for it.
+        state.timing = options.minimumChunk === undefined && workerCount > 1 && !workersFailed && (pool !== null || !warmingFailed);
     };
     followPoolThreshold();
 
     /**
      * Starts the pool after a run whose kernel ran here over rows enough for workers. Kernels failing to load on it are
      * reported out of band, and the pool ends, so kernels run here from then on rather than every
-     * run trying again.
+     * run trying again; `forCost`, only a kernel's cost starts none again (`warmingFailed`).
      */
-    const startWorkers = async (): Promise<void> => {
+    const startWorkers = async (forCost = false): Promise<void> => {
         try {
             await loadOnWorkers();
         }
         catch (error) {
-            workersFailed = true;
-            workersBehind = false;
+            if (forCost) warmingFailed = true;
+            else {
+                workersFailed = true;
+                workersBehind = false;
+            }
             const failed = pool;
             pool = null;
             context.workers = null;
             context.publish = () => {};
             unloadOnWorkers();
             if (failed !== null) void failed.terminate();
-            outOfBand.report(failureOf("workers", poolWorkers, error));
+            if (!forCost) outOfBand.report(failureOf("workers", poolWorkers, error));
         }
         followPoolThreshold();
     };
@@ -525,9 +591,11 @@ export const createWorld = (resources: InitialResources = {}, options: WorldOpti
         const wanted = platform === null ? 0 : workersOf(platform, readResource(workers));
         if (wanted === workerCount) return;
         workerCount = wanted;
-        workersFailed = false;
+        workersFailed = warmingFailed = false;
         state.workers = wanted;
         const old = pool;
+        // Workers still starting are too many or too few now.
+        endWarming();
         pool = null;
         context.workers = null;
         context.publish = () => {};
@@ -644,6 +712,7 @@ export const createWorld = (resources: InitialResources = {}, options: WorldOpti
     const executed = (report: RunReport): RunReport | Promise<RunReport> => {
         tailing = context.tails;
         context.tails = null;
+        if (state.poolWorth) void warmWorkers();
         // A kernel that ran here over rows enough for workers asked for the pool, which the next run's kernels use.
         if (deviceChanged() || (state.poolWanted && workersBehind)) return following(report);
         return report;
@@ -1173,6 +1242,7 @@ export const createWorld = (resources: InitialResources = {}, options: WorldOpti
                 finally {
                     state.gpu?.destroy();
                     await pool?.terminate();
+                    await warming?.terminate();
                 }
                 if (errors.length > 0) throw errors[0].error;
             });

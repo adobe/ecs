@@ -191,6 +191,8 @@ export type State = {
     readonly observedCounts: number[];
     /** Workers' kernel indexes, by kernel module url, so they're bounded by code. */
     readonly kernelIndexes: Map<string, number>;
+    /** The block kernels' WASM appends commands to on the world's thread, allocated once one issues any. */
+    commandBlock: Float64Array | null;
     /**
      * Components some registered system filters on with `added` or `changed`, a sync system's index follows, or a GPU
      * system holds copies of; only they keep ticks.
@@ -245,6 +247,12 @@ export type State = {
      */
     poolThreshold: number;
     poolWanted: boolean;
+    /** Whether a kernel's cost makes starting the pool worth it, which starts beside the runs that follow. */
+    poolWorth: boolean;
+    /** Whether kernels are timed, so ones whose rows cost much are split however few they are: while workers run, or could. */
+    timing: boolean;
+    /** The clock kernels are timed by, in milliseconds. */
+    now: () => number;
     /** The sync point's plan, kept from planning to applying. */
     readonly plan: Plan;
     /** A sync point between planning and applying: its queued buffers, reservations and tick. */
@@ -399,6 +407,7 @@ export const createState = (shared?: boolean, wasm = true, simd = true, gpu = fa
         observed: new Set(),
         observedCounts: [],
         kernelIndexes: new Map(),
+        commandBlock: null,
         referencesWritten: [],
         journal: createJournal(),
         ticked: new Set(),
@@ -422,6 +431,9 @@ export const createState = (shared?: boolean, wasm = true, simd = true, gpu = fa
         refusedFusions: new Set(),
         poolThreshold: Infinity,
         poolWanted: false,
+        poolWorth: false,
+        timing: false,
+        now: () => performance.now(),
         plan: createPlan(),
         syncing: null,
         carried: null,

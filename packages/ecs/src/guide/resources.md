@@ -18,6 +18,10 @@ that isn't data, such as an `AudioContext`, a symbol such as a `Resource.Key`, o
 as it is; a change inside it is seen only once the resource is written back. An `Entity` resource with no entity holds `Entity.none`, which is `0` rather than `null`, so it stays data
 every thread can read.
 
+A resource whose type is one value, `{ type: -9.8 }`, is a constant: the build fails where a system assigns it or reduces
+into it, and `World.create` takes no other value. So the build writes the value where systems read it, which costs
+nothing at runtime. Widen its type, to `number`, once it should change; what reads it stays as it is.
+
 A system reads resources by key. With `readonly: true` it only reads, and runs after the world's changes apply.
 [`run`](resources.ts#L31-L32) runs a system once, and resolves to what the body returns, for a system without
 components.

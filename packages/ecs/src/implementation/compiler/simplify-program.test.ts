@@ -193,6 +193,20 @@ describe("simplifyProgram hoisting", () => {
     /** A step of each arm, local 0 or 2 from column 2, then local 1 or 3 from it, each arm storing them in its own way. */
     const steps = (first: number) => [set(first, binary("*", column(2), number(5))), set(first + 1, binary("^", local(first), number(9)))];
 
+    it("keeps what both arms compute alike where only the second reads it", () => {
+        const program: Program = {
+            locals: 3,
+            body: [
+                { kind: "set", local: 0, value: column(0) },
+                { kind: "if", test: column(1), consequent: [{ kind: "set", local: 1, value: local(0) }], alternate: [{ kind: "set", local: 2, value: local(0) }, { kind: "set", local: 0, value: binary("+", local(2), local(2)) }] },
+                { kind: "store", column: 2, value: local(0) },
+            ],
+        };
+        const text = JSON.stringify(simplifyProgram(program).body);
+        const read = /"left":\{"kind":"local","local":(\d)\}/.exec(text)?.[1];
+        expect(text).toContain(`{"kind":"set","local":${read},"value":{"kind":"local","local":0}}`);
+    });
+
     it("runs once before an if what both arms compute alike, the second's locals read as the first's", () => {
         const program: Program = { locals: 4, body: [branch(test, [...steps(0), store(3, local(1))], [...steps(2), store(4, local(3))])] };
         expect(simplifyProgram(program).body).toEqual([...steps(0), branch(test, [store(3, local(1))], [store(4, local(1))])]);

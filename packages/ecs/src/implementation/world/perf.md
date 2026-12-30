@@ -318,9 +318,39 @@ Step figures marked (vitest) are from the node vitest lane: read them as relativ
 - Tick columns only for components some system filters on, started at the current tick when the first one registers: create 1M 325 → 296 ms, retag 1M 79 → 68 ms, churn 1M 54 → 50 ms. For the particle fixture, ticks were 80 of 112 bytes per entity.
 - Exact integer `%` in WASM instead of a JS import.
 
+**Optional components with `up`.** Its WASM runs archetypes with an optional component and without, testing an address a call takes, so a chain of parents mixing both needn't run as JS. Node, seven workers, five runs each, alternating with `a89d126`: new `up optional main`, 1M rows in chains of 10 whose every other row has no transform of its own, 7.46–7.53 → 2.61–2.78 ms, and `up optional workers` 7.39–7.48 → 0.43–0.44, as a JS kernel with `up` runs on the world's thread alone. Chains of 1,000 in runs of 5 rows of an archetype, 10K rows, 0.177–0.181 → 0.149–0.157. Kernels without optional components compile to the same programs: `up depth 10` 1.15–1.18 against 1.15–1.22. A call over listed rows fills one array of arguments rather than spreading new ones: `up depth 1000` 1.66–1.78 → 1.40–1.44, and new `order kernel 100K` 0.68–0.70 → 0.50–0.51.
+
+**Commands from WASM** (`takeCommands`, `wasm-runtime.ts`). A kernel issuing despawns, removes or adds of a number runs as WASM, which appends each to a block of 1,024 and hands it back through one import when it's full. What it gains is WASM for every row that issues none. Node, seven workers, three runs each, alternating with `ae15c2c`, 1M rows each losing 1 health, the sync point included:
+
+| Rows commanding | `despawn` main | `remove` main | `despawn` workers | `remove` workers |
+|---:|---:|---:|---:|---:|
+| 0% | 2.24–2.34 → 0.65 | 2.24 → 0.65 | 0.38–0.39 → 0.14–0.15 | 0.39 → 0.15 |
+| 1% | 2.67–2.71 → 0.98 | 4.30–4.31 → 1.09–1.14 | 0.80–0.81 → 0.51–0.52 | 0.93–0.95 → 0.64–0.66 |
+| 10% | 5.80–5.83 → 3.88–3.90 | 8.56–8.57 → 5.02–5.20 | 3.79–3.83 → 3.46–3.55 | 5.28–5.32 → 5.05–5.13 |
+| 100% | 12.2 → 8.23–8.28 | 15.0–15.1 → 10.6 | 4.80–4.86 → 4.60–4.99 | 6.96–7.22 → 7.07–7.51 |
+
+`emit main`, a tenth of 1M rows adding a number, 8.43–8.73 → 6.89–7.54, and `emit workers` 6.44–6.50 against 6.16–6.85. On workers these kernels run by message, as their JS kernels do.
+
 **Dispatch.** A task ring per worker in shared memory with `Atomics.notify`, and fast kernels split at half the minimum chunk: chain on workers 0.485 → 0.255 ms, then 0.16 ms with the kernel gains.
 
 **Claimed splits.** Workers claim pieces of a WASM kernel's rows from a shared counter instead of taking even shares, so the slowest core no longer sets the finish time: on the default pool, move 0.055 → 0.030 ms, follow 0.15 → 0.075 ms, chain 0.16 → 0.115 ms, sparse changed 0.30 → ~0.22 ms.
+
+**Splits by cost** (`costs.ts`). A WASM kernel over too few rows to split by their number is split once its rows were measured to cost 0.8 ms a run, over `sqrt(cost / 0.2 ms)` workers, and one split by its number takes more workers the same way. M4 Max, 15 workers, 400 sines a row, node, medians of seven processes alternating with those of `2baa7c7` (range), then chromium's faster of two:
+
+| | node before | node after | chromium |
+|---|---|---|---|
+| `heavy 1K workers` | 9.24 ms (9.05–9.30) | 1.26 (1.25–1.27) | 8.47 → 1.45 ms |
+| `heavy 8K workers` | 74.6 (74.2–75.3) | 6.33 (6.29–6.46) | 68.2 → 5.78 |
+| `heavy 16K workers` | 76.1 (75.6–80.6) | 12.7 (12.6–12.9) | 70.4 → 11.7 |
+| `heavy 60K workers` | 77.4 (73.8–78.4) | 50.4 (49.4–51.3) | 67.4 → 42.8 |
+| `heavy up 8K workers` | 74.3 (73.9–75.0) | 12.6 (12.6–12.7) | 68.3 → 11.7 |
+
+- `light 2K`, `8K` and `60K workers`, `move`, `chain`, `reduce`, `run 50 idle`, `up` and the other pool benchmarks stay within noise, as do runs of a kernel over 100 and 1,000 rows, 310–480 ns, whose clock is read in one run of 33.
+- The constants come from frames 8 ms apart, where workers sleep and cores clock down between runs. There each worker woken adds up to 40 µs, against about 4 back to back, and a kernel measured at 0.5 ms gains nothing from two workers, while one at 0.8 to 0.9 ms takes 0.7. Medians there, node, three processes each: 500 rows of 32 sines 1.12 → 0.73 ms, 1,000 of 32 2.1 → 1.1, 500 of 256 4.9 → 2.7, 1,000 of 400 10.6 → 2.7, 8,000 of 400 75 → 7.7; 20,000 and 60,000 rows of 4 sines unchanged.
+- **On a busy machine the tail grows:** 1,000 rows of 32 sines 8 ms apart beside 16 busy threads take a median of 1.76 → 1.17 ms but a 90th percentile of 2.1 → 8–11, since a run waits for its last worker, which may wait for a core.
+- **Starting the pool:** a run that waited for it took about 57 ms. A kernel's cost starts it only from 1.6 ms a run, once runs in a row would have saved 100 ms, so 10 runs at 15 ms and about 145 at 2; the workers start beside the runs that follow, one of which then takes about 10 ms more, making them and later loading their kernels. 4,000 rows of 5 sines, 0.3 to 0.4 ms warm but 1 to 3 at frames, start none in 400 frames.
+- **Coarse clocks:** costs average over 8 ms of work or 16 runs. In 20,000 simulated runs at the threshold, varying by 30%, a kernel changes sides about once by a 0.1 ms clock and up to 24 times by a 1 ms one, against about 100 and 2,300 deciding by each run.
+- Only WASM kernels, which can't fail partway: a JS kernel that throws leaves the commands of the rows before it, which would then depend on the split. Reductions and kernels writing a resource's elements depend on it too. They're all split by their number of rows alone.
 
 **Affinity claims.** Each worker owns a home range of a split's pieces, the same one every run, takes them from the front, and steals from the back of the fullest other range once its own is empty. Pieces stay on the same worker from one tier to the next 75% of the time instead of 13% (no better than chance), so tier N+1 finds its rows in the cache tier N warmed: chain 6×1M on workers 0.79–0.87 → 0.275 ms, per tier 230 → 170 µs in traced medians; move 1M on workers 0.020 → 0.015 ms. Control words, claim words and status slots each take whole 128-byte cache lines, so a store by one thread doesn't invalidate the line another polls.
 
@@ -351,6 +381,7 @@ Step figures marked (vitest) are from the node vitest lane: read them as relativ
 - `order run 100K` 31.4 ns a row against 28.3 for the same body in storage order: main-thread bodies walk the index's entries, bound again where the archetype changes, rather than listing rows first (34.5 ns). `order filtered 100K 1%` 180 ns a changed row.
 - Lists and their rows of one hidden class: lists defined their accessors as an object literal's, new closures each, so every list after a site's first had dictionary properties, and each pooled row had a map of its own, so a body reading a bucket was megamorphic. Lists and rows now define shared functions in the same order and read their state through `this`; a lookup makes its pool's rows ahead of `at`, the first 256 positions and, for sorted lists, the last 256, so one-time work stays out of what a body inlines and the row getters fit its budget; on the world's thread a row checks one count of replaced arrays, not its archetype's version. `grid neighbors 100K main` 10.6 → 3.66 µs a row, `children lookup` 32 → 13.1 ns a child, `sorted page 100K` 22 → 5.0 µs a change, `sorted range 1M` 760 → 563 ns a range. What's left in `grid neighbors 100K main`, against about 1.6 µs for the kernel on one worker: its 27 probes, 24 of which miss, about 0.7 µs at a half-full table (2.4 slots a probe; a JS microbenchmark of the same probes takes 0.51 µs), and about 6 ns an `at` and 4 a read for each of its 260 neighbors, the loads of the list's state, the pool and the row's slots that TurboFan doesn't hoist out of the loop.
 - Refreshes: a refresh lists changed rows once, building again when they pass an eighth, rather than counting their ticks first and scanning again; entries shift an entry a step; whether a key holds objects is kept, not scanned for per entity: `index refresh 1M 1%` 165 → 141 ns a moved entity, `rekey 1M` 14.5 → 12.3 ms. With 100K entities, all in cache, a move still takes 145 ns, so it isn't memory bound: two ordered edits, a binary search and a shift in the old bucket and the new, take 57 ns in a microbenchmark, and finding the key's bucket and the per-entity bookkeeping the rest.
+- Many changes listed: past what a refresh patches, its entries are compared with their entities rather than built again, so nothing is stamped that didn't change; and journal entries of entities it neither holds nor will are passed over. Node, alternating with `a5ca20a`, five rounds: new `index rewrite 1M main`, every key written the value it had, 18.3–18.6 → 15.1–15.4 ms; new `index refresh 1K beside spawn 100K` 60 → 17 µs, comparing 1K entries rather than reading 100K journal entries, which cost about 2 ns each against 15 for an entry compared, so a refresh reads up to eight for each entry held; within noise: `index refresh 1M 1%`, `index rebuild 1M main` and `workers`, and `rekey 1M`; `keyless spawn 1M 1%` about 4% slower in one comparison and 1% in another. While an index is kept, each despawn also stores its journal position by entity index, a write to memory of its own: measured with an index, despawning a scattered 100K of 1M entities took 3.00–3.34 → 3.46–3.58 ms, about 10%, and 100K entities 2.75–2.85 → 2.85–2.95 ms. New `despawn scattered 100K of 1M indexed` 4.96–5.25 ms without that store and 5.19–5.36 with it, eight rounds. `churn`, `retag 1M` and the other despawn benchmarks keep no index, so they don't measure it. Storing 4-byte positions took 5.01–5.27 ms, too little to give up exact positions for, which wrap after 2 ** 32 entries.
 - Indexes without a key, kept as sorted tables with no key words: `keyless refresh 1M 1%`, 1% of 1M entities spread through entity order leaving or entering again, 343 → 187 ns an entity, from padding entries to four words, so a block's shift moves 8-byte words, which a copy within shared memory moves about five times faster than 4-byte ones (a 1.8 KB shift 622 ns by 12 bytes, 128 by 16; a loop is no faster), and binary searches by entity within a block; what's left is a shift of about half a block and a search over 10K fences each way. `keyless spawn 1M 1%`, 1% despawned and spawned again at the end of entity order, 22.4 → 2.1 ms: a split or dropped block refreshed every position, fence, Fenwick node and segment tree, and now those from its position on. `keyless length` 60 → 4.8 ns a lookup reading `length` and `changed`: a site without arguments copies no values, the plugin's count-0 site calls it directly, and a whole index's `changed` reads its tree's root rather than two Fenwick descents. `keyless write 1M`, a refresh after a kernel wrote a component all 1M hold, 3.6 µs, as `keyless index idle`'s 7 ns an index: it reads no key ticks.
 - `unique lookup 1M` stays at 44 ns: a build numbers buckets by slot partition, so a lookup in key order reads its slot, record and entry at three unrelated places; a JS microbenchmark of that chain takes 58 ns, and of the slot probe alone 17.8.
 
@@ -438,6 +469,29 @@ one thread (`workers: 0`), M4 Max, fastest run:
   whose rows all take its arm one frame in ten, 0.95 → 0.76 ns a row at 1M; its 7-system frame 4.20 → 4.08. Loading
   every span up front, the arm skipped, took 1.13.
 
+## Resources of one value
+
+The build writes a resource whose type is one literal, `{ type: -9.8 }`, where it's read, in kernels and bodies as
+written. `literals.ts` measures it against the same systems reading resources that may change: `workers: 0`, M4 Max,
+node, 1M rows, median ns a row of five processes of `pnpm perf` each.
+
+| Benchmark | Literal, stored | Literal, inlined | Resource, before | Resource, now |
+| --- | --- | --- | --- | --- |
+| `branch` | 3.61 | 0.079 | 0.221 | 0.184 |
+| `arithmetic` | 0.67 | 0.082 | 0.080 | 0.082 |
+| `move` | 2.15 | 0.244 | 0.228 | 0.235 |
+| `remainder` | 0.60 | 0.147 | 5.54 | 5.56 |
+| `written` | 11.9 | 3.81 | 15.1 | 15.3 |
+
+- **Stored, a literal cost a kernel its WASM:** its layout is a constant, which holds no scalar, so the JS kernel ran.
+- **A branch's other arm goes, a remainder's divisor becomes a multiply,** and a body as written reads no resource.
+- **Constant and splatted vectors are made once, before a loop's groups,** not in each. A module constant or literal in
+  SIMD arithmetic took 18–44% longer than an `F32` resource: the engine makes a `v128.const` again each time round. A
+  dense column's body of 22 constants went 0.63 → 0.29 ns a row, an interleaved struct's of two 0.39 → 0.31, one of 32
+  2.63 → 2.62, and `branch resource` 0.22 → 0.17–0.18. Every other kernel measured stayed within noise.
+- **Without SIMD** the literals run 0.07–0.64 of their stored times, and as JS kernels 0.31 (`branch`), 0.89
+  (`remainder`) and the same (`arithmetic`, `move`).
+
 ## Modeling components
 
 The component rules (`rules/component.x.ts.md`) rest on these, WASM, one thread, 1M rows, M4 Max:
@@ -457,6 +511,15 @@ The component rules (`rules/component.x.ts.md`) rest on these, WASM, one thread,
 
 ## Tried and not kept
 
+- **WASM for optional components in an index's order,** as with `up`: 100K rows, half of them with the component, scattered through the order, 0.80–0.81 ms as a JS kernel and 0.86–0.87 in WASM, and with a body of a square root and some twenty operations 0.89–0.90 and 1.01–1.03, as each call covers the few rows in a row of one archetype. With one row in a hundred having it, 0.54–0.55 and 0.52–0.53. Worth revisiting if one call could run several archetypes' rows.
+- **A lower minimum chunk, instead of measuring cost:** at 256 rows, a light kernel over 2,000 to 8,000 rows went from about 0.01 ms to 0.35–0.44.
+- **Timing every task on workers,** two clock reads each: chromium's `wake` 4.9 → 7.0 ms, 0.2 µs a round trip, and `up depth 1000 workers` 1.8 → 2.1 ms. Tasks are timed only in runs that are. A task's time in a 33rd word of its payload took `move workers` in node from 13.1 to 13.8 µs, a line more for each worker to pass back; it's beside the task's status instead, whose line the world's thread reads anyway.
+- **Splitting by cost over more workers,** each taken to add 0.08 ms rather than 0.2: back to back `heavy 1K workers` took 0.95 ms rather than 1.26, but 8 ms apart a kernel of 20,000 rows of 4 sines took about 1.9 ms, against 1.75 before and 1.6 at 0.2.
+- **JS kernels over rows' arrays on pool workers,** each keeping a view of every row's array it ran: 2.2 ns a row over
+  100K rows of 16 f32s on seven workers, against 9.0 to 9.8 on the world's thread, but chunks rotate over workers, so
+  each held every row's views, for each kernel: over 100K rows of 4 structs, 6.4 MB, the process went from 369 MB to 671
+  with one kernel and 925 with three. They run on the world's thread; WASM reads records by address, with no views.
+  Worth revisiting with JS kernels generated to read whole-memory views at each record's address.
 - **A whole value written into a struct of an array, or a fused map's element, stored leaf by leaf through each leaf's
   own write,** three calls with an index check each for a `Vec3`: `struct array replace 10K` 204 ns a row and
   `struct array Vec3 write 10K` 196 ns. One generated writer per site and layout, checking the index once and storing
@@ -518,6 +581,7 @@ The component rules (`rules/component.x.ts.md`) rest on these, WASM, one thread,
 - **Waiting for the post after one cancelled (`cancelsBeforeWaiting` 1), or after sixteen:** at 1 the thread runs at least every other sync point, but the world waits for its wake-up nearly every other tick back to back: `joined observer resource` 11.4–15.8 µs in chromium against 9.3 at 4, `joined observer 10K` 0.50 ms in node against 0.30. At 16, 6.4 µs and 0.11 ms in node, 9.2 µs and 0.12 ms in chromium, the thread up to 17 sync points behind. Without waiting at all, `joined observer 10K` never ran in chromium in 3,000 back-to-back ticks: every post was cancelled first. Kept 4. Worth revisiting with a cadence-aware limit, such as milliseconds behind rather than posts.
 
 - **A loop spawner as the only spawner:** about twice the generated one (numbers above). Kept only where code can't be generated. Worth revisiting if engines specialize a shared loop's keyed reads per shape.
+- **Every prepared spawn, add and lookup site a function declaration preparing itself at its first call,** so usable before its module's first statement without being placed before it: the check a call makes `keyless length` 3.84 → 4.63 ns a lookup, `spawn bulk` 13.5 → 14.3 and `unique lookup 1M` 21.2 → 21.8, medians of seven alternating rounds in node; within noise: `create`, `churn`, `add value` and `grid neighbors 100K main`. Kept only for systems a function declaration makes, which a module in an import cycle may run that early; the rest are `const`s before the first statement, within noise of those after the last. Worth revisiting if engines fold a variable assigned once.
 - **Prepared spawn sites calling the shape's column writers:** one site spawning into four archetypes made each writer call see four closures, `create` 103 ns and `create flat` 76 ns, against 58 and 66 ns through a positional spawner generated per site key order and shape.
 - **Removing the prepared sites,** as the plan for curried spawns proposed once they no longer won: they still win by the values object's cost (above).
 - **A spawn site remembering the last archetype and world it spawned into,** checked before the plans by index: `spawn singles` 390 → 380 ns, within noise, but `create` 58 → 61.5 ns and `create flat` 64 → 70.5 ns. Worth revisiting if a site's plan lookup shows up in a profile again.
@@ -529,7 +593,8 @@ The component rules (`rules/component.x.ts.md`) rest on these, WASM, one thread,
 
 - **Listing symbol keys with `Reflect.ownKeys`, or with `Object.keys` first:** 1–5% slower than `Object.getOwnPropertySymbols` for 1 to 6 keys (table above), and `Object.keys` finds nothing, since keys are symbols. Worth revisiting if engines give symbol keys an enumeration cache.
 - **U32 ticks:** no measurable gain on the non-sparse 1M benchmarks, 10% on uniformly sparse filters, and change filters go wrong past 2³² ticks unless a clamp pass is added. With ticks kept only where observed, it would help only observed components.
-- **Commands encoded from WASM:** emit 1M 11.2 → 9.2 ms on the main thread and no gain on workers, for about 800 lines across the compiler, code generation, runner, pool, worker and sync point. The sync point is most of emit's time.
+- **Commands from WASM through an import a command,** calling the JS kernel's own path: as fast as a block while few rows command, but 1M rows all removing a component took 25.6–25.7 ms against 15.1–15.3 in the JS kernel, and 100K all despawning 1.37 against 1.15–1.17. A block handed back when it's full makes one call for 1,024.
+- **Every command encoded from WASM into the ring's own layout,** spawns and structs included: emit 1M 11.2 → 9.2 ms on the main thread and no gain on workers, for about 800 lines across the compiler, code generation, runner, pool, worker and sync point. The sync point is most of emit's time.
 - **Workers spinning 0.15 ms instead of 0.05 ms before waiting:** chain 6×1M on workers 0.83 → 0.525 ms back to back, but only because it bridges the gap between consecutive benchmark runs; per frame it measured the same.
 - **Holding workers spinning while a later tier of the run has kernels,** with no time constant: per frame the same, and move's best case on workers 0.020 → 0.040 ms. Traces showed the 0.05 ms spin already keeps workers awake across tiers (each tier is seen within about 5 µs).
 - **Home ranges sized by each worker's recent share of pieces:** no gain (chain 0.275 → 0.29 ms). Shares never settle: apart from the slowest few workers, each swings by about 40% between rounds, so the sizing chases noise and moves range boundaries, which costs affinity.
@@ -582,6 +647,7 @@ The component rules (`rules/component.x.ts.md`) rest on these, WASM, one thread,
 
 - **Index builds across the pool as messages,** a message to each worker per phase in five phases: `index rebuild 1M workers` 9.5 ms on nine workers; each phase paid about 0.4 ms of round trips (counting, trivial work, took 0.5 ms). Phases go through the workers' task rings as tasks of a reserved kernel number, their plan in the memory, instead.
 - **A separate scatter phase,** copying listed entries into partition order: 8.35 ms. Counting computes each piece's partition counts and listing writes straight into partition order: 6.7 ms.
+- **Comparing a large index's entries on the world's thread when a pool could build it again:** `index rewrite 1M workers` 16.4 ms against 4.15 for building it again across nine workers, so such an index counts as changed instead. Worth revisiting as a build phase of its own, workers comparing buckets in pieces, if spurious runs of large watched indexes cost more than that.
 - **A loop over the key's leaves for listing:** 14 ns an entity single-threaded in a microbenchmark, of which the member check costs 2.6 ns, the hash call 2 and the loop over leaves 5. Generated code for the plan's leaves runs about 6 ns; the loop is kept where code can't be generated.
 - **Grouping with each slot's hash beside its bucket in thread scratch:** 7.4 ms single-worker either way; kept, since it reads less.
 - **Building again whenever changed chunks' rows pass an eighth:** `rekey 1M` 46.9 ms, built every frame, since 6% of rows crossing touch every chunk. Counting the rows' own ticks then: 25.9 ms.
@@ -606,6 +672,9 @@ The component rules (`rules/component.x.ts.md`) rest on these, WASM, one thread,
 
 ## Next
 
+- Branches on a value the same for a whole call, a resource or an input: choosing the arm once a call, before the rows,
+  would give any resource what a constant gives a branch ("Resources of one value"), up to 36 → 0.08 ns a row where the
+  arm not taken calls an import.
 - `grid neighbors 100K main`, 3.66 µs a row against about 1.6 µs for the kernel on one worker: each neighbor costs about 10 ns in loads of the list's state, the pool and the row's slots; rows whose values carry their index and views as their own fields would save a few of them.
 - Index refreshes, 141 ns a moved entity: two ordered bucket edits and a probe, in cache.
 - `editor load tick 50K`, 18 ms: the shared tree's build and its order's take about 1.5 ms each, 30 ns an entity, spread over linking, settling levels and grouping; the `up` bodies through accessor rows take about 2 ms a system, the 50K ordered paint rows about 2 ms, and each index's rebuild about 1.5 ms, 28 ns an entity listing and encoding its key.

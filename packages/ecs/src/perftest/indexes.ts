@@ -49,6 +49,13 @@ const rekeyMarked = System.create({ components: { with: [key, marked] } }, row =
 /** Moves every entity to another bucket. */
 const rekeyAll = System.create({ components: { with: [key] } }, row => { row[key] = (row[key] + flip + keys) % keys; });
 
+/** Writes every entity's key with the value it has. */
+const rewriteAll = System.create({ components: { with: [key] } }, row => { row[key] = row[key]; });
+/** Entities `byKey` doesn't hold, spawned beside a small one. */
+const beside = 100_000;
+const spawnBeside = System.create({}, ({ commands }) => { for (let i = 0; i < beside; i++) commands.spawn([amount])({ [amount]: i }); });
+const despawnBeside = System.create({ components: { with: [amount], not: [key] } }, (row, { commands }) => { commands.despawn(row.entity); });
+
 let found = 0;
 /** Uses `byKey`, so a run of it refreshes the index. */
 const lookOnce = System.create({ lookup: { byKey: { index: byKey } } }, ({ lookup }) => { found += lookup.byKey(0).length; });
@@ -199,6 +206,8 @@ const inStorageOrder = System.create({ components: { with: [amount] } }, row => 
 const changedInRankOrder = System.create({ components: { with: [amount], changed: [amount] }, order: byRank }, row => {
     accumulated = (accumulated * 31 + row[amount]) % 1000003;
 });
+/** Kernels giving each row its amount scaled, in rank order: `marked` rows, a hundredth, are an archetype of their own. */
+const scaledInRankOrder = System.create({ kernel: true, components: { with: [amount] }, order: byRank }, row => { row[amount] = row[amount] * 0.5 + 1; });
 const bumpMarked = System.create({ kernel: false, components: { with: [amount, marked] } }, row => { row[amount] += 1; });
 
 let pushed = 0;
@@ -280,6 +289,11 @@ const spawnAndDespawn = System.create({}, ({ commands }) => {
     for (let i = 0; i < million / 100; i++) spawned.push(commands.spawn([amount])({ [amount]: i }));
     spawnedLast = spawned;
 });
+/** Despawns a tenth of the entities, one in ten rows, and spawns as many again. */
+const scattered = System.create({ readonly: true, components: { with: [amount], not: [marked, tagged] } }, row => { scatter.push(row.entity); });
+let scatter: Entity[] = [];
+const despawnScattered = System.create({}, ({ commands }) => { for (let i = 0; i < scatter.length; i += 10) commands.despawn(scatter[i]); });
+const respawnScattered = System.create({}, ({ commands }) => { for (let i = 0; i < scatter.length; i += 10) commands.spawn([amount])({ [amount]: i }); });
 /** Writes every entity's amount, which the index holds by but doesn't watch. */
 const writeAmounts = System.create({ kernel: true, components: { with: [amount] } }, row => { row[amount] = row[amount] + 1; });
 /** Reads the index's length and whether it changed, as a count kept by a system would. */
@@ -532,6 +546,28 @@ export const indexBenchmarks: readonly Benchmark[] = [
         },
     },
     {
+        name: "despawn scattered 100K of 1M indexed",
+        operation: "A sync point despawning a tenth of 1M entities, scattered through storage, while an index holds them all: what an index adds to despawning, its refresh aside.",
+        per: "despawns",
+        n: million / 10,
+        typical: [100, 100_000],
+        best: { bytes: 40, basis: "Each despawn reads its entity's 8-byte location, moves its archetype's last row into its own, two 8-byte values, and writes its 4-byte journal entry and 12-byte record." },
+        run: async () => {
+            const world = inline();
+            await world.run(seedAmounts);
+            await world.run(lookUntagged);
+            const best = await after(async () => {
+                await world.run(respawnScattered);
+                scatter = [];
+                await world.run(scattered);
+                await world.run(lookUntagged);
+            }, () => world.run(despawnScattered), 20, 4);
+            check(found > 0, "despawn scattered 100K of 1M indexed: nothing found");
+            await world.dispose();
+            return best;
+        },
+    },
+    {
         name: "index refresh 1M 1%",
         operation: "Refreshing a hash index of 1M entities after a system moved 1% of them to other keys: an index kept current as some entities change their key each frame.",
         per: "keys changed",
@@ -582,6 +618,44 @@ export const indexBenchmarks: readonly Benchmark[] = [
         },
     },
     {
+        name: "index refresh 1K beside spawn 100K",
+        operation: "Refreshing a hash index of 1K entities after a sync point spawned 100K it doesn't hold: a small index while a document loads beside it.",
+        per: "refreshes",
+        n: 1,
+        typical: [1, 100],
+        best: { bytes: 20_000, basis: "Each entity it holds reads its 8-byte key and location, and its 4-byte entry's row." },
+        run: async () => {
+            const world = inline();
+            await world.run(seedKeys, { count: 1000, marked: 0 });
+            await world.run(lookOnce);
+            const best = await after(async () => {
+                await world.run(despawnBeside);
+                await world.run(lookOnce);
+                await world.run(spawnBeside);
+            }, () => world.run(lookOnce));
+            check(found > 0, "index refresh 1K beside spawn 100K: nothing found");
+            await world.dispose();
+            return best;
+        },
+    },
+    ...[false, true].map((shared): Benchmark => ({
+        name: `index rewrite 1M ${shared ? "workers" : "main"}`,
+        operation: `Refreshing a hash index of 1M entities after a system wrote every one's key with the value it had${shared ? ", with a pool" : ", on the world's thread"}: an index whose keys are computed again each frame and rarely change.`,
+        per: "entities",
+        n: million,
+        typical: [10_000, 1_000_000],
+        best: { bytes: 24, basis: "Each entity reads its 8-byte key and location and its 12-byte entry.", ...(shared ? { on: "threads" } : {}) },
+        run: async () => {
+            const world = shared ? pooled() : inline();
+            await world.run(seedKeys, { count: million, marked: 0 });
+            if (shared) await world.run(startPool);
+            await world.run(lookOnce);
+            const best = await after(() => world.run(rewriteAll), () => world.run(lookOnce), 12, 2);
+            await world.dispose();
+            return best;
+        },
+    })),
+    {
         name: "rekey 1M",
         operation: "A frame of 1M particles drifting a quarter unit, a kernel writing each one's cell of 4 units only when it crosses into another, and the index on the cell refreshed for its reader: a computed key kept as a component.",
         per: "rows",
@@ -624,6 +698,21 @@ export const indexBenchmarks: readonly Benchmark[] = [
             const world = inline();
             await world.run(seedRanked);
             const best = await fastest(() => world.run(inRankOrder), 2000, 3);
+            await world.dispose();
+            return best;
+        },
+    },
+    {
+        name: "order kernel 100K",
+        operation: "A kernel writing 100K rows in the order of a sorted index whose ranks are scattered through storage, a hundredth of them an archetype of their own.",
+        per: "rows",
+        n: orderedRows,
+        typical: [100, 100_000],
+        best: { bytes: 28, basis: "Each row reads its 12-byte entry in key order and reads and writes its 8-byte value." },
+        run: async () => {
+            const world = inline();
+            await world.run(seedRanked);
+            const best = await fastest(() => world.run(scaledInRankOrder), 2000, 3);
             await world.dispose();
             return best;
         },

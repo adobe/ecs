@@ -23,8 +23,14 @@ export default defineConfig({ plugins: [Architecture.plugin()] });
 The dev server shows the map at `/architecture/`. It follows the source: a moment after a file of the source folder
 changes, open maps reload, keeping their view, which their address holds. Every build writes the map to
 `architecture/` in its output folder, `dist/architecture/`, beside the app; publish it with the app.
-`Architecture.plugin({ compiler, map })` takes the compiler's options, as `Compiler.plugin` takes them, and
-`map: { path }`, where the dev server shows the map, or `map: false` for none.
+`Architecture.plugin({ compiler, map, crossOriginIsolation })` takes the compiler's options, as `Compiler.plugin`
+takes them; `map: { path }`, where the dev server shows the map, or `map: false` for none; and `crossOriginIsolation:
+true`, for the dev and preview servers to send the two headers that let a page share memory, without which its kernels
+run as JS on one thread. It's off by default, since an isolated page loads images, fonts and scripts of other origins
+only where they allow it. The host you deploy to sends them itself, `Cross-Origin-Opener-Policy: same-origin` and
+`Cross-Origin-Embedder-Policy: require-corp`.
+
+Each system's card shows what it runs as, and its JS, WASM and WGSL.
 
 A node's file links to its line: in VS Code in dev, and on GitHub in a build, at the commit built, by the package.json's
 `repository`, `"adobe/data"`, a git url, or `{ "url": ..., "directory": "packages/my-app" }` for a package inside the
@@ -61,7 +67,10 @@ Run in the app's package folder:
 
 - `ecs-architecture check [--format text|github|json] [--map [--out <folder>] [--web]]` reports each file breaking a
   rule, with its rule's id and how to fix it, and exits 1 if any does. `--format github` writes them as annotations on
-  a pull request's diff. With `--map` it writes the map too, as `map` does, whether or not anything breaks a rule.
+  a pull request's diff. It asks the app's `@adobe/ecs` compiler which systems have no WASM, `system-without-wasm`; where
+  it can't, as for a file that doesn't compile, it says how many files it didn't check and why, on stderr with `--format json`. A system whose WASM only
+  the world can tell of, as one looking up through an index, isn't reported, nor is one whose declaration is, or spreads,
+  anything but object literals held by module constants. With `--map` it writes the map too, as `map` does, whether or not anything breaks a rule.
 - `ecs-architecture agents [--check]` writes the agent rules at the repository's root, or in the folder
   `"agents"` names relative to the package: a block in `AGENTS.md`, and
   for each kind of file, by its path, the rules of this package and of `@adobe/ecs` in `.claude/rules/ecs/` for Claude
@@ -85,8 +94,9 @@ An app's tests can run both, `agents` with `--check`, so CI fails once the sourc
 
 ## Library
 
-`check(files, config?)` takes every `.ts` and `.md` file of the source folder, by its path there, to its text, and
-resolves to the violations the command reports. `architectureOf(files, name, config?)` takes the same files and resolves to
+`check(files, config?, accessOf?, withoutWasmOf?)` takes every `.ts` and `.md` file of the source folder, by its path there, to its text, and
+resolves to the violations the command reports. The command passes the last two, what the build infers each system
+reads and writes, and which it gives no WASM; without `withoutWasmOf`, `system-without-wasm` isn't checked. `architectureOf(files, name, config?)` takes the same files and resolves to
 the app's `ArchitectureDocument`: flat, `{ format: 1, name, links?, root, nodes }`, its `links.source` a url template
 of links to the source, `{file}` and `{line}` standing for a node's, every node by an id such as
 `system:features/todos/model/system.add-todo.ts#addTodo`, each naming its `parent` and the nodes it refers to by id.
@@ -113,8 +123,7 @@ Types are as written, without `readonly`, a system's input's as its `inputType`;
 app's own files, an alias or interface, imported or not, its node's `expanded` gives that type's fields:
 `{ start: number; end: number }`. Its optional `accessOf` and `compiledOf` give what each system uses and what it
 compiles to; `ecs-architecture map` and the Vite plugin pass the build's own, describing each file with systems as
-`@adobe/ecs`'s compiler does, with the components and resources it imports from the app laid out beside it, as the world
-lays them out when it registers its systems. A file the build can't compile shows no compiled forms. It reads no file and writes none. In node they parse
+`@adobe/ecs`'s compiler does. A file the build can't compile shows no compiled forms. It reads no file and writes none. In node they parse
 with the app's Vite; in a browser, built by Vite, with oxc's WebAssembly parser, `@oxc-parser/binding-wasm32-wasip1`,
 which the app installs to run them there. It loads its parser on the first call.
 
@@ -136,6 +145,19 @@ holds the standard's:
 `kinds` sets what a public declaration's file may be named by, after any modifiers of the app's own; `headless` the
 layers that run headless, and `banned` the modules a layer may not import. `agents` is the folder the agent rules go in, for an app in
 a repository copied into another.
+
+## Upgrading to 0.11.0
+
+A system over rows without WASM says how it runs ([standard.md](standard.md#systems-and-plugins)). Run `check`, and for
+each `system-without-wasm`, by the reason it gives:
+
+- change the body so it has WASM, where the reason is one you can remove, such as a string that could be a number, or a
+  spawn that could be in a system of its own;
+- else declare `kernel: false` where the reason says its body isn't a kernel, which runs it as it ran before, or
+  `kernel: true` where it only has no WASM.
+
+Then run `ecs-architecture agents`. A Vite config that sets the cross-origin isolation headers by hand can use
+`Architecture.plugin({ crossOriginIsolation: true })` instead.
 
 ## Upgrading to 0.10.0
 

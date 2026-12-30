@@ -1,6 +1,6 @@
 // © 2026 Adobe. MIT License. See /LICENSE for details.
-import type { Directive, Expression, FunctionDeclaration, MaybeNamedFunctionDeclaration, ModuleDeclaration, Pattern, Program, Statement } from 'estree';
-import { patternNames } from './estree.js';
+import type { Directive, Expression, FunctionDeclaration, MaybeNamedFunctionDeclaration, ModuleDeclaration, Node, Pattern, Program, Statement } from 'estree';
+import { children, patternNames } from './estree.js';
 
 /**
  * A module-scope binding. Only `const` initializers and function declarations can be inlined into kernels, and imports
@@ -28,6 +28,8 @@ export type Module = {
     readonly bindings: ModuleScope;
     readonly exports: ReadonlyMap<string, Export>;
     readonly stars: readonly string[];
+    /** The names whose members the module assigns, deletes or defines anywhere, whose object literals don't tell what they hold. */
+    readonly changed: ReadonlySet<string>;
     /** The source line and column of an offset in the parsed code, both counted from 1. */
     readonly locate: (offset: number) => { readonly line: number; readonly column: number };
 };
@@ -38,7 +40,7 @@ const defaultBinding = "*default*";
 const nameOf = (node: { readonly type: string; readonly name?: string; readonly value?: unknown }): string | undefined =>
     node.type === "Identifier" ? node.name : typeof node.value === "string" ? node.value : undefined;
 
-const declare = (scope: Map<string, ModuleBinding>, statement: Statement | ModuleDeclaration | Directive): void => {
+const declare = (scope: Map<string, ModuleBinding>, statement: Statement | ModuleDeclaration | Directive, assigned: ReadonlySet<string>): void => {
     switch (statement.type) {
         case "ImportDeclaration": {
             const specifier = statement.source.value;
@@ -50,7 +52,7 @@ const declare = (scope: Map<string, ModuleBinding>, statement: Statement | Modul
             return;
         }
         case "ExportNamedDeclaration":
-            if (statement.declaration) declare(scope, statement.declaration);
+            if (statement.declaration) declare(scope, statement.declaration, assigned);
             return;
         case "ExportDefaultDeclaration": {
             const declaration = statement.declaration;
@@ -61,7 +63,9 @@ const declare = (scope: Map<string, ModuleBinding>, statement: Statement | Modul
         }
         case "VariableDeclaration":
             for (const declarator of statement.declarations) {
-                if (statement.kind === "const" && declarator.id.type === "Identifier" && declarator.init) {
+                // A bundle declares a module's constants `var`: one the module gives its value once is as constant.
+                const constant = statement.kind === "const" || (statement.kind === "var" && declarator.id.type === "Identifier" && !assigned.has(declarator.id.name) && !scope.has(declarator.id.name));
+                if (constant && declarator.id.type === "Identifier" && declarator.init) {
                     scope.set(declarator.id.name, { kind: "const", init: declarator.init });
                 } else {
                     for (const name of patternNames(declarator.id)) scope.set(name, { kind: "other" });
@@ -80,9 +84,9 @@ const declare = (scope: Map<string, ModuleBinding>, statement: Statement | Modul
 };
 
 /** Collects the bindings declared at the top level of `program`. */
-export const moduleScope = (program: Program): ModuleScope => {
+export const moduleScope = (program: Program, assigned: ReadonlySet<string> = new Set()): ModuleScope => {
     const scope = new Map<string, ModuleBinding>();
-    for (const statement of program.body) declare(scope, statement);
+    for (const statement of program.body) declare(scope, statement, assigned);
     return scope;
 };
 
@@ -137,5 +141,37 @@ export const locateIn = (code: string): Module["locate"] => {
     };
 };
 
+/** The name a member chain starts at, `A` of `A.b[c].d`, or null for one that starts at none. */
+const rootOf = (node: Node): string | null => node.type === "Identifier" ? node.name : node.type === "MemberExpression" ? rootOf(node.object) : null;
+
+/** The names `node` assigns, and those whose members it changes: `A.b = c`, `A.b++`, `delete A.b`, a pattern's or loop's target, and `Object.assign(A, ...)` and the like. */
+const changedIn = (node: Node, changed: Set<string>, assigned: Set<string>): void => {
+    const target = (at: Node): void => {
+        const name = at.type === "MemberExpression" ? rootOf(at) : null;
+        if (name !== null) changed.add(name);
+        else if (at.type === "Identifier") assigned.add(at.name);
+        else if (at.type !== "MemberExpression") for (const child of children(at)) target(child);
+    };
+    switch (node.type) {
+        case "AssignmentExpression": case "ForOfStatement": case "ForInStatement": target(node.left); break;
+        case "UpdateExpression": target(node.argument); break;
+        case "UnaryExpression": if (node.operator === "delete") target(node.argument); break;
+        case "CallExpression": {
+            const [first] = node.arguments;
+            const name = first !== undefined && node.callee.type === "MemberExpression" && node.callee.object.type === "Identifier" && ["Object", "Reflect"].includes(node.callee.object.name)
+                && node.callee.property.type === "Identifier" && ["assign", "defineProperty", "defineProperties", "set", "deleteProperty"].includes(node.callee.property.name) ? rootOf(first) : null;
+            if (name !== null) changed.add(name);
+            break;
+        }
+        default: break;
+    }
+    for (const child of children(node)) changedIn(child, changed, assigned);
+};
+
 export const createModule = (file: string, program: Program, locate: Module["locate"]): Module =>
-    ({ file, bindings: moduleScope(program), ...exportsOf(program), locate });
+{
+    const changed = new Set<string>();
+    const assigned = new Set<string>();
+    changedIn(program, changed, assigned);
+    return { file, bindings: moduleScope(program, assigned), ...exportsOf(program), changed, locate };
+};

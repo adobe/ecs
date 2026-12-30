@@ -136,7 +136,7 @@ const isMember = (node: Node): node is ESTree.StaticMemberExpression => node.typ
  * Whether an expression is `@adobe/ecs`'s namespace `System`: imported under any name, a namespace's member, or the
  * name unbound.
  */
-const isSystem = (module: Module, expression: Node): boolean => {
+export const isSystem = (module: Module, expression: Node): boolean => {
     const namespace = 'System';
     for (const statement of module.program.body) {
         if (statement.type !== 'ImportDeclaration' || statement.source.value !== '@adobe/ecs') continue;

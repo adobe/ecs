@@ -48,6 +48,12 @@ export const serializeDocument: System<
     };
     const main = resources[mainModel];
     fileAt(own).main = named.get(main) ?? "main";
+    // The document's own file keeps every material, in its order, those its models don't use yet too.
+    const every = lookup.allMaterials();
+    for (let i = 0; i < every.length; i++) {
+        const filling = materialOf(every.at(i).entity);
+        if (filling !== null) fileAt(own).materials.set(filling.name, filling);
+    }
     for (let i = 0; i < all.length; i++) {
         const row = all.at(i);
         const path = fileOf(row.entity);
@@ -91,12 +97,6 @@ export const serializeDocument: System<
         };
         const thumbnail = thumbnails.get(named.get(row.entity) ?? "");
         if (thumbnail !== undefined) file.thumbnails[nameIn(row.entity)] = thumbnail;
-    }
-    // The document's own file keeps every material, those its models don't use yet too.
-    const every = lookup.allMaterials();
-    for (let i = 0; i < every.length; i++) {
-        const filling = materialOf(every.at(i).entity);
-        if (filling !== null) fileAt(own).materials.set(filling.name, filling);
     }
     return [...files].map(([path, file]) => {
         const voxelFile: VoxelFile = {
