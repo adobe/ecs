@@ -12,8 +12,9 @@ import { resolve, type Out } from './out.js';
 import type { Expression, Statement } from './ir.js';
 import { localName, printExpression, printStatements } from './print.js';
 import { printProgram, programDeclarations, type LookupLeaf } from './print-program.js';
-import { toProgram } from './program.js';
+import { toProgram, type Refusal } from './program.js';
 import { serialize } from './serialize.js';
+import { unstored } from './shapes.js';
 import { unconditionalChunks } from './stamps.js';
 import { blockShift, chunkShift, type Program } from '../world/kernel.js';
 import { rootScope } from './scope.js';
@@ -121,6 +122,8 @@ export type KernelExplanation = {
     readonly program: Program | null;
     /** Why it has no program, when it has none for a reason other than its statements. */
     readonly unprogrammed: string | null;
+    /** What its statements hold that WASM and the GPU can't run, where they alone don't show it; `name` is the local's. */
+    readonly refused: { readonly kind: "unguarded" | "untold" } | { readonly kind: "whole"; readonly name: string } | null;
     /** Each column by its identity: `entity`, `field <key> <path>`, or `changed`, `chunks`, `blocks` or `present` and its key. */
     readonly columns: readonly string[];
     readonly upColumns: readonly string[];
@@ -151,6 +154,10 @@ export const compileKernel = (declaration: ObjectExpression, body: Node, module:
     const compileBody = (readInPlace: ReadonlySet<number>) => {
         const lists = createLists(module, link, [declaration, body]);
         const unit = createUnit(signature(declaration, module.bindings, lists), module, lists, expression, statement, link, target, tried, packages, readInPlace);
+        for (const name of unit.signature.lookups.flatMap(lookup => lookup.read)) {
+            const problem = unstored(unit, name);
+            if (problem !== null) return fail(declaration, `a lookup reads ${problem}`);
+        }
         const scope = rootScope(unit, false);
         const prelude: Out = [];
         const rows: Out = [];
@@ -160,7 +167,7 @@ export const compileKernel = (declaration: ObjectExpression, body: Node, module:
         } else {
             statement({ type: "ExpressionStatement", expression: body.body, start: body.body.start, end: body.body.end }, scope, rows);
         }
-        checkComparisons(unit);
+        checkComparisons(scope);
         return { unit, prelude, rows };
     };
     // Which resources the body writes shows only once it's compiled, so a body that writes any is compiled again.
@@ -211,13 +218,13 @@ export const compileKernel = (declaration: ObjectExpression, body: Node, module:
         const declared = unit.signature.lookups[lookup];
         return new Set(declared === undefined ? [] : declared.read.flatMap((name, read) => declared.optionalComponents.includes(name) ? [read] : []));
     };
-    let untold = false;
-    const program = optionalListed ? null : toProgram(statements, target === "gpu" ? local => localName(unit, local) : undefined, accumulators, unit.up, listed, optionalReads, () => { untold = true; });
+    let refused: Refusal | null = null as Refusal | null;
+    const program = optionalListed ? null : toProgram(statements, target === "gpu" ? local => localName(unit, local) : undefined, accumulators, unit.up, listed, optionalReads, refusal => { refused ??= refusal; });
     if (target === "gpu") {
         if (lookups.length > 0) fail(declaration, "a GPU kernel can't use lookups yet");
         if (filtered) fail(declaration, "a GPU kernel can't use change filters yet");
         if (reduced.length > 0) fail(declaration, "a GPU kernel can't use reductions yet");
-        if (program === null && untold) fail(body, "a GPU kernel can't tell whether this body's values are missing where it tests that: test or give a fallback, with ??, where each is read, rather than after a local or a branch kept it");
+        if (program === null && refused?.kind === "untold") fail(body, "a GPU kernel can't tell whether this body's values are missing where it tests that: test or give a fallback, with ??, where each is read, rather than after a local or a branch kept it");
         if (program === null) fail(body, "a GPU kernel can't issue commands or use values that aren't numbers or booleans");
         else if (loops(program.body)) fail(body, "a GPU kernel can't use lookups yet");
     }
@@ -273,6 +280,7 @@ export const compileKernel = (declaration: ObjectExpression, body: Node, module:
         statements,
         program: program === null ? null : target === "gpu" ? program : toProgram(statements, local => localName(unit, local), accumulators, unit.up, listed, optionalReads),
         unprogrammed: optionalListed ? "WASM doesn't read optional components of rows run as a list, in `up`'s or an index's order, yet" : null,
+        refused: refused === null ? null : refused.kind === "whole" ? { kind: "whole", name: unit.names.get(refused.local) ?? "a value" } : refused,
         columns: [...unit.columnIndex.keys()],
         upColumns: [...unit.upColumnIndex.keys()],
         signature: unit.signature,

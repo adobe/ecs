@@ -1,11 +1,12 @@
 // © 2026 Adobe. MIT License. See /LICENSE for details.
 import { isNamespaceMember } from './key.js';
 import type { SimpleCallExpression, Expression as SourceExpression, Node, SpreadElement, Statement as SourceStatement } from 'estree';
-import { choose, mayLack, presentTest } from './fallback.js';
+import { choose, dataFor, mayLack, presentTest, toData, truth } from './fallback.js';
 import { bind } from './bind.js';
 import { observe, set } from './booleans.js';
 import { access } from './access.js';
-import { dataValue, leavesOf, mapLeaves, materialize, toData } from './data.js';
+import { dataValue, leavesOf, mapLeaves, materialize, type Data } from './data.js';
+import { shapeOfKey, unstored } from './shapes.js';
 import { patternNames } from './estree.js';
 import { fail, within } from './failure.js';
 import { local, references, type Expression, type Statement } from './ir.js';
@@ -32,11 +33,16 @@ const scalarArgument = (node: SourceExpression | SpreadElement, scope: Scope, ou
  */
 export const commandValue = (name: string, node: Node, scope: Scope, out: Out): Expression => {
     const value = scope.unit.expression(node, scope, out);
-    const data = toData(value, node, scope);
-    if (data.kind !== "leaf") scope.unit.structuredValues.add(name);
+    // A plain value is given whole, as it is.
+    const data: Data = value.kind === "dynamic" ? { kind: "leaf", expression: value.expression } : dataFor(value, shapeOfKey(scope.unit, name), node, scope);
+    if (data.kind !== "leaf") {
+        const problem = unstored(scope.unit, name);
+        if (problem !== null) return fail(node, `it gives a tuple or struct to ${problem}`);
+        scope.unit.structuredValues.add(name);
+    }
     const made = materialize(data);
     // A struct that may be missing is `undefined` then, not a struct of missing fields.
-    const present = data.kind !== "leaf" && mayLack(value) ? presentTest(value, "undefined", scope) : null;
+    const present = data.kind !== "leaf" && mayLack(value, scope) ? presentTest(value, "undefined", scope) : null;
     return temporary(scope, out, "value", observe(scope.unit, present === null ? made : { kind: "conditional", test: present, consequent: made, alternate: undefinedValue }));
 };
 
@@ -223,7 +229,7 @@ export const helperBlock = (name: string, segments: readonly Segment[], node: No
             return unit.expression(statement.argument, scope, out);
         }
         if (statement.type === "IfStatement" && containsReturn(statement)) {
-            const test = scalar(unit.expression(statement.test, scope, out), statement.test, scope);
+            const test = truth(unit.expression(statement.test, scope, out), statement.test, scope);
             const rest = (fork: Scope): Segment[] => [{ statements: statements.slice(index + 1), scope: fork }, ...after.map(next => ({ ...next, scope: forkScope(next.scope) }))];
             const branch = (taken: SourceStatement | null | undefined, branchOut: Out): Value => {
                 const fork = forkScope(scope);
@@ -326,7 +332,7 @@ const accumulator = (scope: Scope, reduced: number, path: readonly (number | str
 const contribute = (reduced: number, node: SimpleCallExpression, scope: Scope, out: Out): Value => {
     const { resource, operator } = scope.unit.signature.reduced[reduced] ?? fail(node, "unknown reduction");
     if (node.arguments.length !== 1) return fail(node, `${resource} takes the one value it reduces`);
-    const value = toData(scope.unit.expression(argument(node.arguments[0]), scope, out), node, scope);
+    const value = dataFor(scope.unit.expression(argument(node.arguments[0]), scope, out), shapeOfKey(scope.unit, resource), node, scope);
     scope.unit.reducedShapes.add(`{ component: ${resource}, leaves: ${JSON.stringify(leavesOf(value).map(leaf => leaf.path))} }`);
     for (const { path, expression } of leavesOf(value)) {
         const target = accumulator(scope, reduced, path);

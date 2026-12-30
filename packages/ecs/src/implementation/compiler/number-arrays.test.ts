@@ -1,11 +1,15 @@
 // © 2026 Adobe. MIT License. See /LICENSE for details.
 /// <reference types="node" />
+import type { Schema } from '../../interface/schema/schema.js';
 import { describe, expect, test } from 'vitest';
 import { parseAst } from 'vite';
 import { transformKernels } from './transform.js';
 import { createLinker } from './link.js';
 import { nodeCopies, ownCopy } from './paths.js';
 import { estreeOf } from './estree.js';
+
+const numbers: Schema = { type: "array", items: { type: "number", precision: 1 } };
+const structs: Schema = { type: "array", items: { type: "object", properties: { position: { type: "array", items: { type: "number", precision: 1 }, minItems: 3, maxItems: 3 }, mass: { type: "number", precision: 1 }, resting: { type: "boolean" } }, required: ["position", "mass", "resting"] } };
 
 const parse = (code: string) => estreeOf(parseAst(code));
 
@@ -22,7 +26,7 @@ const transform = async (source: string): Promise<string> => {
     const result = await transformKernels(`${header}${source}`, "/test.js", parse, async specifier => specifier === "ecs" ? ownCopy : null,
         index => JSON.stringify(`kernel:${index}`), createLinker({
             packages: nodeCopies,
-            arrays: file => new Map(file === "/test.js" ? [["weights", "numbers"], ["spectrum", "numbers"], ["bodies", "structs"]] as const : []),
+            schemas: file => ({ schemas: new Map<string, Schema>(file === "/test.js" ? [["weights", numbers], ["spectrum", numbers], ["bodies", structs]] : []), files: [] }),
             resolve: async specifier => specifier === "ecs" ? ownCopy.index : { error: `${specifier} can't be resolved` },
             load: async () => ({ code: "" }),
         }, parse));

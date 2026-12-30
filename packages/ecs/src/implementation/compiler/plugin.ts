@@ -9,7 +9,7 @@ import { describeFailure } from './failure.js';
 import { identify as identifyModule, moduleIdOf, moduleLabelOf, type PackageOf } from './identify.js';
 import { buildId, kernelHash, parseKernelId, serveUrl } from './kernel-id.js';
 import { createLinker, type LinkHost, type Linker } from './link.js';
-import { declaredArrayKinds, reductionsIn, registeredArraysIn, type ArrayKind, registeredReductionsIn, registeredSharedIn, sharedIn, type AugmentationHost } from './augmentations.js';
+import { declaredSchemas, reductionsIn, registeredSchemasIn, type FileSchemas, registeredReductionsIn, registeredSharedIn, sharedIn, type AugmentationHost } from './augmentations.js';
 import type { InputHost } from './input-schemas.js';
 import { inputPass, mayHaveInput } from './passes.js';
 import { copyForImporter, namespaceCopyOf, nodeCopies, packagePathOf, typesFileOf } from './paths.js';
@@ -104,7 +104,7 @@ const sharedOfFile = (file: string): ReadonlySet<string> => {
     return registeredSharedIn(parseTypes(code, { lang }, file));
 };
 
-const noArrays: ReadonlyMap<string, ArrayKind> = new Map();
+const noSchemas: FileSchemas = { schemas: new Map(), files: [] };
 
 /** The package's own files' syntax as last parsed, which every module reading the package's types shares. */
 const parsed = new Map<string, { readonly code: string; readonly program: TypedProgram }>();
@@ -135,29 +135,29 @@ const typeHostOf = (resolved: (specifier: string, importer: string) => Promise<R
 });
 
 /**
- * The components and resources a file declares arrays of structs or numbers, by kind: from the schemas a TypeScript
- * file's types convert to, and from the registrations a JavaScript file's build gave them, as a library's `dist` ships them.
+ * The schemas of the components and resources a file declares: those a TypeScript file's types convert to, and those in
+ * the registrations a JavaScript file's build gave them, as a library's `dist` ships them.
  */
-const arraysOfFile = async (file: string, host: InputHost & AugmentationHost): Promise<ReadonlyMap<string, ArrayKind>> => {
+const schemasOfFile = async (file: string, host: InputHost & AugmentationHost): Promise<FileSchemas> => {
     const extension = file.slice(file.lastIndexOf(".") + 1);
     const lang = loaders[extension] ?? (extension === "js" || extension === "mjs" ? "js" : undefined);
-    if (parseTypes === null || lang === undefined) return noArrays;
+    if (parseTypes === null || lang === undefined) return noSchemas;
     let code: string;
     try {
         code = await readFile(file, "utf8");
     }
     catch {
-        return noArrays;
+        return noSchemas;
     }
-    if (lang === "ts" || lang === "tsx") return code.includes("declare module") ? declaredArrayKinds(moduleOf(file, code, host.parse(code, file)), host) : noArrays;
-    return code.includes("array") ? registeredArraysIn(parseTypes(code, { lang }, file)) : noArrays;
+    if (lang === "ts" || lang === "tsx") return code.includes("declare module") ? declaredSchemas(moduleOf(file, code, host.parse(code, file)), host) : noSchemas;
+    return code.includes("Symbol(") && code.includes("type") ? { schemas: registeredSchemasIn(parseTypes(code, { lang }, file)), files: [] } : noSchemas;
 };
 
 /** Resolves imports through the build, from whichever transform runs. */
 const buildHost = (resolver: () => Rollup.PluginContext): LinkHost => ({
     reductions: reductionsOf,
     shared: sharedOfFile,
-    arrays: file => arraysOfFile(file, typeHostOf(async (specifier, importer) => await resolver().resolve(specifier, importer, { skipSelf: true }))),
+    schemas: file => schemasOfFile(file, typeHostOf(async (specifier, importer) => await resolver().resolve(specifier, importer, { skipSelf: true }))),
     resolve: async (specifier, importer) => {
         const resolved = await resolver().resolve(specifier, importer, { skipSelf: true });
         if (resolved === null) return { error: `${specifier} can't be resolved from ${importer}` };

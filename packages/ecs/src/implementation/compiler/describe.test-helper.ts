@@ -14,6 +14,7 @@ export const flag = Symbol("describeTest/flag");
 export const target = Symbol("describeTest/target");
 export const aim = Symbol("describeTest/aim");
 export const delta = Symbol("describeTest/delta");
+export const center = Symbol("describeTest/center");
 export const total = Symbol("describeTest/total");
 
 declare module "@adobe/ecs" {
@@ -32,6 +33,7 @@ declare module "@adobe/ecs" {
     export interface Resources {
         [delta]: { type: F32; default: 0.5 };
         [total]: { type: number; reduce: "+" };
+        [center]: { type: Vec3; default: [1, 2, 3] };
     }
 }
 
@@ -90,6 +92,21 @@ export const inputs = System.create({ components: { with: [score] } }, (row, _co
 
 export const hypotenuse = System.create({ components: { with: [score] } }, row => {
     row[score] = Math.hypot(row[score], 1, 2);
+});
+
+const less = (low: Vec3, x: F32): F32 => x - low[0];
+export const passed = System.create({ components: { with: [score] } }, (row, { resources }) => {
+    row[score] = less(resources[center], row[score]);
+});
+
+export const passedInput = System.create({ components: { with: [score] } }, (row, _context, input: { readonly low: Vec3 }) => {
+    row[score] = less(input.low, row[score]);
+});
+
+export const unguarded = System.create({ components: { with: [target, aim] }, lookup: { other: { with: [score] } } }, (row, { lookup }) => {
+    const found = lookup.other(row[target]);
+    // @ts-expect-error a target may be gone
+    row[aim] = found[score];
 });
 
 export const nested = (): unknown => System.create({ components: { with: [score] } }, row => {

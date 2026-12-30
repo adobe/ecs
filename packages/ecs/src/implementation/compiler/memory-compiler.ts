@@ -1,5 +1,5 @@
 // © 2026 Adobe. MIT License. See /LICENSE for details.
-import { declaredArrayKinds, reductionsIn, type ArrayKind, registeredArraysIn, registeredReductionsIn, registeredSharedIn, sharedIn, type AugmentationHost } from './augmentations.js';
+import { declaredSchemas, reductionsIn, type FileSchemas, registeredSchemasIn, registeredReductionsIn, registeredSharedIn, sharedIn, type AugmentationHost } from './augmentations.js';
 import { moduleOf } from './type-schemas.js';
 import { estreeOf } from './estree.js';
 import { describeSystems, type DescribedSystem } from './describe.js';
@@ -197,21 +197,21 @@ export const createMemoryCompiler = (host: MemoryHost): MemoryCompiler => {
         return registeredSharedIn(parse(code, { lang }, file));
     };
 
-    const noArrays: ReadonlyMap<string, ArrayKind> = new Map();
-    /** The components and resources a file declares arrays of structs or numbers, as the plugin reads them (`arraysOfFile` in `plugin.ts`). */
-    const arrays = async (file: string): Promise<ReadonlyMap<string, ArrayKind>> => {
+    const noSchemas: FileSchemas = { schemas: new Map(), files: [] };
+    /** The schemas of the components and resources a file declares, as the plugin reads them (`schemasOfFile` in `plugin.ts`). */
+    const schemas = async (file: string): Promise<FileSchemas> => {
         const lang = languageOf(file);
         const code = files.get(file);
-        if (lang === null || code === undefined) return noArrays;
-        if (lang !== "js") return declaredArrayKinds(moduleOf(file, code, typeHost.parse(code, file)), typeHost);
-        return code.includes("array") ? registeredArraysIn(parse(code, { lang }, file)) : noArrays;
+        if (lang === null || code === undefined) return noSchemas;
+        if (lang !== "js") return declaredSchemas(moduleOf(file, code, typeHost.parse(code, file)), typeHost);
+        return code.includes("Symbol(") && code.includes("type") ? { schemas: registeredSchemasIn(parse(code, { lang }, file)), files: [] } : noSchemas;
     };
 
     const linker = createLinker({
         packages,
         reductions,
         shared,
-        arrays,
+        schemas,
         load,
         resolve: async (specifier, importer) => resolveFile(specifier, importer) ?? { error: `${specifier} can't be resolved from ${importer}` },
     }, input => estreeOf(parse(input, { lang: "js" })));

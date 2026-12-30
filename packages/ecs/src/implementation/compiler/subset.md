@@ -48,8 +48,8 @@ call        = Math-function | helper | lookup | command | reducer
   **Arrays of structs**, a row's or a resource's, `readonly Vec3[]` and the like, are read and written by member,
   `a[i].x`, `a[i].position[2]`, by literal names and indexes, and written whole, `a[i] = { ... }`,
   `a[i].position = Vec3.add(a[i].position, d)`, leaf by leaf. An element or member held whole, `const p = a[i]` or a
-  helper's parameter, is a local per leaf the body reads, loaded where it's held; copied whole without naming its
-  members, `a[i] = a[j]`, it fails at registration. An array is replaced whole only by a map of itself,
+  helper's parameter, is a local per leaf the body reads, loaded where it's held; it's copied whole leaf by leaf,
+  `a[i] = a[j]`, `row[b] = a[i]`. An array is replaced whole only by a map of itself,
   `row[k] = row[k].map((element, index) => ...)`, keeping its length: a loop storing each element in place, which fails
   where the callback reads another element of the array.
   An index the compiler can't prove one of its elements is checked: a read past the end is `undefined`, which WASM and
@@ -60,10 +60,16 @@ call        = Math-function | helper | lookup | command | reducer
   lookup's `read` must be read or written as listed, every resource in `resources.read` read, and every one in
   `reduce` contributed to; a component only required belongs in `has`.
 - **Indexes** are literals, field names, or constants and locals whose value is a number or string literal. Tuples and
-  structs are indexed only statically; resources and the input may be indexed at runtime.
-- **Shapes are known at build time.** A local holding a component value takes its shape from the leaves the body uses
-  or assigns. A tuple or struct component value written or contributed whole with none of its leaves used, as in `row[a] = row[b]`,
-  fails at registration: destructure it or index its fields.
+  structs are indexed only statically, but for a local's or component's tuple of at most 16 numbers; resources and the
+  input may be indexed at runtime.
+- **Shapes are known at build time.** A component's, resource's or array element's value has the leaves of its declared
+  type, which the build reads from the module declaring it, or from what a package's build registered. So one is used
+  whole as any value is: `row[a] = row[b]`, `row[a] = up[a]`, a member in a struct literal, a command's value, a
+  reduction's, or a helper's argument. What it's given to takes the leaves of its own type, so other fields are left
+  out, as in JavaScript. As a test, `if (row[local])`, a tuple or struct is true wherever it's there. Where the build
+  can't read a component's type, as of a key from a package external to it, its value used whole is taken as a number,
+  and registering the kernel rejects a tuple or struct: destructure it. The input's fields are given on whole only to a
+  component, a command or the JS kernel's helpers.
 - **`a ?? b`** gives `a`, or `b` where `a` is `null` or `undefined`, evaluating `b` only there. Tuples and structs are
   chosen leaf by leaf: `row[local] ?? none` for an optional component, `lookup.name(entity)?.[component] ?? none`,
   `up?.[component] ?? none` and `values[i] ?? none` for an array's element, with `none` a constant or another such

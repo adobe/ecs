@@ -7,7 +7,7 @@ import { children } from './estree.js';
 import { fail, failureOf } from './failure.js';
 import { arrayIdentity, local, not, number, type ArraySource, type Expression as IrExpression } from './ir.js';
 import type { Out } from './out.js';
-import { scalar } from './scalar.js';
+import { truth } from './fallback.js';
 import { childScope, findLocal, proven, type Fact, type Scope } from './scope.js';
 import { snapshotLeaf } from './snapshot.js';
 import { fresh, label } from './unit.js';
@@ -27,7 +27,7 @@ const expressionStatement = (node: Expression, scope: Scope, out: Out): void => 
 
 /** Exits the loop's block when `node` is false. */
 const test = (node: Expression, exit: number, scope: Scope, out: Out): void => {
-    out.push({ kind: "branchIf", label: exit, test: not(scalar(scope.unit.expression(node, scope, out), node, scope)) });
+    out.push({ kind: "branchIf", label: exit, test: not(truth(scope.unit.expression(node, scope, out), node, scope)) });
 };
 
 /** Whether `node` assigns or declares `name` anywhere inside it. */
@@ -264,7 +264,7 @@ export const statement = (node: Node, scope: Scope, out: Out): void => {
             return;
         }
         case "IfStatement": {
-            const condition = scalar(scope.unit.expression(node.test, scope, out), node.test, scope);
+            const condition = truth(scope.unit.expression(node.test, scope, out), node.test, scope);
             const consequent: Out = [];
             const alternate: Out = [];
             const proving = childScope(scope);

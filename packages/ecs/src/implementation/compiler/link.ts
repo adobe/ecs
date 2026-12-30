@@ -1,5 +1,6 @@
 // © 2026 Adobe. MIT License. See /LICENSE for details.
-import type { ArrayKind } from './augmentations.js';
+import { arrayKindOf, type ArrayKind, type FileSchemas } from './augmentations.js';
+import type { Schema } from '../../interface/schema/schema.js';
 import type { Program } from 'estree';
 import { createModule, locateIn, type Module, type ModuleBinding } from './module-scope.js';
 import type { PackageCopies } from './package-copies.js';
@@ -20,8 +21,8 @@ export type LinkHost = {
     readonly reductions?: (file: string) => ReadonlyMap<string, string>;
     /** The components a file declares `shared`, by their keys' bindings. */
     readonly shared?: (file: string) => ReadonlySet<string>;
-    /** The components and resources a file declares arrays of structs or numbers, by their keys' bindings, with their kinds. */
-    readonly arrays?: (file: string) => ReadonlyMap<string, ArrayKind> | Promise<ReadonlyMap<string, ArrayKind>>;
+    /** The schemas of the components and resources a file declares, by their keys' bindings. */
+    readonly schemas?: (file: string) => FileSchemas | Promise<FileSchemas>;
     /** The copies of the package the files are in. */
     readonly packages: PackageCopies;
 };
@@ -39,11 +40,18 @@ export type Link = {
     readonly sharedOf?: (file: string, binding: string) => boolean;
     /**
      * The kind of array the component or resource `binding` of `file` is, which bodies are given views of, once
-     * `loadArrays` read the file; undefined for any other.
+     * `loadSchemas` read the file; undefined for any other.
      */
     readonly arrayOf?: (file: string, binding: string) => ArrayKind | undefined;
-    /** Reads which components and resources a file declares arrays, for `arrayOf`. */
-    readonly loadArrays?: (file: string) => Promise<void>;
+    /** Reads the schemas a file declares, for `arrayOf`, and returns the files it read them from. */
+    readonly loadSchemas?: (file: string) => Promise<readonly string[]>;
+    /**
+     * The schema of the component or resource `binding` of `file`, undefined for one the build can't read; and no
+     * function where the linker reads no types at all.
+     */
+    readonly schemaOf?: (file: string, binding: string) => Schema | undefined;
+    /** The files the schemas a file declares were read from, once they're loaded. */
+    readonly schemaFilesOf?: (file: string) => readonly string[];
     /** The copies of the package the modules are in. */
     readonly packages: PackageCopies;
 };
@@ -133,7 +141,15 @@ export const createLinker = (host: LinkHost, parse: (code: string) => Program): 
     };
     const reductions = new Map<string, ReadonlyMap<string, string>>();
     const shared = new Map<string, ReadonlySet<string>>();
-    const arrays = new Map<string, ReadonlyMap<string, ArrayKind>>();
+    const declaredTypes = new Map<string, FileSchemas>();
+    const loadSchemas = async (file: string): Promise<readonly string[]> => {
+        const known = declaredTypes.get(file);
+        if (known !== undefined || host.schemas === undefined) return known?.files ?? [];
+        const version = versions.get(file) ?? 0;
+        const read = await host.schemas(file);
+        if (version === (versions.get(file) ?? 0)) declaredTypes.set(file, read);
+        return read.files;
+    };
     return {
         module: file => modules.get(file) ?? pending(startLoad(file)),
         reductionOf: (file, binding) => {
@@ -146,10 +162,14 @@ export const createLinker = (host: LinkHost, parse: (code: string) => Program): 
             if (declared === undefined && host.shared !== undefined) shared.set(file, declared = host.shared(file));
             return declared?.has(binding) === true;
         },
-        arrayOf: (file, binding) => arrays.get(file)?.get(binding),
-        loadArrays: async file => {
-            if (arrays.has(file) || host.arrays === undefined) return;
-            arrays.set(file, await host.arrays(file));
+        arrayOf: (file, binding) => {
+            const schema = declaredTypes.get(file)?.schemas.get(binding);
+            return schema === undefined ? undefined : arrayKindOf(schema);
+        },
+        loadSchemas,
+        schemaFilesOf: file => declaredTypes.get(file)?.files ?? [],
+        ...host.schemas === undefined ? {} : {
+            schemaOf: (file: string, binding: string) => (declaredTypes.get(file) ?? pending(loadSchemas(file).then(() => undefined))).schemas.get(binding),
         },
         resolve: (specifier, importer) => resolutions.get(`${importer}\0${specifier}`) ?? pending(prefetch(specifier, importer)),
         packages: host.packages,
@@ -158,7 +178,9 @@ export const createLinker = (host: LinkHost, parse: (code: string) => Program): 
             modules.delete(file);
             reductions.delete(file);
             shared.delete(file);
-            arrays.delete(file);
+            declaredTypes.delete(file);
+            // A type changes with any file it was read from.
+            for (const [declaring, { files }] of [...declaredTypes]) if (files.includes(file)) declaredTypes.delete(declaring);
             loading.delete(file);
             versions.set(file, (versions.get(file) ?? 0) + 1);
             if (all) {

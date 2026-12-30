@@ -5,12 +5,13 @@ import { access } from './access.js';
 import { mergeBranches } from './branches.js';
 import { presence } from './columns.js';
 import { hasElement } from './elements.js';
-import { mapLeaves, sameShape, toData } from './data.js';
+import { leavesOf, mapLeaves, sameShape, snapshotData, type Data } from './data.js';
 import { fail } from './failure.js';
 import { local, type Expression, type Missing, type Statement } from './ir.js';
 import { neverMissing } from './missing.js';
 import type { Out } from './out.js';
 import { scalar } from './scalar.js';
+import { isWhole, pathsOf, shapeAt, shapeOf, unknown, type Shape } from './shapes.js';
 import type { Scope } from './scope.js';
 import { createSnapshot, mayLackWhole, snapshotDeclaration, snapshotLeaf, snapshotPresence, type Snapshot, type Source } from './snapshot.js';
 import { scalarValue, type Value } from './value.js';
@@ -23,6 +24,17 @@ const nowhere: Node = { type: "EmptyStatement", start: 0, end: 0 };
 const surelyThere = (expression: Expression, missing: Missing, scope: Scope): boolean =>
     neverMissing(expression, missing, { valuesOf: () => undefined, optional: column => scope.unit.optionalColumns.has(column), leaves: false });
 
+/** Whether a plain value is a resource's or a shared component's, which a call reads. */
+export const isConstant = (value: Value): boolean => value.kind === "dynamic" && (value.expression.kind === "resource" || value.expression.kind === "shared");
+
+/** Whether a plain value is a component a lookup requires, read without `?.` of what it found, which throws where that's nothing. */
+const isFound = ({ expression }: Extract<Value, { readonly kind: "dynamic" }>, scope: Scope): boolean => {
+    if (expression.kind !== "element" || expression.optional || expression.object.kind !== "local" || expression.index.kind !== "number") return false;
+    const lookup = scope.unit.signature.lookups[scope.unit.found.get(expression.object.local) ?? -1];
+    const name = lookup?.read[expression.index.value];
+    return lookup !== undefined && name !== undefined && !lookup.optionalComponents.includes(name);
+};
+
 /** Whether a value isn't missing, or null for one that never is. */
 export const presentTest = (value: Value, missing: Missing, scope: Scope): Expression | null => {
     const { unit } = scope;
@@ -33,7 +45,8 @@ export const presentTest = (value: Value, missing: Missing, scope: Scope): Expre
         case "snapshot": return snapshotPresence(unit, value.snapshot, value.path, missing);
         case "rowRead": return { kind: "rowFound", row: value.row, lookup: value.lookup };
         case "arrayItem": return value.checked ? hasElement(value.array, value.element) : null;
-        case "dynamic": return { kind: "defined", value: value.expression, missing };
+        // A resource, a shared value or what a found entity must hold, of a type the build reads as numbers, is always there.
+        case "dynamic": return (isConstant(value) || isFound(value, scope)) && shapeOf(unit, value).kind !== "unknown" ? null : { kind: "defined", value: value.expression, missing };
         case "scalar":
             if (value.expression.kind === "nullish") return value.expression.value === "null" && missing === "undefined" ? null : { kind: "boolean", value: false };
             return surelyThere(value.expression, missing, scope) ? null : { kind: "defined", value: value.expression, missing };
@@ -59,7 +72,10 @@ const valueAt = (value: Value, path: Path, node: Node, scope: Scope): Value => {
         case "scalar":
             if (value.expression.kind === "nullish") return scalarValue(undefinedExpression);
             return fail(node, `a kernel can't tell what [${path.join(", ")}] of this value is; choose between its fields rather than the values whole`);
-        default: return valueAt(access(value, { kind: "static", name }, node, scope, false), rest, node, scope);
+        default:
+            // What its type doesn't have there, another it's chosen with may.
+            if (isOpen(value) && shapeAt(shapeOf(scope.unit, value), [name]) === null) return scalarValue(undefinedExpression);
+            return valueAt(access(value, { kind: "static", name }, node, scope, false), rest, node, scope);
     }
 };
 
@@ -74,7 +90,11 @@ const leafAt = (value: Value, path: Path, node: Node, scope: Scope): Expression 
 
 /** A value as what a snapshot is given. */
 export const sourceOf = (value: Value, node: Node, scope: Scope): Source => ({
-    read: path => leafAt(value, path, node, scope),
+    read: path => {
+        if (path.length === 0 && isWhole(shapeOf(scope.unit, value))) return fail(node, "this gives a tuple or struct to a local the body reads as a number or boolean elsewhere: test it against undefined there, or use its fields");
+        return leafAt(value, path, node, scope);
+    },
+    shape: path => shapeAt(shapeOf(scope.unit, value), path) ?? unknown,
     present: (path, missing) => {
         const present = presentTest(valueAt(value, path, node, scope), missing, scope);
         // Reading into what a lookup didn't find would throw.
@@ -102,11 +122,12 @@ export const shapeAs = (snapshot: Snapshot, value: Value, scope: Scope, prefix: 
 };
 
 /** Whether a value holds a tuple or struct that may be missing, which its leaves alone don't tell. */
-export const mayLack = (value: Value): boolean => {
+export const mayLack = (value: Value, scope: Scope): boolean => {
     switch (value.kind) {
-        case "tuple": return value.items.some(mayLack);
-        case "struct": return value.fields.some(([, field]) => mayLack(field));
+        case "tuple": return value.items.some(item => mayLack(item, scope));
+        case "struct": return value.fields.some(([, field]) => mayLack(field, scope));
         case "snapshot": return mayLackWhole(value.snapshot, value.path);
+        case "component": case "dynamic": case "rowRead": case "arrayItem": return isWhole(shapeOf(scope.unit, value)) && presentTest(value, "undefined", scope) !== null;
         default: return false;
     }
 };
@@ -123,12 +144,21 @@ export const requireWhole = (snapshot: Snapshot, node: Node): void => {
     if (snapshot.whole && mayLackWhole(snapshot, [])) fail(node, "this may give undefined to a value the body chooses whole elsewhere; give it a fallback with ??");
 };
 
-/** Whether a value is a tuple or struct, by its shape or the leaves the body has read of it so far. */
-export const isStruct = (value: Value): boolean => value.kind === "tuple" || value.kind === "struct" || (value.kind === "snapshot" && leavesUnder(value.snapshot, value.path).some(path => path.length > 0));
+/** Whether a value is a tuple or struct, by its type or the leaves the body has read of it so far. */
+export const isStruct = (value: Value, scope: Scope): boolean => isWhole(shapeOf(scope.unit, value)) || (value.kind === "snapshot" && leavesUnder(value.snapshot, value.path).some(path => path.length > 0));
 const isMissing = (value: Value): boolean => value.kind === "scalar" && value.expression.kind === "nullish";
 
+/** Whether a value is `up?.[key]`, which only what keeps whether it's missing takes. */
+const isGuarded = (value: Value): boolean => value.kind === "component" && value.optional === true;
+
 /** Whether choosing between two values must keep whether the result is missing, or its shape is known only later. */
-const needsChoice = (a: Value, b: Value): boolean => mayLack(a) || mayLack(b) || (isStruct(a) && !isStruct(b) && (isOpen(b) || isMissing(b))) || (isStruct(b) && !isStruct(a) && (isOpen(a) || isMissing(a)));
+const needsChoice = (a: Value, b: Value, scope: Scope): boolean => {
+    if (mayLack(a, scope) || mayLack(b, scope) || isGuarded(a) || isGuarded(b)) return true;
+    const [left, right] = [isStruct(a, scope), isStruct(b, scope)];
+    if (left !== right) return left ? isOpen(b) || isMissing(b) : isOpen(a) || isMissing(a);
+    // A component's leaves are read as the body reads them, rather than all of them for one.
+    return left && [a, b].some(value => isOpen(value) && value.kind !== "snapshot");
+};
 
 /**
  * `test ? a : b`, each leaf the body reads of it a local, and whether it's missing another, set here. `kept` is what
@@ -137,6 +167,7 @@ const needsChoice = (a: Value, b: Value): boolean => mayLack(a) || mayLack(b) ||
 const choice = (test: Expression, a: Value, aOut: Out, b: Value, bOut: Out, kept: Missing | null, node: Node, scope: Scope, out: Out): Value => {
     const [left, right] = [sourceOf(a, node, scope), sourceOf(b, node, scope)];
     const snapshot = createSnapshot("const", "either", {
+        shape: path => [left.shape(path), right.shape(path)].find(shape => shape.kind !== "unknown") ?? unknown,
         read: path => ({ kind: "conditional", test, consequent: left.read(path), alternate: right.read(path) }),
         present: (path, missing) => {
             const [consequent, alternate] = [path.length === 0 && (kept === "nullish" || kept === missing) ? null : left.present(path, missing), right.present(path, missing)];
@@ -164,10 +195,10 @@ const choice = (test: Expression, a: Value, aOut: Out, b: Value, bOut: Out, kept
 
 /** `test ? a : b` over values of one shape, or where either may be missing, of the shape the body reads of them. */
 export const choose = (node: Node, test: Expression, a: Value, aOut: Out, aNode: Node, b: Value, bOut: Out, bNode: Node, scope: Scope, out: Out): Value => {
-    if (needsChoice(a, b)) return choice(test, a, aOut, b, bOut, null, node, scope, out);
+    if (needsChoice(a, b, scope)) return choice(test, a, aOut, b, bOut, null, node, scope, out);
     const [consequent, alternate] = [toData(a, aNode, scope), toData(b, bNode, scope)];
     // Those whose uses have shown different leaves so far take the leaves of both.
-    if (isStruct(a) && isStruct(b) && (isOpen(a) || isOpen(b)) && !sameShape(consequent, alternate)) return choice(test, a, aOut, b, bOut, null, node, scope, out);
+    if (isStruct(a, scope) && isStruct(b, scope) && (isOpen(a) || isOpen(b)) && !sameShape(consequent, alternate)) return choice(test, a, aOut, b, bOut, null, node, scope, out);
     mergeWhole(a);
     mergeWhole(b);
     return mergeBranches(node, test, consequent, aOut, alternate, bOut, scope, out);
@@ -186,7 +217,7 @@ export const orElse = (node: Node, value: Value, missing: Missing, fallback: (ou
     const otherOut: Out = [];
     const other = fallback(otherOut);
     const found = there(value);
-    if (isOpen(found) && (isOpen(other) || mayLack(other) || isMissing(other))) return choice(test, found, [], other, otherOut, missing, node, scope, out);
+    if (isGuarded(other) || isOpen(found) && (isOpen(other) || mayLack(other, scope) || isMissing(other))) return choice(test, found, [], other, otherOut, missing, node, scope, out);
     mergeWhole(other);
     const data = toData(other, node, scope);
     if (data.kind !== "leaf" && !isOpen(found)) return fail(node, "a value and what it falls back to must have the same shape");
@@ -195,3 +226,49 @@ export const orElse = (node: Node, value: Value, missing: Missing, fallback: (ou
     }
     return mergeBranches(node, test, mapLeaves(data, (_, path) => leafAt(found, path, node, scope)), [], data, otherOut, scope, out);
 };
+
+/**
+ * A value used whole as data: a tuple's or struct's leaves by its type, or by the leaves the body has read where the
+ * build can't read its type, or none read, as a number, which registering the kernel checks it is.
+ */
+export const toData = (value: Value, node: Node, scope: Scope): Data => {
+    switch (value.kind) {
+        case "tuple": return { kind: "tuple", items: value.items.map(item => toData(item, node, scope)) };
+        case "struct": return { kind: "struct", fields: value.fields.map(([name, field]) => [name, toData(field, node, scope)]) };
+        default: {
+            const shape = shapeOf(scope.unit, value);
+            if (isWhole(shape)) return leavesAs(value, shape, node, scope);
+            if (shape.kind === "leaf") return { kind: "leaf", expression: scalar(value, node, scope) };
+            return value.kind === "snapshot" ? snapshotData(scope.unit, value.snapshot, value.path) : { kind: "leaf", expression: scalar(value, node, scope) };
+        }
+    }
+};
+
+/** A value's leaves as those of `shape`. */
+const leavesAs = (value: Value, shape: Shape, node: Node, scope: Scope, path: Path = []): Data => {
+    switch (shape.kind) {
+        case "tuple": return { kind: "tuple", items: shape.items.map((item, index) => leavesAs(value, item, node, scope, [...path, index])) };
+        case "struct": return { kind: "struct", fields: shape.fields.map(([name, field]) => [name, leavesAs(value, field, node, scope, [...path, name])]) };
+        default: {
+            const at = valueAt(value, path, node, scope);
+            if (path.length > 0 && isMissing(at)) return fail(node, `the value has no [${path.join(", ")}], which what it's given to has`);
+            return { kind: "leaf", expression: leafAt(value, path, node, scope) };
+        }
+    }
+};
+
+/** A value given whole to what is of `target`'s shape: its leaves there, so what else it has isn't kept, as in what holds it. */
+export const dataFor = (value: Value, target: Shape, node: Node, scope: Scope): Data => {
+    if (target.kind === "unknown") return toData(value, node, scope);
+    if (value.kind === "tuple" || value.kind === "struct") {
+        const data = toData(value, node, scope);
+        // In the order written, where it has the target's leaves and no others.
+        const paths = new Set(pathsOf(target).map(path => JSON.stringify(path)));
+        const own = leavesOf(data);
+        if (own.length === paths.size && own.every(leaf => paths.has(JSON.stringify(leaf.path)))) return data;
+    }
+    return leavesAs(value, target, node, scope);
+};
+
+/** Whether a value counts as true: a tuple or struct wherever it's there, and anything else as its number or boolean does. */
+export const truth = (value: Value, node: Node, scope: Scope): Expression => isStruct(value, scope) ? presentTest(value, "nullish", scope) ?? always : scalar(value, node, scope);

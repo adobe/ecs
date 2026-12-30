@@ -1,4 +1,5 @@
 // © 2026 Adobe. MIT License. See /LICENSE for details.
+import type { Schema } from '../../interface/schema/schema.js';
 import type { ArrayKind } from './augmentations.js';
 import type { ArrayExpression, Expression, Node, ObjectExpression } from 'estree';
 import { children } from './estree.js';
@@ -47,6 +48,8 @@ export type Lists = {
     readonly key: (name: string, module: Module) => string | { readonly error: string };
     /** The keys the kernel names that its module doesn't bind, which its compiled module imports. */
     readonly imports: () => readonly KeyImport[];
+    /** The schema of the component or resource a key the kernel names declares; undefined for one the build can't read. */
+    readonly schema: (name: string) => Schema | undefined;
     /** The kind of array a key the kernel names is, as its declaration's module says; undefined for any other key. */
     readonly array: (name: string) => ArrayKind | undefined;
     /** Whether the component the kernel's module names `name` is declared `shared`, read through the build from the module declaring it. */
@@ -419,5 +422,11 @@ export const createLists = (kernel: Module, link: Link | null, nodes: readonly N
         const [file = "", defined = ""] = identity.split("\0");
         return link?.arrayOf?.(file, defined);
     };
-    return { names, component, key, query, imports: () => [...imported.values()], reduction, shared, array };
+    const schema = (name: string): Schema | undefined => {
+        const identity = identityOf(name);
+        if (identity === null) return undefined;
+        const [file = "", defined = ""] = identity.split("\0");
+        return link?.schemaOf?.(file, defined);
+    };
+    return { schema, names, component, key, query, imports: () => [...imported.values()], reduction, shared, array };
 };

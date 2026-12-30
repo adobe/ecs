@@ -269,6 +269,10 @@ export const transformKernels = async (
     const warnings: string[] = [];
     const accessName = uniqueName(code, "access$");
     let accessing = false;
+    /** Depends on a module whose types were read, and on the files they were read from. */
+    const dependOnTypes = (declaring: string): void => {
+        for (const read of [declaring, ...linker?.schemaFilesOf?.(declaring) ?? []]) if (read !== file) dependencies.add(read);
+    };
     const link: Link | null = linker === undefined ? null : {
         module: dependency => {
             if (dependency !== file) dependencies.add(dependency);
@@ -278,7 +282,18 @@ export const transformKernels = async (
         reductionOf: linker.reductionOf,
         sharedOf: linker.sharedOf,
         arrayOf: linker.arrayOf,
-        loadArrays: linker.loadArrays,
+        loadSchemas: async dependency => {
+            const files = await linker.loadSchemas?.(dependency) ?? [];
+            dependOnTypes(dependency);
+            return files;
+        },
+        ...linker.schemaOf === undefined ? {} : {
+            schemaOf: (dependency: string, binding: string) => {
+                const schema = linker.schemaOf?.(dependency, binding);
+                dependOnTypes(dependency);
+                return schema;
+            },
+        },
         packages: linker.packages,
     };
     const attach = uniqueName(code, "attachKernel$");
@@ -597,7 +612,7 @@ const readArrayKeys = async (program: Program, module: Module, locals: ReadonlyM
                 const definition = keyDefinitionOf(node, module, link);
                 if (definition !== null) {
                     const [file = "", binding = ""] = definition.split("\0");
-                    await link.loadArrays?.(file);
+                    await link.loadSchemas?.(file);
                     const kind = link.arrayOf(file, binding);
                     if (kind !== undefined) arrays.set(name, kind);
                 }

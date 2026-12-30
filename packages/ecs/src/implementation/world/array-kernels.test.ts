@@ -1,5 +1,6 @@
 // © 2026 Adobe. MIT License. See /LICENSE for details.
 /// <reference types="node" />
+import type { Schema } from '../../interface/schema/schema.js';
 import { describe, expect, it } from 'vitest';
 import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
@@ -13,6 +14,10 @@ import { printWat } from '../compiler/wat.js';
 import type { Program } from './kernel.js';
 import { generateWasmOrReason, type ArrayItems, type WasmArray, type WasmColumn } from './wasm.js';
 import { generateWgsl } from './wgsl.js';
+
+const numbers: Schema = { type: "array", items: { type: "number", precision: 1 } };
+const structs: Schema = { type: "array", items: { type: "object", properties: { position: { type: "array", items: { type: "number", precision: 1 }, minItems: 3, maxItems: 3 }, mass: { type: "number", precision: 1 }, resting: { type: "boolean" } }, required: ["position", "mass", "resting"] } };
+const route: Schema = { type: "array", items: { type: "array", items: { type: "number", precision: 1 }, minItems: 3, maxItems: 3 } };
 
 const parse = (code: string) => estreeOf(parseAst(code));
 
@@ -43,7 +48,7 @@ const compile = async (body: string, components = "samples, order"): Promise<{ r
     const result = await transformKernels(source, "/test.js", parse, async specifier => specifier === "ecs" ? ownCopy : null,
         index => JSON.stringify(`kernel:${index}`), createLinker({
             packages: nodeCopies,
-            arrays: file => new Map(file === "/test.js" ? [["samples", "numbers"], ["bodies", "structs"], ["route", "structs"], ["weights", "numbers"]] as const : []),
+            schemas: file => ({ schemas: new Map<string, Schema>(file === "/test.js" ? [["samples", numbers], ["bodies", structs], ["route", route], ["weights", numbers], ["order", { type: "number" }]] : []), files: [] }),
             // The package's own modules, which `Vec3` comes from, are read from their files.
             resolve: async (specifier, importer) => {
                 if (specifier === "ecs") return ownCopy.index;

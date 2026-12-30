@@ -11,6 +11,7 @@ import { createLinker, type LinkHost } from './link.js';
 import { nodeCopies, ownCopy } from './paths.js';
 import { locateThroughMap } from './source-map.js';
 import { estreeOf } from './estree.js';
+import type { Schema } from '../../interface/schema/schema.js';
 import { Mat4x4, Quat, Vec3 } from '../../interface/math/index.js';
 import { generateWgsl } from '../world/wgsl.js';
 import { identityOf } from '../world/reductions.js';
@@ -2053,5 +2054,76 @@ describe("inferred access", () => {
     test("a body given by name, read where it's bound", async () => {
         expect(await inferred(`const move = (row) => { row[position] = row[velocity]; };\n${system("components: { with: [position, velocity] }", "move")}`))
             .toContain("components: { read: [velocity], write: [position] }");
+    });
+});
+
+describe("values used whole, by the types their modules declare", () => {
+    const vector: Schema = { type: "array", items: { type: "number" }, minItems: 2, maxItems: 2 };
+    const scalar: Schema = { type: "number" };
+    const types: { [name: string]: Schema } = { position: vector, velocity: { type: "array", items: { type: "number" }, minItems: 3, maxItems: 3 }, mass: scalar, score: scalar, target: { type: "string" } };
+    const files = new Map([["/types.ts", types]]);
+    const typedLinker = () => createLinker({ ...host({}), schemas: file => ({ schemas: new Map(file === "/test.js" ? Object.entries(files.get("/types.ts") ?? {}) : []), files: ["/types.ts"] }) }, parse);
+    const typed = async (statements: string, components: string, linker = typedLinker()) => transformKernels(
+        `${header}const kernel = System.create({ kernel: true, components: { with: [${components}] } }, (row, { commands }) => { ${statements} });`, "/test.js", parse,
+        async specifier => specifier === "ecs" ? ownCopy : null, index => JSON.stringify(`kernel:${index}`), linker, true);
+    const outcome = async (statements: string, components: string): Promise<string> => {
+        const result = await typed(statements, components);
+        return result !== null && "failure" in result ? result.failure.message : "compiled";
+    };
+
+    test.each([
+        ["row[position] = row[velocity];", "position, velocity", "compiled"],
+        ["row[score] = row[position][2];", "position, score", "position has no [2] a kernel reads: index its fields, or a tuple by its literal elements"],
+        ["row[score] = row[position] * 2;", "position, score", "a tuple or struct is used here as a number or boolean: use its fields"],
+        ["row[velocity] = row[position];", "position, velocity", "the value has no [2], which what it's given to has"],
+        ["row[velocity] = [1, 2];", "velocity", "the value has no [2], which what it's given to has"],
+        ["row[score] = row[position] === row[velocity] ? 1 : 2;", "position, velocity, score", "=== tells whether two tuples or structs are one object, not whether their values are equal: compare their fields"],
+        ["row[score] = row[target].length;", "target, score", "it reads target, a string, which kernels don't read yet"],
+        ["row[score] = row[alive];", "alive, score", "compiled"],
+["row[delta] = row[alive];", "alive, delta", "compiled"],
+        ["const [x, y] = row[alive]; row[delta] = [x, y];", "alive, delta", "compiled"],
+        ["row[delta] = row[alive] * 2;", "alive, delta", "compiled"],
+    ])("%s", async (statements, components, message) => {
+        expect(await outcome(statements, components)).toBe(message);
+    });
+
+    test("a tuple indexed at runtime holds its index, however deep it nests", async () => {
+        const nested = (depth: number): string => depth === 0 ? "row[score]" : `row[position][row[velocity][${nested(depth - 1)}]]`;
+        const size = async (depth: number): Promise<number> => {
+            const result = await typed(`row[score] = ${nested(depth)};`, "position, velocity, score");
+            return result !== null && "code" in result ? (result.kernels[0]?.length ?? 0) + result.code.length : Infinity;
+        };
+        const [one, two, six] = [await size(1), await size(2), await size(6)];
+        expect(six - one).toBeLessThan((two - one) * 6);
+    });
+
+    test("are read again when a file the types of a component only a helper's module names were read from changes", async () => {
+        const spawning = { "/marks.js": `export const mark = "mark";\nexport const spot = "spot";\n`, "/helper.js": `import { mark } from "./marks.js";\nexport const give = (commands, entity, value) => { commands.add(entity, mark, value); };\n` };
+        let declared = vector;
+        const linker = createLinker({ ...host(spawning), schemas: file => ({ schemas: new Map(file === "/marks.js" ? [["mark", declared]] : file === "/test.js" ? Object.entries(types) : []), files: file === "/marks.js" ? ["/mark-types.ts"] : [] }) }, parse);
+        const kernelNow = async () => {
+            const result = await transformKernels(`import { give } from "./helper.js";\n${header}const kernel = System.create({ kernel: true, components: { with: [velocity] } }, (row, { commands }) => { give(commands, row.entity, row[velocity]); });`,
+                "/test.js", parse, async specifier => specifier === "ecs" ? ownCopy : null, index => JSON.stringify(`kernel:${index}`), linker, true);
+            expect(result?.dependencies).toContain("/mark-types.ts");
+            return result !== null && "code" in result ? /commands\.rows|value_\d+ = \[(.*?)\];/.exec(result.kernels[0] ?? "")?.[1]?.split(", ").length : result?.failure.message;
+        };
+        expect(await kernelNow()).toBe(2);
+        declared = { ...vector, minItems: 3, maxItems: 3 };
+        linker.forget("/mark-types.ts", false);
+        expect(await kernelNow()).toBe(3);
+    });
+
+    test("are read again when a file their types were read from changes, which the module then depends on", async () => {
+        const linker = typedLinker();
+        const compiledLeaves = async () => {
+            const result = await typed("row[position] = row[position];", "position", linker);
+            expect(result?.dependencies).toContain("/types.ts");
+            return result !== null && "code" in result ? / shapes: \[(.*?)\], resources/.exec(result.code)?.[1] : result?.failure.message;
+        };
+        expect(await compiledLeaves()).toBe("{ component: position, leaves: [[0],[1]] }");
+        files.set("/types.ts", { ...types, position: { type: "object", properties: { x: scalar }, required: ["x"] } });
+        linker.forget("/types.ts", false);
+        expect(await compiledLeaves()).toBe(`{ component: position, leaves: [["x"]] }`);
+        files.set("/types.ts", types);
     });
 });

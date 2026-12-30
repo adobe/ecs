@@ -7,6 +7,7 @@ import type { Lists } from './lists.js';
 import type { Module } from './module-scope.js';
 import type { Out } from './out.js';
 import type { Scope } from './scope.js';
+import type { Shape } from './shapes.js';
 import type { Signature } from './signature.js';
 import type { PerCall } from './stamps.js';
 import type { Value } from './value.js';
@@ -103,6 +104,8 @@ export type Unit = {
     readonly rowLeaves: string[];
     /** Locals holding lists and rows of lookups through indexes, which are handles each kernel instance makes once. */
     readonly handles: Set<number>;
+    /** By local holding a plain value whole, such as a lookup's, that value's shape. */
+    readonly localShapes: Map<number, Shape>;
     /** By local holding what a lookup by entity found, its lookup. */
     readonly found: Map<number, number>;
     /** The whole values written through lookups, as `KernelDescription.lookupShapes` lists them, as source text. */
@@ -122,7 +125,7 @@ export const createUnit = (signature: Signature, module: Module, lists: Lists, e
     return {
         signature, module, lists, link, packages, target, tried, columns: [], columnIndex: new Map(), chunks: new Set(), blocks: new Set(), stampedPerCall: new Map(), booleans: new Set(), arrayWrites: new Set(), structColumns: new Set(), structResources: new Set(), replacing: null, arrayLeaves: [], resourceWrites: new Set(), readInPlace, optionalColumns: new Map(), presences: new Map(), presentAs: null, compared: [], assignments: new Map(), observed: new Set(), names, shapes: new Set(), reducedShapes: new Set(), keys: [], structuredValues: new Set(), spawns: [], accumulators: [], active: new Set(),
         used: { read: new Set(), write: new Set(), resources: new Set(), lookups: new Map(), up: new Set() },
-        up, upColumns: [], upColumnIndex: new Map(), upBooleans: new Set(), probes: [], rowLeaves: [], handles: new Set(), found: new Map(), lookupShapes: new Set(),
+        up, upColumns: [], upColumnIndex: new Map(), upBooleans: new Set(), probes: [], rowLeaves: [], handles: new Set(), localShapes: new Map(), found: new Map(), lookupShapes: new Set(),
         next: () => counter++, expression, statement,
     };
 };

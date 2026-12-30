@@ -79,7 +79,7 @@ describe("a module's systems described", () => {
         const system = described("automatic");
         expect(source.slice(system.start, system.end)).toMatch(/^System\.create\(\{ components: \{ with: \[velocity, position\] \} \}[\s\S]*\}\)$/);
         expect(source.split("\n")[system.line - 1]?.slice(system.column - 1)).toMatch(/^System\.create\(/);
-        expect([...systems.keys()]).toEqual(["automatic", "asserted", "shaded", "spawn", "observe", "named", "optional", "unflagged", "draw", "filtered", "looked", "summed", "inputs", "hypotenuse", null]);
+        expect([...systems.keys()]).toEqual(["automatic", "asserted", "shaded", "spawn", "observe", "named", "optional", "unflagged", "draw", "filtered", "looked", "summed", "inputs", "hypotenuse", "passed", "passedInput", "unguarded", null]);
     });
 
     it("gives an automatic kernel's JS, its WASM in f32 lanes at storage precision, and the shader it would be as a GPU kernel", () => {
@@ -127,6 +127,15 @@ describe("a module's systems described", () => {
         const system = described("optional");
         expect(system).toMatchObject({ js: { kind: "compiled" }, wasm: { kind: "compiled" }, runs: expect.stringMatching(/^WASM on the kernel pool's workers/) });
         expect(reasonOf(system.wgsl)).toMatch(/^GPU kernels need `kernel: "gpu"`, and this body can't be one: a GPU kernel can't have optional components/);
+    });
+
+    it("gives WASM to a tuple resource passed to a helper whole", () => {
+        expect(described("passed")).toMatchObject({ wasm: { kind: "compiled" }, wgsl: { kind: expect.stringMatching(/eligible|none/) } });
+    });
+
+    it("names what a body holds whole, and says a lookup is read untested only where one is", () => {
+        expect(reasonOf(described("passedInput").wasm)).toBe("it holds `low`, a local or an argument given a value whole, whose fields the build can't tell by its type: give it the numbers it needs, or a tuple of them");
+        expect(reasonOf(described("unguarded").wasm)).toBe("it reads a lookup's result, or `up`, without testing it against null first, which WASM needs");
     });
 
     it("says why kernels with change filters, lookups and reductions can't be GPU kernels, from the GPU compile's own failures", () => {

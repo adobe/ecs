@@ -89,13 +89,14 @@ const propertyNamed = (object: Extract<Expression, { readonly type: "ObjectExpre
  * The literal value of `trait` each key of `kind` a module's generated declarations give, by its key's binding: what a
  * library's build in library mode leaves of its declarations in its JavaScript. They record `key, kind, { ..., trait }`
  * through the function appended to the module, under any name a bundle gives it, or, inlined, set
- * `{ kind, declaration }` on the declarations map; the key is a top-level `Symbol()` constant.
+ * `{ kind, declaration }` on the declarations map; the key is a top-level `Symbol()` constant,
+ * which a bundle may declare `var`.
  */
 const registeredTraitsIn = (program: TypedProgram, kind: "component" | "resource", trait: string): ReadonlyMap<string, unknown> => {
     const symbols = new Set<string>();
     for (const statement of program.body) {
         const declaration = statement.type === "ExportNamedDeclaration" ? statement.declaration : statement;
-        if (declaration?.type !== "VariableDeclaration" || declaration.kind !== "const") continue;
+        if (declaration?.type !== "VariableDeclaration" || (declaration.kind !== "const" && declaration.kind !== "var")) continue;
         for (const declarator of declaration.declarations) {
             const init = declarator.init;
             if (declarator.id.type === "Identifier" && init?.type === "CallExpression" && init.callee.type === "Identifier" && init.callee.name === "Symbol") symbols.add(declarator.id.name);
@@ -167,14 +168,13 @@ const literalValue = (node: Expression): unknown => {
     }
 };
 
-/** The components and resources a module's generated declarations give arrays of structs or numbers as their `type` (`registeredTraitsIn`). */
-export const registeredArraysIn = (program: TypedProgram): ReadonlyMap<string, ArrayKind> => {
-    const found = new Map<string, ArrayKind>();
+/** The schemas a module's generated declarations give its components and resources as their `type`, by their keys' bindings (`registeredTraitsIn`). */
+export const registeredSchemasIn = (program: TypedProgram): ReadonlyMap<string, Schema> => {
+    const found = new Map<string, Schema>();
     for (const kind of ["component", "resource"] as const) {
         for (const [binding, value] of registeredTraitsIn(program, kind, "type")) {
             // A declaration's recorded `type` is a schema written as a literal.
-            const array = typeof value === "object" && value !== null ? arrayKindOf(value as Schema) : undefined;
-            if (array !== undefined) found.set(binding, array);
+            if (typeof value === "object" && value !== null) found.set(binding, value as Schema);
         }
     }
     return found;
@@ -200,16 +200,20 @@ const qualifiedParts = (name: QueryName | Extract<QueryName, { readonly type: "T
 export type ArrayKind = "numbers" | "structs";
 
 /** The kind of array a schema is, or undefined for any other schema. */
-const arrayKindOf = (schema: Schema): ArrayKind | undefined =>
+export const arrayKindOf = (schema: Schema): ArrayKind | undefined =>
     arrayElementOf(schema) !== null ? "numbers" : arrayItemsOf(schema) !== null ? "structs" : undefined;
 
+/** The schemas a file declares its components' and resources' types with, by their keys' bindings, and the other files they were read from. */
+export type FileSchemas = { readonly schemas: ReadonlyMap<string, Schema>; readonly files: readonly string[] };
+
 /**
- * The components and resources a module's `declare module "@adobe/ecs"` blocks declare as arrays of structs or
- * numbers, by their keys' bindings, from the schemas their `type`s convert to, as registering them reads them.
+ * The components and resources a module's `declare module "@adobe/ecs"` blocks declare, by their
+ * keys' bindings, with the schemas their `type`s convert to, as registering them reads them, and the files those were
+ * read from.
  */
-export const declaredArrayKinds = async (module: Module, host: AugmentationHost): Promise<ReadonlyMap<string, ArrayKind>> => {
-    const found = new Map<string, ArrayKind>();
-    if (!module.code.includes("declare module")) return found;
+export const declaredSchemas = async (module: Module, host: AugmentationHost): Promise<FileSchemas> => {
+    const found = new Map<string, Schema>();
+    if (!module.code.includes("declare module")) return { schemas: found, files: [] };
     const converter = createConverter(host, module.file);
     for (const { interfaces } of augmentationsOf(module)) {
         for (const declared of interfaces) {
@@ -223,18 +227,17 @@ export const declaredArrayKinds = async (module: Module, host: AugmentationHost)
                     const type = property.typeAnnotation?.typeAnnotation;
                     if (type === undefined) continue;
                     try {
-                        const kind = arrayKindOf(await converter.convert(type, module, new Set(), "declaration"));
-                        if (kind !== undefined) found.set(member.key.name, kind);
+                        found.set(member.key.name, await converter.convert(type, module, new Set(), "declaration"));
                     }
                     catch (error) {
-                        // A type that isn't data, or fails, is no array of structs: registering it says why.
+                        // A type that isn't data, or fails, has no schema: registering it says why.
                         if (!isNotData(error) && !isThrown(error)) throw error;
                     }
                 }
             }
         }
     }
-    return found;
+    return { schemas: found, files: [...converter.read] };
 };
 
 /** The platform's Transferable classes, which `transfer` takes. */

@@ -74,7 +74,7 @@ import { Query } from ${source("../../interface/query/query-type.ts")};
 import { kernelOf } from ${source("../world/attach-kernel.ts")};
 import { score } from "./linked-keys.js";
 import { Listed } from "./listed.js";
-const kernel = System.create({ kernel: true, components: { with: [score] } }, (row, { commands }) => { commands.spawn(Listed)({ [score]: row[score] }); });
+const kernel = System.create({ kernel: true, components: { with: [score] } }, (row, { commands }) => { commands.spawn(Listed)({ [score]: row[score] + 1 }); });
 export const description = kernelOf(kernel);
 `);
 /** Two kernels in one module, writing different functions of the entity. */
@@ -141,7 +141,7 @@ import { kernelOf } from ${source("../world/attach-kernel.ts")};
 import { ${added} } from "external-keys";
 const score = Symbol("score");
 registerComponent(score, { type: { type: "number" } });
-const kernel = System.create({ kernel: true, components: { with: [score] } }, (row, { commands }) => { commands.add(row.entity, ${added}, row[score]); });
+const kernel = System.create({ kernel: true, components: { with: [score] } }, (row, { commands }) => { commands.add(row.entity, ${added}, row[score] + 1); });
 export const description = kernelOf(kernel);
 `;
 const externalKey = join(directory, "external-key.js");
@@ -587,7 +587,7 @@ const score = Symbol("score");
 declare$(score, "component", { type: { type: "number" } });
 export const kernel = System.create({ kernel: true, components: { with: [score] } }, (row) => { row[score] = row.entity * 2; });
 ${recorder}
-export const spawner = System.create({ kernel: false, components: { with: [score] } }, (row, { commands }) => { commands.spawn([score])({ [score]: row[score] }); });
+export const spawner = System.create({ kernel: false, components: { with: [score] } }, (row, { commands }) => { commands.spawn([score])({ [score]: row[score] + 1 }); });
 `);
     const server = await createServer({
         configFile: false, logLevel: "silent", root: project, plugins: [plugin()],
@@ -761,3 +761,42 @@ await world.dispose();
         await server.close();
     }
 }, 120_000);
+
+test("an application's kernels take the leaves of the types a library's build in library mode registers", async () => {
+    const project = join(directory, "typed-library");
+    await installCopy(project);
+    writeFileSync(join(project, "package.json"), JSON.stringify({ name: "typed-app", type: "module" }));
+    const library = join(project, "node_modules/typed-library");
+    mkdirSync(library, { recursive: true });
+    writeFileSync(join(library, "package.json"), JSON.stringify({ name: "typed-library", type: "module", exports: "./dist/index.js" }));
+    writeFileSync(join(library, "library.ts"), `import { type F32, System, type Vec3 } from "@adobe/ecs";
+export const mass = Symbol();
+export const place = Symbol();
+export const goal = Symbol();
+declare module "@adobe/ecs" {
+    interface Components { [mass]: { type: F32 }; [place]: { type: Vec3 }; [goal]: { type: Vec3 } }
+}
+export const arrive = System.create({ kernel: true, components: { with: [place, goal] } }, row => { row[place] = row[goal]; });
+`);
+    await build({
+        configFile: false, logLevel: "silent", root: library, plugins: [plugin({ library: true })],
+        build: { outDir: join(library, "dist"), minify: false, lib: { entry: join(library, "library.ts"), formats: ["es"], fileName: "index" }, rolldownOptions: { external: ["@adobe/ecs"] } },
+    });
+    const application = join(project, "application.js");
+    writeFileSync(application, `import { System } from "@adobe/ecs";
+import { arrive, goal, mass, place } from "typed-library";
+import * as Library from "typed-library";
+const back = System.create({ kernel: true, components: { with: [mass, place, goal] } }, row => { row[goal] = row[place]; row[mass] = row[place][0]; });
+const onward = System.create({ kernel: true, components: { with: [Library.mass, Library.place] } }, (row, { commands }) => { commands.add(row.entity, Library.mass, row[Library.place][0]); });
+const give = System.create({ kernel: true, components: { with: [mass, place] } }, (row, { commands }) => { commands.add(row.entity, goal, row[place]); });
+export { arrive, back, give, onward };
+`);
+    const output = await build({
+        configFile: false, logLevel: "silent", root: project, plugins: [plugin()],
+        build: { outDir: join(project, "dist"), minify: false, lib: { entry: application, formats: ["es"], fileName: "main" } },
+    });
+    const code = (Array.isArray(output) ? output : [output]).flatMap((result: Rollup.RollupOutput | Rollup.RollupWatcher) => "output" in result ? result.output : [])
+        .flatMap(item => item.type === "chunk" ? [item.code] : []).join("\n");
+    expect(code.match(/component: (?:place|goal),\s*path: \[2\]/g)?.length).toBeGreaterThanOrEqual(5);
+    await import(/* @vite-ignore */ pathToFileURL(join(project, "dist/main.js")).href);
+});

@@ -128,13 +128,13 @@ const bindingsIn = (program: Estree): ReadonlyMap<Node, string> => {
 };
 
 /** Why a kernel's statements have no program: the first thing in them WASM and the GPU can't run. */
-const unprogrammable = (statements: readonly IrStatement[]): string => {
+const unprogrammable = ({ statements, refused }: KernelExplanation): string => {
     /** Whether WASM and the GPU can't tell that a value is missing: any but what a lookup finds. */
     const untestable = (expression: IrExpression): boolean => expression.kind === "nullish" || expression.kind === "resourceElement";
     const inExpression = (expression: IrExpression): string | null => {
         switch (expression.kind) {
             case "string": return "it uses a string as a value, which kernels read only as keys";
-            case "nullish": return `it uses ${expression.value} as a value, which WASM and the GPU have no value for`;
+            case "nullish": return expression.value === "null" ? "it uses null as a value, which WASM and the GPU have no value for" : null;
             case "array": case "record": return "it keeps a tuple or struct whole where WASM and the GPU need its leaves";
             case "element": return expression.index.kind === "number" || expression.index.kind === "string" ? inExpression(expression.object) : "it indexes a value at runtime, which WASM and the GPU index only statically";
             case "logical": return expression.operator === "??" && untestable(expression.left) ? "it uses ?? on a value that may be null or undefined, which WASM and the GPU have no value for" : inExpression(expression.left) ?? inExpression(expression.right);
@@ -159,7 +159,14 @@ const unprogrammable = (statements: readonly IrStatement[]): string => {
         }
         return null;
     };
-    return inStatements(statements) ?? "it reads a lookup's result, or `up`, without testing it against null first, which WASM needs";
+    const shown = inStatements(statements);
+    if (shown !== null) return shown;
+    switch (refused?.kind) {
+        case "unguarded": return "it reads a lookup's result, or `up`, without testing it against null first, which WASM needs";
+        case "untold": return "it tests whether a value is missing where WASM and the GPU can't tell: test it, or give it a fallback with ??, where it's read";
+        case "whole": return `it holds \`${refused.name}\`, a local or an argument given a value whole, whose fields the build can't tell by its type: give it the numbers it needs, or a tuple of them`;
+        default: return "WASM and the GPU can't run something in its body, which the build can't name";
+    }
 };
 
 /** The number of keys a declaration lists at `path`, read as the build reads lists; 0 without the list. */
@@ -360,7 +367,7 @@ export const describeSystems = async (sites: TransformedSites, format: (code: st
 
     /** A kernel's WASM, as WAT, with how it runs its rows, or why there's none. */
     const wasmOf = (explanation: KernelExplanation, declaration: ObjectExpression, inputSchema: Schema | undefined, count: (node: Node) => number): { readonly backend: Backend; readonly lanes: string | null } => {
-        if (explanation.program === null) return { backend: { kind: "none", reason: explanation.unprogrammed ?? unprogrammable(explanation.statements) }, lanes: null };
+        if (explanation.program === null) return { backend: { kind: "none", reason: explanation.unprogrammed ?? unprogrammable(explanation) }, lanes: null };
         const placed = place(explanation, inputSchema, lookup => listLength(declaration, ["lookup", lookup, "changed"], count));
         if ("registration" in placed) return { backend: { kind: "registration", reason: placed.registration }, lanes: null };
         if ("none" in placed) return { backend: { kind: "none", reason: placed.none }, lanes: null };
@@ -388,7 +395,7 @@ export const describeSystems = async (sites: TransformedSites, format: (code: st
 
     /** A GPU kernel's compute shader, or why there's none. */
     const wgslOf = (explanation: KernelExplanation, inputSchema: Schema | undefined): { readonly code: string } | { readonly reason: string; readonly registration?: true } => {
-        if (explanation.program === null) return { reason: explanation.unprogrammed ?? unprogrammable(explanation.statements) };
+        if (explanation.program === null) return { reason: explanation.unprogrammed ?? unprogrammable(explanation) };
         // GPU kernels have no lookups, so watch nothing.
         const placed = place(explanation, inputSchema, () => 0);
         if ("registration" in placed) return { reason: placed.registration, registration: true };

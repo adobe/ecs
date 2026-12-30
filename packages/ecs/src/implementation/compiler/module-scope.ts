@@ -40,7 +40,7 @@ const defaultBinding = "*default*";
 const nameOf = (node: { readonly type: string; readonly name?: string; readonly value?: unknown }): string | undefined =>
     node.type === "Identifier" ? node.name : typeof node.value === "string" ? node.value : undefined;
 
-const declare = (scope: Map<string, ModuleBinding>, statement: Statement | ModuleDeclaration | Directive): void => {
+const declare = (scope: Map<string, ModuleBinding>, statement: Statement | ModuleDeclaration | Directive, assigned: ReadonlySet<string>): void => {
     switch (statement.type) {
         case "ImportDeclaration": {
             const specifier = statement.source.value;
@@ -52,7 +52,7 @@ const declare = (scope: Map<string, ModuleBinding>, statement: Statement | Modul
             return;
         }
         case "ExportNamedDeclaration":
-            if (statement.declaration) declare(scope, statement.declaration);
+            if (statement.declaration) declare(scope, statement.declaration, assigned);
             return;
         case "ExportDefaultDeclaration": {
             const declaration = statement.declaration;
@@ -63,7 +63,9 @@ const declare = (scope: Map<string, ModuleBinding>, statement: Statement | Modul
         }
         case "VariableDeclaration":
             for (const declarator of statement.declarations) {
-                if (statement.kind === "const" && declarator.id.type === "Identifier" && declarator.init) {
+                // A bundle declares a module's constants `var`: one the module gives its value once is as constant.
+                const constant = statement.kind === "const" || (statement.kind === "var" && declarator.id.type === "Identifier" && !assigned.has(declarator.id.name) && !scope.has(declarator.id.name));
+                if (constant && declarator.id.type === "Identifier" && declarator.init) {
                     scope.set(declarator.id.name, { kind: "const", init: declarator.init });
                 } else {
                     for (const name of patternNames(declarator.id)) scope.set(name, { kind: "other" });
@@ -82,9 +84,9 @@ const declare = (scope: Map<string, ModuleBinding>, statement: Statement | Modul
 };
 
 /** Collects the bindings declared at the top level of `program`. */
-export const moduleScope = (program: Program): ModuleScope => {
+export const moduleScope = (program: Program, assigned: ReadonlySet<string> = new Set()): ModuleScope => {
     const scope = new Map<string, ModuleBinding>();
-    for (const statement of program.body) declare(scope, statement);
+    for (const statement of program.body) declare(scope, statement, assigned);
     return scope;
 };
 
@@ -142,12 +144,13 @@ export const locateIn = (code: string): Module["locate"] => {
 /** The name a member chain starts at, `A` of `A.b[c].d`, or null for one that starts at none. */
 const rootOf = (node: Node): string | null => node.type === "Identifier" ? node.name : node.type === "MemberExpression" ? rootOf(node.object) : null;
 
-/** The names whose members `node` changes: `A.b = c`, `A.b++`, `delete A.b`, a pattern's or loop's target, and `Object.assign(A, ...)` and the like. */
-const changedIn = (node: Node, changed: Set<string>): void => {
+/** The names `node` assigns, and those whose members it changes: `A.b = c`, `A.b++`, `delete A.b`, a pattern's or loop's target, and `Object.assign(A, ...)` and the like. */
+const changedIn = (node: Node, changed: Set<string>, assigned: Set<string>): void => {
     const target = (at: Node): void => {
         const name = at.type === "MemberExpression" ? rootOf(at) : null;
         if (name !== null) changed.add(name);
-        else if (at.type !== "Identifier" && at.type !== "MemberExpression") for (const child of children(at)) target(child);
+        else if (at.type === "Identifier") assigned.add(at.name);
+        else if (at.type !== "MemberExpression") for (const child of children(at)) target(child);
     };
     switch (node.type) {
         case "AssignmentExpression": case "ForOfStatement": case "ForInStatement": target(node.left); break;
@@ -162,12 +165,13 @@ const changedIn = (node: Node, changed: Set<string>): void => {
         }
         default: break;
     }
-    for (const child of children(node)) changedIn(child, changed);
+    for (const child of children(node)) changedIn(child, changed, assigned);
 };
 
 export const createModule = (file: string, program: Program, locate: Module["locate"]): Module =>
 {
     const changed = new Set<string>();
-    changedIn(program, changed);
-    return { file, bindings: moduleScope(program), ...exportsOf(program), changed, locate };
+    const assigned = new Set<string>();
+    changedIn(program, changed, assigned);
+    return { file, bindings: moduleScope(program, assigned), ...exportsOf(program), changed, locate };
 };

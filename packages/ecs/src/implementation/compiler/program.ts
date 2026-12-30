@@ -27,13 +27,19 @@ const upHandle = -1;
 const holdsGuard = (handle: number, read: number): number => -2 - handle * 1024 - read;
 
 /**
+ * Why a body has no program, where its statements alone don't show it: it reads a lookup's result or `up` untested, it
+ * tests whether a value is missing where nothing tells, or it reads into `local`, a plain value held whole.
+ */
+export type Refusal = { readonly kind: "unguarded" } | { readonly kind: "untold" } | { readonly kind: "whole"; readonly local: number };
+
+/**
  * Derives a `Program` from the lowered body, or null if it uses what WASM kernels don't support. Locals are renumbered
  * densely, branch labels become depths counting enclosing blocks and loops, and each lookup call site gets a handle.
  * A lookup result may only be null-tested or read by a static leaf access; a non-optional access must be under a
  * guard proving the lookup found its entity, since JS would throw where WASM reads NaN. With `nameOf`, the program
  * carries each local's name.
  */
-export const toProgram = (statements: readonly Statement[], nameOf?: (local: number) => string, accumulators: readonly number[] = [], upLocal: number | null = null, listed = upLocal !== null, optionalReads: (lookup: number) => ReadonlySet<number> = () => new Set(), untold: () => void = () => {}): Program | null => {
+export const toProgram = (statements: readonly Statement[], nameOf?: (local: number) => string, accumulators: readonly number[] = [], upLocal: number | null = null, listed = upLocal !== null, optionalReads: (lookup: number) => ReadonlySet<number> = () => new Set(), refuse: (refusal: Refusal) => void = () => {}): Program | null => {
     const locals = new Map<number, number>();
     const localIndex = (local: number): number => {
         const existing = locals.get(local);
@@ -161,6 +167,8 @@ export const toProgram = (statements: readonly Statement[], nameOf?: (local: num
         if (inner.kind === "logical" && inner.operator === (truthy ? "&&" : "||")) return union(proves(inner.left, truthy), proves(inner.right, truthy));
         return none;
     };
+    /** Refuses a read of a lookup's result, or of `up`, no test proves there. */
+    const unguarded = (): undefined => { refuse({ kind: "unguarded" }); };
     /** A static leaf access into a lookup result, or undefined if `node` isn't one. */
     const leaf = (node: Expression, guards: Guards): Program.Expression | null | undefined => {
         const access = accessOf(node);
@@ -168,10 +176,11 @@ export const toProgram = (statements: readonly Statement[], nameOf?: (local: num
         const { handle, keys, optional } = access;
         if (handle === upHandle) return null;
         const [read, ...rest] = keys;
-        if (read?.kind !== "number" || (!optional && !guards.has(handle))) return null;
+        if (read?.kind !== "number") return null;
+        if (!optional && !guards.has(handle)) return unguarded() ?? null;
         // A component the entity may lack is read only where a test proves it holds it, since JS throws reading into undefined.
         const lookup = lookupOf.get(handle);
-        if (lookup !== undefined && optionalReads(lookup).has(read.value) && !guards.has(holdsGuard(handle, read.value))) return null;
+        if (lookup !== undefined && optionalReads(lookup).has(read.value) && !guards.has(holdsGuard(handle, read.value))) return unguarded() ?? null;
         const path: (number | string)[] = [];
         for (const key of rest) {
             if (key.kind !== "number" && key.kind !== "string") return null;
@@ -188,7 +197,7 @@ export const toProgram = (statements: readonly Statement[], nameOf?: (local: num
         if (source !== undefined) {
             if (source.read === null) return missing === "undefined" ? always : found(source.handle);
             // JS throws reading into a lookup that found nothing, unless through `?.`.
-            if (!source.optional && !guards.has(source.handle)) return undefined;
+            if (!source.optional && !guards.has(source.handle)) return unguarded();
             return mayLack(source.handle, source.read) ? { kind: "lookupHas", handle: source.handle, read: source.read } : found(source.handle);
         }
         if (neverMissing(node, missing, known)) return always;
@@ -208,14 +217,14 @@ export const toProgram = (statements: readonly Statement[], nameOf?: (local: num
                 if (node.operator === "&&") return chosen(node.left, node.right, node.left);
                 return chosen({ kind: "defined", value: node.left, missing: "nullish" }, null, node.right);
             default:
-                untold();
+                refuse({ kind: "untold" });
                 return undefined;
         }
     };
     /** `test` is set where only truthiness matters, so a lookup result may stand for `found`. */
     const expression = (node: Expression, guards: Guards, test: boolean): Program.Expression | undefined => {
         const handle = handleOf(node);
-        if (handle !== undefined) return test ? found(handle) : undefined;
+        if (handle !== undefined) return test ? found(handle) : unguarded();
         const check = nullTest(node);
         if (check !== undefined) {
             const tested = found(check.handle);
@@ -235,7 +244,7 @@ export const toProgram = (statements: readonly Statement[], nameOf?: (local: num
             // WASM runs only archetypes with every optional component; the others run the JS kernel.
             case "present": return { kind: "boolean", value: true };
             // JS throws reading a parent that isn't there, so WASM reads one only where a test proves it is.
-            case "upColumn": return guards.has(upHandle) ? { kind: "upLeaf", column: node.column } : undefined;
+            case "upColumn": return guards.has(upHandle) ? { kind: "upLeaf", column: node.column } : unguarded();
             // A local holding a found component reads as the result does: a scalar one as itself, a struct through its leaves.
             case "local": return aliases.has(node.local) ? leaf(node, guards) ?? undefined : { kind: "local", local: localIndex(node.local) };
             case "unary": {
@@ -280,7 +289,12 @@ export const toProgram = (statements: readonly Statement[], nameOf?: (local: num
                 const value = expression(node.value, guards, false);
                 return value && { kind: "lane", intrinsic: node.intrinsic, lane: node.lane, value };
             }
-            case "element": return leaf(node, guards) ?? undefined;
+            case "element": {
+                let object: Expression = node;
+                while (object.kind === "element") object = unwrap(object.object);
+                if (accessOf(node) === undefined && object.kind === "local") refuse({ kind: "whole", local: object.local });
+                return leaf(node, guards) ?? undefined;
+            }
             case "resourceElement": {
                 const element = expression(node.element, guards, false);
                 return element && { kind: "resourceElement", index: node.index, element };
@@ -380,11 +394,11 @@ export const toProgram = (statements: readonly Statement[], nameOf?: (local: num
             case "lookupStore": {
                 const handle = handles.get(node.local);
                 const value = expression(node.value, guards, false);
-                return handle === undefined || !guards.has(handle) ? undefined : value && [{ kind: "lookupStore", handle, read: node.read, path: node.path, value }];
+                return handle === undefined || !guards.has(handle) ? unguarded() : value && [{ kind: "lookupStore", handle, read: node.read, path: node.path, value }];
             }
             case "lookupStamp": {
                 const handle = handles.get(node.local);
-                return handle === undefined || !guards.has(handle) ? undefined : [{ kind: "lookupStamp", handle, read: node.read }];
+                return handle === undefined || !guards.has(handle) ? unguarded() : [{ kind: "lookupStamp", handle, read: node.read }];
             }
             case "lookup": {
                 const entity = expression(node.entity, guards, false);

@@ -3,7 +3,6 @@ import type { Node } from 'estree';
 import type { Path } from '../world/kernel.js';
 import { fail } from './failure.js';
 import type { Expression } from './ir.js';
-import { scalar } from './scalar.js';
 import type { Scope } from './scope.js';
 import { local } from './ir.js';
 import { snapshotLeaf, type Snapshot } from './snapshot.js';
@@ -19,7 +18,7 @@ export type Data =
  * A snapshot's value at `path`, shaped by the leaves below it the body has used or assigned: a tuple up to the highest
  * element used, or a struct of the fields used. With none, it is one leaf.
  */
-const snapshotData = (unit: Scope["unit"], snapshot: Snapshot, path: Path): Data => {
+export const snapshotData = (unit: Scope["unit"], snapshot: Snapshot, path: Path): Data => {
     const below = [...snapshot.named, ...[...snapshot.leaves.values()].map(leaf => leaf.path)]
         .filter(leaf => leaf.length > path.length && path.every((item, index) => leaf[index] === item));
     const next = below.map(item => item[path.length]);
@@ -32,16 +31,6 @@ const snapshotData = (unit: Scope["unit"], snapshot: Snapshot, path: Path): Data
     return { kind: "struct", fields: names.map(name => [name, snapshotData(unit, snapshot, [...path, name])]) };
 };
 
-/** Converts a value to data. Values of unknown shape become one leaf; a snapshot takes the shape its leaves show. */
-export const toData = (value: Value, node: Node, scope: Scope): Data => {
-    switch (value.kind) {
-        case "tuple": return { kind: "tuple", items: value.items.map(item => toData(item, node, scope)) };
-        case "struct": return { kind: "struct", fields: value.fields.map(([name, field]) => [name, toData(field, node, scope)]) };
-        case "snapshot": return snapshotData(scope.unit, value.snapshot, value.path);
-        default: return { kind: "leaf", expression: scalar(value, node, scope) };
-    }
-};
-
 export type Leaf = { readonly path: Path; readonly expression: Expression };
 
 export const leavesOf = (data: Data, prefix: Path = []): readonly Leaf[] => {
@@ -52,13 +41,17 @@ export const leavesOf = (data: Data, prefix: Path = []): readonly Leaf[] => {
     }
 };
 
+/** Whether two data have leaves at the same paths, whatever the order of a struct's fields. */
 export const sameShape = (a: Data, b: Data): boolean => {
-    switch (a.kind) {
-        case "leaf": return b.kind === "leaf";
-        case "tuple": return b.kind === "tuple" && a.items.length === b.items.length && a.items.every((item, index) => sameShape(item, b.items[index]));
-        case "struct": return b.kind === "struct" && a.fields.length === b.fields.length
-            && a.fields.every(([name, field], index) => b.fields[index][0] === name && sameShape(field, b.fields[index][1]));
-    }
+    const paths = new Set(leavesOf(a).map(leaf => JSON.stringify(leaf.path)));
+    const others = leavesOf(b);
+    return others.length === paths.size && others.every(leaf => paths.has(JSON.stringify(leaf.path)));
+};
+
+/** Data of another's shape with its leaves in that one's order. */
+export const inOrderOf = (data: Data, other: Data): readonly Leaf[] => {
+    const leaves = new Map(leavesOf(data).map(leaf => [JSON.stringify(leaf.path), leaf]));
+    return leavesOf(other).flatMap(leaf => leaves.get(JSON.stringify(leaf.path)) ?? []);
 };
 
 /** Rebuilds data with each leaf replaced. */
@@ -85,8 +78,4 @@ export const materialize = (data: Data): Expression => {
         case "tuple": return { kind: "array", items: data.items.map(materialize) };
         case "struct": return { kind: "record", fields: data.fields.map(([name, field]) => [name, materialize(field)]) };
     }
-};
-
-export const requireSameShape = (node: Node, a: Data, b: Data): void => {
-    if (!sameShape(a, b)) fail(node, "both values must have the same shape");
 };

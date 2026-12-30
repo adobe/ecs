@@ -2,12 +2,15 @@
 import type { Path } from '../world/kernel.js';
 import { record } from './booleans.js';
 import { local, type Expression, type Missing, type Statement } from './ir.js';
+import { isWhole, wholesOf, type Shape } from './shapes.js';
 import { fresh, type Unit } from './unit.js';
 
 /** A value a snapshot is given: what each of its leaves is, and whether what is at a path isn't missing, null where it never is. */
 export type Source = {
     readonly read: (path: Path) => Expression;
     readonly present: (path: Path, missing: Missing) => Expression | null;
+    /** What it is at a path, by its type. */
+    readonly shape: (path: Path) => Shape;
 };
 
 /** A source with what it gives each local its snapshot has made. */
@@ -88,10 +91,15 @@ export const assignSnapshot = (unit: Unit, snapshot: Snapshot, source: Source): 
     return () => sets(snapshot, added, undefined);
 };
 
-/** Whether what is around a snapshot's leaves, under `path`, may be missing as a whole, by the values it has been given so far. */
-export const mayLackWhole = (snapshot: Snapshot, path: Path): boolean => [...snapshot.leaves.values()].some(leaf =>
-    leaf.path.length > path.length && path.every((name, index) => leaf.path[index] === name)
-    && leaf.path.slice(path.length).some((_, depth) => [snapshot.bound, ...snapshot.assigned].some(source => source.present(leaf.path.slice(0, path.length + depth), "undefined") !== null)));
+/** Whether a tuple or struct a snapshot holds at `path`, or inside it, may be missing as a whole, by the values it has been given so far. */
+export const mayLackWhole = (snapshot: Snapshot, path: Path): boolean => {
+    const sources = [snapshot.bound, ...snapshot.assigned];
+    const lacks = (at: Path): boolean => sources.some(source => source.present(at, "undefined") !== null);
+    const known = sources.map(source => source.shape(path)).find(isWhole);
+    if (known !== undefined) return wholesOf(known).some(inner => lacks([...path, ...inner]));
+    return [...snapshot.leaves.values()].some(leaf => leaf.path.length > path.length && path.every((name, index) => leaf.path[index] === name)
+        && leaf.path.slice(path.length).some((_, depth) => lacks(leaf.path.slice(0, path.length + depth))));
+};
 
 /** The locals a snapshot has made. */
 export const snapshotLocals = (snapshot: Snapshot): ReadonlySet<number> => new Set([...snapshot.held.values(), ...snapshot.leaves.values()].map(item => item.local));

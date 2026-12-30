@@ -7,6 +7,7 @@ import { local, number, type Expression } from './ir.js';
 import { propertyKey, type Key } from './key.js';
 import type { Out } from './out.js';
 import { requirePresent, requireReadable } from './scalar.js';
+import { isWhole, shapeOf } from './shapes.js';
 import type { Scope } from './scope.js';
 import { orElse, presentTest, shapeAs, sourceOf } from './fallback.js';
 import { children, patternNames } from './estree.js';
@@ -48,9 +49,15 @@ export const declared = (node: Identifier, value: Value, binding: Binding, scope
             if (expression.kind === "resource" && expression.path.length === 1 && typeof only === "number" && unit.readInPlace.has(expression.index)) {
                 return { kind: "dynamic", expression: copy({ kind: "resourceElement", index: expression.index, element: number(only) }) };
             }
+            const shape = shapeOf(unit, value);
+            // One of a type the build reads is held by its leaves, which WASM has where it hasn't the value whole.
+            if (binding !== "const" && isWhole(shape)) return held();
             // Resources and args don't change while a kernel runs, but for the elements it writes, so a const can alias them.
             const constant = expression.kind === "resource" || expression.kind === "args" || expression.kind === "shared";
-            return binding === "const" && constant ? value : { kind: "dynamic", expression: copy(expression) };
+            if (binding === "const" && constant) return value;
+            const copied = copy(expression);
+            if (copied.kind === "local" && isWhole(shape)) unit.localShapes.set(copied.local, shape);
+            return { kind: "dynamic", expression: copied };
         }
         case "tuple": case "struct": {
             if (binding !== "const") return held();
