@@ -98,6 +98,9 @@ export const access = (value: Value, key: Key, node: Node, scope: Scope, optiona
             if (name === "up" && scope.unit.up !== null) return { kind: "found", lookup: signature.lookups.length, expression: local(scope.unit.up) };
             return fail(node, "the context holds the declared resources, lookup, reduce and up, and commands");
         case "resources": {
+            const constant = key.kind === "binding" ? scope.unit.constants.get(key.name) : undefined;
+            if (typeof constant === "number") return scalarValue(number(constant));
+            if (typeof constant === "boolean") return scalarValue({ kind: "boolean", value: constant });
             const index = key.kind === "binding" ? signature.resources.indexOf(key.name) : -1;
             if (key.kind !== "binding" || index < 0) return fail(node, `${key.kind === "binding" ? key.name : "resources"} is not in resources read`);
             scope.unit.used.resources.add(key.name);

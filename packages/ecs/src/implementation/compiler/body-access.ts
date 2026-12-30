@@ -28,6 +28,11 @@ export type Used = {
 /** Where a body, or a declaration's lists, gives a resource a value: its key as written, and how. */
 export type Assignment = { readonly key: Node; readonly verb: "assigns" | "reduces into" };
 
+/** Where a body gives resources values, and the expressions reading them, `resources[key]`, with the keys it reads otherwise. */
+export type ResourceUses = { readonly assignments: Assignment[]; readonly reads: { readonly at: Node; readonly key: Node; readonly name: string }[]; readonly otherReads: { readonly key: Node; readonly name: string }[] };
+
+export const noUses = (): ResourceUses => ({ assignments: [], reads: [], otherReads: [] });
+
 type Commanded = { readonly spawn: ReadonlySet<string>; readonly add: ReadonlySet<string>; readonly remove: ReadonlySet<string>; readonly despawn: boolean };
 
 const unknownAt = (at: Node, why: string): Used => ({ query: null, rowLost: { at, why }, resources: null, lookups: null, up: null, commands: null });
@@ -165,17 +170,17 @@ const isGroup = (name: string): name is Group => name === "resources" || name ==
  * destructured by them, and never passed on, aliased or spread. A lookup's results are followed where each is indexed
  * by such keys or tested, directly or through a `const` declared once; a lookup through an index's lists where they're
  * read for `length` and `changed`, and their rows from `at` as a lookup's results are. A row whose declaration takes it
- * `whole` isn't followed. Adds to `assignments` each place it sees the body give a resource a value.
+ * `whole` isn't followed. Adds to `uses` each place it sees the body give a resource a value or read one.
  */
-export const usedBy = (declaration: ObjectExpression, body: Node, module: ModuleScope, positions: { readonly row: number; readonly context: number }, assignments: Assignment[] = []): Used => {
-    const used = followedBy(declaration, body, module, positions, assignments);
+export const usedBy = (declaration: ObjectExpression, body: Node, module: ModuleScope, positions: { readonly row: number; readonly context: number }, uses: ResourceUses = noUses()): Used => {
+    const used = followedBy(declaration, body, module, positions, uses);
     const changed = used.lookupChanged === undefined ? {} : { lookupChanged: used.lookupChanged };
     if (takesRowWhole(declaration)) return { query: null, resources: used.resources, lookups: used.lookups, up: used.up, commands: used.commands, ...changed };
     // A body without a row loses none.
     return positions.row < 0 && used.rowLost !== undefined ? { query: used.query, resources: used.resources, lookups: used.lookups, up: used.up, commands: used.commands, ...changed } : used;
 };
 
-const followedBy = (declaration: ObjectExpression, body: Node, module: ModuleScope, positions: { readonly row: number; readonly context: number }, assignments: Assignment[]): Used => {
+const followedBy = (declaration: ObjectExpression, body: Node, module: ModuleScope, positions: { readonly row: number; readonly context: number }, { assignments, reads, otherReads }: ResourceUses): Used => {
     if (!isFunctionBody(body)) return unknownAt(body, "its body isn't a function written in place");
     if (body.type === "FunctionExpression" && mentions(body.body, "arguments")) return unknownAt(body, "it reads `arguments`");
     // Code `eval` runs can use anything.
@@ -231,7 +236,7 @@ const followedBy = (declaration: ObjectExpression, body: Node, module: ModuleSco
     const followed = new Set<Node>();
 
     /** Reads `pattern`'s computed module-scope keys; false when it does anything else. Named properties go to `named`. */
-    const destructure = (pattern: Pattern, named: (property: string, value: Pattern) => boolean, keyed: (key: string) => void): boolean => {
+    const destructure = (pattern: Pattern, named: (property: string, value: Pattern) => boolean, keyed: (key: string, node: Node) => void): boolean => {
         if (pattern.type !== "ObjectPattern") return false;
         for (const property of pattern.properties) {
             if (property.type === "RestElement") return false;
@@ -241,7 +246,7 @@ const followedBy = (declaration: ObjectExpression, body: Node, module: ModuleSco
             }
             const key = keyOf(property.key);
             if (key === null) return false;
-            keyed(key);
+            keyed(key, property.key);
         }
         return true;
     };
@@ -258,7 +263,7 @@ const followedBy = (declaration: ObjectExpression, body: Node, module: ModuleSco
             if (!destructure(pattern, lookupNamed, () => { lookupsKnown = false; })) lookupsKnown = false;
         }
         else if (group === "resources") {
-            if (!destructure(pattern, () => false, key => resources.read.add(key))) resourcesKnown = false;
+            if (!destructure(pattern, () => false, (key, node) => { resources.read.add(key); otherReads.push({ key: node, name: key }); })) resourcesKnown = false;
         }
         else if (group === "up") {
             if (!destructure(pattern, () => false, key => up.add(key))) upKnown = false;
@@ -457,7 +462,12 @@ const followedBy = (declaration: ObjectExpression, body: Node, module: ModuleSco
         }
         const use = deepUseOf(parent, ancestors, at - 1);
         if (use === null) return unknownGroup(group);
-        if (use.read) resources.read.add(key);
+        if (use.read) {
+            resources.read.add(key);
+            // One changed in part or written too is a place, not a value.
+            if (use.write || use.mutate) otherReads.push({ key: property, name: key });
+            else reads.push({ at: parent, key: property, name: key });
+        }
         if (use.write) {
             resources.write.add(key);
             assignments.push({ key: property, verb: "assigns" });

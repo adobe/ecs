@@ -45,6 +45,7 @@ import { traitChangesBenchmarks } from "./trait-changes.js";
 import { transientBenchmarks } from "./transients.js";
 import { referenceBenchmarks } from "./references.js";
 import { splitBenchmarks } from "./splits.js";
+import { literalBenchmarks } from "./literals.js";
 
 /** A world whose kernels run on this thread, which the benchmarks without a placement measure; `workers` ones use the pool. */
 const inline = (): World => createWorld({ [workers]: 0 });
@@ -825,4 +826,5 @@ export const benchmarks: readonly Benchmark[] = [
     ...traitChangesBenchmarks,
     ...transientBenchmarks,
     ...referenceBenchmarks,
+    ...literalBenchmarks,
 ];

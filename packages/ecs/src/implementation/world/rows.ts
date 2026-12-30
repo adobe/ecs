@@ -11,6 +11,7 @@ import { copyArray, readArray, readString, writeArray, writeString } from './rec
 import { archetypeWord, entityArchetype, entityRow, entityWords, generationOf, generationScale, generationWord, indexOf, locate, rowWord } from './entities.js';
 import { ownTag } from './move-log.js';
 import { resourceCell } from './resources.js';
+import { checkSingle, singleTypeOf } from './single-resources.js';
 import { labelOf } from '../../interface/registry/names.js';
 import { idOf, type Key, type State } from './state.js';
 import { tablesReader } from './tables-read.js';
@@ -724,6 +725,7 @@ export const createContext = (state: State, declaration: Pick<Resolved, "lookup"
             return array;
         };
         keys.forEach((key, i) => {
+            const single = writes.has(key) ? singleTypeOf(key) : null;
             Object.defineProperty(values, key, {
                 get: () => {
                     const storage = storages[i];
@@ -732,7 +734,7 @@ export const createContext = (state: State, declaration: Pick<Resolved, "lookup"
                     const cell = resourceCell(state, key);
                     return valueIn(i, cell.storage, cell.row);
                 },
-                set: writes.has(key) ? (next: unknown) => {
+                set: single !== null ? (next: unknown) => checkSingle(key, single.value, next) : writes.has(key) ? (next: unknown) => {
                     let storage = storages[i];
                     let at = row;
                     if (storage === undefined) {

@@ -471,28 +471,26 @@ one thread (`workers: 0`), M4 Max, fastest run:
 
 ## Resources of one value
 
-What inlining a resource whose type is one literal, `{ type: -9.8 }`, would gain. The same system with a module
-constant, a resource of type `F32` or `I32`, and one of the literal type as it runs today: `workers: 0`, M4 Max, node,
-median ns a row of five processes of `pnpm perf` each, whose kernels vary by at most 14% and bodies as written by 11%.
-The benchmarks aren't kept.
+The build writes a resource whose type is one literal, `{ type: -9.8 }`, where it's read, in kernels and bodies as
+written. `literals.ts` measures it against the same systems reading resources that may change: `workers: 0`, M4 Max,
+node, 1M rows, median ns a row of five processes of `pnpm perf` each.
 
-| Over 100K / 1M rows | Constant | `F32` or `I32` resource | Literal resource |
-| --- | --- | --- | --- |
-| Kernel branching on it, both arms arithmetic | 0.082 / 0.079 | 0.21 / 0.22 | 2.5 / 3.7 |
-| Kernel branching on it, the arm not taken `Math.sin` and `Math.exp` | 0.082 / 0.078 | 36 / 36 | 2.6 / 3.7 |
-| Kernel, `x * a + v * b` | 0.100 / 0.097 | 0.085 / 0.080 | 0.68 / 0.67 |
-| Kernel, `x * a + v * a`, `a` 1 | 0.117 / 0.114 | 0.084 / 0.079 | 0.68 / 0.68 |
-| Kernel, `(n + 7) % a` of an `I32` | 0.158 / 0.154 | 5.2 / 5.6 | 0.61 / 0.61 |
-| As written, branching on it | 2.7 / 3.5 | 6.0 / 6.4 | 5.6 / 5.9 |
-| As written, `x * a + v * b` | 3.4 / 4.2 | 14.6 / 15.2 | 11.3 / 12.0 |
+| Benchmark | Literal, stored | Literal, inlined | Resource, before | Resource, now |
+| --- | --- | --- | --- | --- |
+| `branch` | 3.61 | 0.079 | 0.221 | 0.184 |
+| `arithmetic` | 0.67 | 0.082 | 0.080 | 0.082 |
+| `move` | 2.15 | 0.244 | 0.228 | 0.235 |
+| `remainder` | 0.60 | 0.147 | 5.54 | 5.56 |
+| `written` | 11.9 | 3.81 | 15.1 | 15.3 |
 
-- **A literal resource costs a kernel its WASM today:** its layout is a constant, which holds no scalar, so the
-  generator takes it for a value that isn't a number and the JS kernel runs.
-- **Branches gain** from the arm not taken going: a kernel evaluates both arms of a branch on a resource in every row,
-  imports included, though the test is the same for the whole call.
-- **Remainders gain** from the divisor being known, which a multiply replaces.
-- **Plain arithmetic loses** 18–44% to the constant, and nothing folds: a resource is already one parameter a call.
-- **Bodies as written gain** 1.8–4.3×, the resource read in every row going.
+- **Stored, a literal cost a kernel its WASM:** its layout is a constant, which holds no scalar, so the JS kernel ran.
+- **A branch's other arm goes, a remainder's divisor becomes a multiply,** and a body as written reads no resource.
+- **Constant and splatted vectors are made once, before a loop's groups,** not in each. A module constant or literal in
+  SIMD arithmetic took 18–44% longer than an `F32` resource: the engine makes a `v128.const` again each time round. A
+  dense column's body of 22 constants went 0.63 → 0.29 ns a row, an interleaved struct's of two 0.39 → 0.31, one of 32
+  2.63 → 2.62, and `branch resource` 0.22 → 0.17–0.18. Every other kernel measured stayed within noise.
+- **Without SIMD** the literals run 0.07–0.64 of their stored times, and as JS kernels 0.31 (`branch`), 0.89
+  (`remainder`) and the same (`arithmetic`, `move`).
 
 ## Modeling components
 

@@ -41,6 +41,7 @@ import {
 } from './tail-blocks.js';
 import { defaultOf, type Key } from './state.js';
 import { isThenable, returnedPromise } from './failures.js';
+import { checkSingle, singleTypeOf } from './single-resources.js';
 import {
     completionCapacityWord, completionMessage, completionOffsetWord, completionSystems, executedFlag, failedFlag, payloadCapacityWord, payloadCount,
     payloadInput, payloadOffsetWord, payloadSequence, payloadSystems, ranFlag, resultEnd, resultFields, resultFlags, resultStart, ringBaseWord, ringCapacityWord,
@@ -872,12 +873,13 @@ export const createThreadRunner = (host: RunnerHost, leaf: Leaf, records: Readon
     if (resourceKeys.length > 0) {
         const values = own();
         resourceKeys.forEach((key, k) => {
+            const single = writes.has(key) ? singleTypeOf(key) : null;
             Object.defineProperty(values, key, {
                 get: () => {
                     const { storage, row } = cellFor(k);
                     return storage === undefined ? undefined : readCell(storage, row);
                 },
-                set: writes.has(key) ? (next: unknown) => {
+                set: single !== null ? (next: unknown) => checkSingle(key, single.value, next) : writes.has(key) ? (next: unknown) => {
                     const { storage, row } = cellFor(k);
                     if (storage === undefined) return;
                     writeCell(storage, row, next);

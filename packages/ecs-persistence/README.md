@@ -61,6 +61,9 @@ const spawned = await spawn({ world: other, snapshot: loaded });
 - `encode` writes it as bytes, and `decode(bytes, { by })` reads them back by the trait `by`, viewing each column's
   bytes where they are in the buffer. It refuses bytes naming a component or resource the trait doesn't cover, or
   covers with another schema, so a document's bytes can't be loaded as settings, nor the reverse.
+  That includes a covered resource whose type is one literal: once `{ type: -9.8 }` becomes `{ type: -1.6 }` or
+  `{ type: number }`, bytes saved before are refused whole, with `Resource "gravity" has another schema here than in
+  this snapshot.` A constant needs no saving, so leave the trait off it.
 - `spawn({ world, snapshot, entities? })` spawns an entity for each of the snapshot's and sets its resources, its entity values
   naming the entities spawned for theirs. An entity value naming an entity outside the snapshot follows what
   despawning that entity would do: an entity it owns isn't spawned, nor what that owns, and the result counts them in

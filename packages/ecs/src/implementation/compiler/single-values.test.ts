@@ -18,9 +18,14 @@ export const nothing = Symbol();
 export const speed = Symbol();
 export const side = Symbol();
 export const Written = [speed, gravity] as const;
+export const negativeZero = Symbol();
+export const height = Symbol();
 type Named = 3;
 export const named = Symbol();
 declare module "@adobe/ecs" {
+    interface Components {
+        [height]: { type: F32 };
+    }
     interface Resources {
         [gravity]: { type: -9.8; default: -9.8 };
         [debug]: { type: true };
@@ -29,6 +34,7 @@ declare module "@adobe/ecs" {
         [named]: { type: Named };
         [speed]: { type: F32 };
         [side]: { type: "left" | "right"; default: "left" };
+        [negativeZero]: { type: -0 };
     }
 }
 `;
@@ -55,7 +61,7 @@ beforeAll(async () => {
 
 const imports = `import { System } from "@adobe/ecs";
 import * as Keys from "./keys.js";
-import { debug, gravity, mode, named, nothing, side, speed } from "./keys.js";
+import { debug, gravity, height, mode, named, negativeZero, nothing, side, speed } from "./keys.js";
 import { limit } from "library";
 `;
 const compile = (code: string): Promise<MemoryCompiled> => compiler.compile("/app/systems.ts", `${imports}${code}`, index => JSON.stringify(`kernel:${index}`));
@@ -121,5 +127,62 @@ describe("assigning a resource whose declared type is one value", () => {
         expect(await outcome(per("resources[speed] = resources[gravity]; resources[side] = 'right'; const { [mode]: m } = resources; console.log(m, resources[debug]);"))).toBe("compiled");
         expect(await outcome(per("const gravity = speed; resources[gravity] = 1;"))).not.toContain("declared type is one value");
         expect(await outcome(per("const given = {}; given[gravity] = 1;"))).toBe("compiled");
+    });
+});
+
+describe("reading a resource whose declared type is one value", () => {
+    const codeOf = async (code: string): Promise<string> => {
+        const compiled = await compile(code);
+        if ("failure" in compiled) throw new Error(compiled.failure);
+        return [compiled.code, ...compiled.kernels].join("\n");
+    };
+    /** The resources a system's inferred access says it reads. */
+    const readsIn = (code: string): string | undefined => /resources: \{ read: \[([^\]]*)\]/.exec(code)?.[1];
+
+    it.each([
+        ["resources[gravity] * 2", "(-9.8) * 2"], ["2 - resources[gravity]", "2 - (-9.8)"], ["-resources[gravity]", "-(-9.8)"], ["resources[gravity] ** 2", "(-9.8) ** 2"],
+        ["resources[gravity].toFixed(1)", "(-9.8).toFixed(1)"], ["resources[debug] ? 1 : 2", "(true) ? 1 : 2"], ["resources[mode] === 'all'", `("all") === "all"`],
+        ["resources[nothing] ?? 1", "(null) ?? 1"], ["resources[negativeZero]", "(-0)"], ["resources[Keys.gravity]", "(-9.8)"], ["resources[limit]", "(-4)"], ["{ gravity: resources[gravity] }", "gravity: (-9.8)"],
+    ])("writes %s as %s in a body run as written, and leaves it out of what the system reads", async (read, written) => {
+        const code = await codeOf(per(`const x = ${read}; console.log(x, resources[speed]);`));
+        expect(code).toContain(written);
+        expect(readsIn(code)).toBe("speed");
+    });
+
+    it("keeps one the body also destructures, or reads where a statement starts, as read", async () => {
+        const destructured = await codeOf(per("const { [gravity]: g } = resources; console.log(g, resources[gravity]);"));
+        expect(destructured).toContain("console.log(g, (-9.8))");
+        expect(readsIn(destructured)).toBe("gravity");
+        const started = await codeOf(per("resources[gravity]; console.log(resources[gravity]);"));
+        expect(started).toContain("resources[gravity];");
+        expect(readsIn(started)).toBe("gravity");
+    });
+
+    it("leaves a body given by name, conditions, change filters and names that hide the key as written", async () => {
+        const named = await codeOf("const body = ({ resources }) => { console.log(resources[gravity]); };\nexport const system = System.create({}, body);");
+        expect(named).toContain("console.log(resources[gravity])");
+        expect(readsIn(named)).toBe("gravity");
+        const conditioned = await codeOf("export const system = System.create({ resources: { not: [nothing], changed: [gravity] } }, ({ resources }) => { console.log(resources[debug], resources[gravity]); });");
+        expect(conditioned).toMatch(/not: \[nothing\],\s+changed: \[gravity\]/);
+        expect(conditioned).toContain("console.log((true), (-9.8))");
+        expect(await codeOf(per("const inner = (resources) => resources[gravity]; console.log(inner({}));"))).toContain("resources[gravity]");
+    });
+
+    it.each([
+        ["indexed", "(row, { resources }) => { row[height] = resources[debug] ? row[height] + resources[gravity] * 0.5 : 0; }"],
+        ["destructured", "(row, { resources: { [gravity]: g, [debug]: d } }) => { row[height] = d ? row[height] + g * 0.5 : 0; }"],
+    ])("folds it into a kernel's JS and program, %s", async (_, body) => {
+        const compiled = await compile(`export const system = System.create({ kernel: "wasm", components: { with: [height] } }, ${body});`);
+        if ("failure" in compiled) throw new Error(compiled.failure);
+        expect(compiled.kernels[0]).not.toContain("resources[0]");
+        expect(compiled.kernels[0]).toContain("-9.8");
+        // The branch is gone, and what's the same for every row computed.
+        expect(compiled.code).toContain(`program: { "locals": 0, "handles": 0, "body": [{ "kind": "store", "column": 0, "value": { "kind": "binary", "operator": "+", "left": { "kind": "column", "column": 0 }, "right": { "kind": "number", "value": (-4.9) } } }`);
+        expect(compiled.code).toContain("}], shapes: [], resources: []");
+    });
+
+    it("writes it in a GPU kernel", async () => {
+        const compiled = await compile(`export const system = System.create({ kernel: "gpu", components: { with: [height] } }, (row, { resources }) => { row[height] = row[height] * resources[gravity]; });`);
+        expect("failure" in compiled ? compiled.failure : compiled.code).toContain(`"value": (-9.8)`);
     });
 });

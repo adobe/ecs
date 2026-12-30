@@ -13,6 +13,7 @@ import type { Expression, Statement } from './ir.js';
 import { localName, printExpression, printStatements } from './print.js';
 import { printProgram, programDeclarations, type LookupLeaf } from './print-program.js';
 import { toProgram, type Refusal } from './program.js';
+import type { Inlined } from './single-values.js';
 import { serialize } from './serialize.js';
 import { unstored } from './shapes.js';
 import { unconditionalChunks } from './stamps.js';
@@ -143,7 +144,7 @@ const loops = (statements: readonly Program.Statement[]): boolean => statements.
 });
 
 /** `target` "gpu" also checks, before anything runs, what only a GPU kernel can't do; schemas are checked at registration. */
-export const compileKernel = (declaration: ObjectExpression, body: Node, module: Module, target: "cpu" | "gpu" = "cpu", link: Link | null = null, tried = false, packages: PackageCopies | null = link?.packages ?? null): CompiledKernel => {
+export const compileKernel = (declaration: ObjectExpression, body: Node, module: Module, target: "cpu" | "gpu" = "cpu", link: Link | null = null, tried = false, packages: PackageCopies | null = link?.packages ?? null, constants: ReadonlyMap<string, Inlined> = new Map()): CompiledKernel => {
     if (body.type !== "ArrowFunctionExpression" && body.type !== "FunctionExpression") {
         return fail(body, "a kernel body must be an inline function");
     }
@@ -151,7 +152,7 @@ export const compileKernel = (declaration: ObjectExpression, body: Node, module:
     if (body.params.length > 3) return fail(body, "a kernel body takes its row, context and input");
     const compileBody = (readInPlace: ReadonlySet<number>) => {
         const lists = createLists(module, link, [declaration, body]);
-        const unit = createUnit(signature(declaration, module.bindings, lists), module, lists, expression, statement, link, target, tried, packages, readInPlace);
+        const unit = createUnit(signature(declaration, module.bindings, lists), module, lists, expression, statement, link, target, tried, packages, readInPlace, constants);
         for (const name of unit.signature.lookups.flatMap(lookup => lookup.read)) {
             const problem = unstored(unit, name);
             if (problem !== null) return fail(declaration, `a lookup reads ${problem}`);

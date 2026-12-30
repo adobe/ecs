@@ -562,6 +562,51 @@ test("a second instance of the plugin in one bundle does nothing, as when an app
     expect(runs(await import(/* @vite-ignore */ description.url), description)).toEqual([6, 8]);
 });
 
+test("serve compiles a resource's readers again when its type goes from one value to any, and back", async () => {
+    const keys = join(directory, "fixed-keys.ts");
+    const readers = join(directory, "fixed-readers.ts");
+    const declareKeys = (type: string) => writeFileSync(keys, `export const pull = Symbol();
+export const height = Symbol();
+declare module "@adobe/ecs" { interface Components { [height]: { type: number } } interface Resources { [pull]: { type: ${type}; default: -9.8 } } }
+`);
+    declareKeys("-9.8");
+    writeFileSync(readers, `import { System } from ${source("../../interface/system/system.ts")};
+import { height, pull } from "./fixed-keys.ts";
+export const written = System.create(({ resources }) => { console.log(resources[pull]); });
+export const kernel = System.create({ kernel: true, components: { with: [height] } }, (row, { resources }) => { row[height] = resources[pull]; });
+`);
+    await serve(async server => {
+        const compiled = async () => (await server.transformRequest(readers, { ssr: true }))?.code ?? "";
+        const inlined = await compiled();
+        expect(inlined).toContain("console.log((-9.8))");
+        expect(inlined).toContain(" resources: [],");
+        declareKeys("number");
+        server.watcher.emit("change", keys);
+        await expect.poll(compiled).toMatch(/console\.log\(resources\[.*pull\]\)/);
+        expect(await compiled()).not.toContain(" resources: [],");
+        declareKeys("-9.8");
+        server.watcher.emit("change", keys);
+        await expect.poll(compiled).toContain("console.log((-9.8))");
+    });
+});
+
+test("a library's build leaves reads of a resource of one value for the application's", async () => {
+    const library = join(directory, "fixed-library");
+    mkdirSync(library, { recursive: true });
+    writeFileSync(join(library, "package.json"), JSON.stringify({ name: "fixed-library", version: "1.0.0", type: "module" }));
+    writeFileSync(join(library, "index.ts"), `import { System } from "@adobe/ecs";
+export const pull = Symbol();
+declare module "@adobe/ecs" { interface Resources { [pull]: { type: -9.8; default: -9.8 } } }
+export const read = System.create(({ resources }) => resources[pull]);
+`);
+    const output = await build({
+        configFile: false, logLevel: "silent", root: library, plugins: [plugin({ library: true })],
+        build: { write: false, minify: false, lib: { entry: join(library, "index.ts"), formats: ["es"] }, rolldownOptions: { external: ["@adobe/ecs"] } },
+    });
+    const [chunk] = (Array.isArray(output) ? output : [output]).flatMap((result: Rollup.RollupOutput | Rollup.RollupWatcher) => "output" in result ? result.output : []);
+    expect(chunk?.type === "chunk" ? chunk.code : "").toContain("resources[pull]");
+});
+
 test("a build failing for a kernel requiring WASM says only why, emitting no kernel", async () => {
     const requiring = join(directory, "requiring-wasm.js");
     writeFileSync(requiring, `import { System } from ${source("../../interface/system/system.ts")};

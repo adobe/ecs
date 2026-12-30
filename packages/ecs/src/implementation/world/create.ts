@@ -35,6 +35,7 @@ import { refreshDirectories } from './directories.js';
 import { createRegistrar, type Registration } from './register.js';
 import type { Schedule } from '../../interface/registry/schedule.js';
 import { ensureResources, findResource, initialOf, setResource } from './resources.js';
+import { checkSingle, singleTypeOf } from './single-resources.js';
 import { activate, addedResourcesChanged, ensureAddedResources, syncSystemCrossing, placeSyncSystems, releaseDroppedSyncSystems, reorderRunners, type Ensured } from './activate.js';
 import { orderSyncSystems } from './sync-system-order.js';
 import { isObserver, isWorldWritten, kindOf, scheduleOf, type Composite } from '../../interface/registry/index.js';
@@ -272,7 +273,11 @@ export const createWorld = (resources: InitialResources = {}, options: WorldOpti
     for (const key of Object.getOwnPropertySymbols(resources)) {
         if (kindOf(key) !== "resource") throw new Error(`"${labelOf(key)}" isn't a registered resource: ${whyUnregistered(key)}.`);
         if (isWorldWritten(key)) throw new Error(`"${labelOf(key)}" is written only by the world.`);
-        initial.set(key, Reflect.get(resources, key));
+        const value: unknown = Reflect.get(resources, key);
+        const single = singleTypeOf(key);
+        // Every world starts it at that value, as its own.
+        if (single === null) initial.set(key, value);
+        else checkSingle(key, single.value, value);
     }
     const device = resources[gpuDevice] ?? null;
     const state = createState(shared, options.wasm ?? true, options.simd ?? true, device !== null, initial);

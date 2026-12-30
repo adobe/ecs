@@ -248,6 +248,9 @@ const readsArrays = (statements: readonly Statement[]): boolean => {
 /** A resource read in place: a typed array, or an array of structs, its bytes as a `Uint8Array`'s and its elements laid out as `items`. */
 export type WasmArray = { readonly name: keyof TypedArrays; readonly length: number; readonly items?: ArrayItems };
 
+/** Vectors a loop over groups of rows computes once: where in the code, that code, and each vector's local by what it holds. */
+type Invariants = { readonly at: number; readonly code: number[]; readonly vectors: Map<string, number> };
+
 export const generateWasmOrReason = (
     source: Program,
     columns: readonly WasmColumn[],
@@ -939,11 +942,11 @@ export const generateWasmOrReason = (
     /** In the interleaved loop, the program locals held as f32 lanes: numbers every assignment gives an f32 exactly. */
     let floatLocals: readonly boolean[] = [];
     /**
-     * While the interleaved loop is generated: the vectors the same in every group, by what they hold, each computed once
-     * into its local by `code` inserted at `at`, before the groups.
+     * While a loop over groups of rows is generated: the vectors the same in every group, by what they hold, each computed
+     * once into its local by `code` inserted at `at`, before the groups. Constants too: engines make them again each group.
      */
-    let invariants: { readonly at: number; readonly code: number[]; readonly vectors: Map<string, number> } | null = null;
-    /** Leaves a vector the same in every row, which `emitVector` computes: in the interleaved loop, once, before its groups. */
+    let invariants: Invariants | null = null;
+    /** Leaves a vector the same in every row, which `emitVector` computes: in a loop over groups of rows, once, before them. */
     const invariantVector = (key: string, emitVector: () => void): void => {
         if (invariants === null) return emitVector();
         let local = invariants.vectors.get(key);
@@ -3103,7 +3106,12 @@ export const generateWasmOrReason = (
     const vectorConstant = (values: readonly number[]): number[] => wide
         ? [...simd(vop.const), ...[0, 1].flatMap(lane => float64(values[lane] ?? 0))]
         : [...simd(vop.const), ...[0, 1, 2, 3].flatMap(lane => float32(values[lane] ?? 0))];
-    const splatConstant = (value: number): number[] => vectorConstant([value, value, value, value]);
+    /** Leaves a vector of constant lanes. */
+    const emitConstant = (values: readonly number[]): void => {
+        const constant = vectorConstant(values);
+        invariantVector(`constant ${constant.join()}`, () => { code.push(...constant); });
+    };
+    const emitSplatConstant = (value: number): void => emitConstant([value, value, value, value]);
     const arithmeticVector = wide
         ? { "+": vop.f64Add, "-": vop.f64Sub, "*": vop.f64Mul, "/": vop.f64Div }
         : { "+": vop.f32Add, "-": vop.f32Sub, "*": vop.f32Mul, "/": vop.f32Div };
@@ -3131,12 +3139,16 @@ export const generateWasmOrReason = (
     /** A value that's the same for every lane, splatted: demoted to f32 for f32 lanes, as a lane computes. */
     const emitSplat = (expression: Expression): void => {
         if (expression.kind === "number") {
-            code.push(...vectorConstant(new Array<number>(4).fill(expression.value)));
+            emitSplatConstant(expression.value);
             return;
         }
-        emit(expression);
-        if (wide) code.push(...simd(vop.f64Splat));
-        else code.push(op.f32DemoteF64, ...simd(vop.f32Splat));
+        const splat = (): void => {
+            emit(expression);
+            if (wide) code.push(...simd(vop.f64Splat));
+            else code.push(op.f32DemoteF64, ...simd(vop.f32Splat));
+        };
+        if (rowIndependent(expression)) invariantVector(`splat ${expressionKey(expression)}`, splat);
+        else splat();
     };
     /** `Math` functions with a vector equivalent; `fround` is the identity in f32 and a demotion and promotion in f64. */
     const emitVectorMath = (functionName: string, count: number): void => {
@@ -3217,22 +3229,26 @@ export const generateWasmOrReason = (
 
     const vectorTruthy = (type: Type): void => {
         if (type === "boolean") {
-            code.push(...splatConstant(0), ...simd(comparisonVector["!="] ?? vop.f32Ne));
+            emitSplatConstant(0);
+            code.push(...simd(comparisonVector["!="] ?? vop.f32Ne));
             return;
         }
         const value = scratch(v128Type);
-        code.push(op.localTee, ...unsigned(value), ...splatConstant(0), ...simd(comparisonVector["!="] ?? vop.f32Ne));
+        code.push(op.localTee, ...unsigned(value));
+        emitSplatConstant(0);
+        code.push(...simd(comparisonVector["!="] ?? vop.f32Ne));
         code.push(op.localGet, ...unsigned(value), op.localGet, ...unsigned(value), ...simd(comparisonVector["=="] ?? vop.f32Eq), ...simd(vop.and));
     };
     /** A lane mask as a value: 1 where set, 0 elsewhere. */
     const maskValue = (): void => {
-        code.push(...splatConstant(1), ...simd(vop.and));
+        emitSplatConstant(1);
+        code.push(...simd(vop.and));
     };
 
     const rowsEmit = (expression: Expression): void => {
         switch (expression.kind) {
-            case "number": code.push(...splatConstant(expression.value)); return;
-            case "boolean": code.push(...splatConstant(expression.value ? 1 : 0)); return;
+            case "number": return emitSplatConstant(expression.value);
+            case "boolean": return emitSplatConstant(expression.value ? 1 : 0);
             case "local": code.push(op.localGet, ...unsigned(rowsLocal(expression.local))); return;
             case "resource": case "args": case "shared": return emitSplat(expression);
             case "column":
@@ -3256,7 +3272,7 @@ export const generateWasmOrReason = (
                     const rightType = typeOf(right);
                     if (leftType === "mixed" || rightType === "mixed") throw unsupported("it compares with === or !== a value that may be a boolean or a number");
                     if (leftType !== rightType) {
-                        code.push(...splatConstant(operator === "===" ? 0 : 1));
+                        emitSplatConstant(operator === "===" ? 0 : 1);
                         return;
                     }
                 }
@@ -3420,12 +3436,15 @@ export const generateWasmOrReason = (
         groupRows = vectorLanes;
         const vectorEnd = scratch(i32Type);
         code.push(op.localGet, 1, op.localGet, 0, op.i32Sub, op.i32Const, ...signed(-groupRows), op.i32And, op.localGet, 0, op.i32Add, op.localSet, ...unsigned(vectorEnd));
+        const own: Invariants = invariants = { at: code.length, code: [], vectors: new Map() };
         code.push(op.block, 0x40, op.loop, 0x40);
         code.push(op.localGet, ...unsigned(rowLocal), op.localGet, ...unsigned(vectorEnd), op.i32GeS, op.brIf, 1);
         mask = null;
         rowsGroup();
         code.push(op.localGet, ...unsigned(rowLocal), op.i32Const, ...signed(groupRows), op.i32Add, op.localSet, ...unsigned(rowLocal), op.br, 0);
         code.push(op.end, op.end);
+        code.splice(own.at, 0, ...own.code);
+        invariants = null;
     };
     /** One group of a vector's lanes of rows, from the row local, under `mask` if any. */
     const rowsGroup = (): void => {
@@ -3692,7 +3711,8 @@ export const generateWasmOrReason = (
     const floatVector = (expression: Expression): void => {
         work.spent++;
         if (expression.kind === "number") {
-            code.push(...simd(vop.const), ...[0, 1, 2, 3].flatMap(() => float32(expression.value)));
+            const lanes = [0, 1, 2, 3].flatMap(() => float32(expression.value));
+            invariantVector(`constant bytes ${lanes.join()}`, () => { code.push(...simd(vop.const), ...lanes); });
             return;
         }
         if (hoisted.has(expression) || rowIndependent(expression)) {
@@ -3765,7 +3785,7 @@ export const generateWasmOrReason = (
         if (expression.kind === "number") {
             // `| 0` is JS's ToInt32, as `emitInteger` computes it.
             const bytes = new Uint8Array(new Int32Array(4).fill(expression.value | 0).buffer);
-            code.push(...simd(vop.const), ...bytes);
+            invariantVector(`constant bytes ${bytes.join()}`, () => { code.push(...simd(vop.const), ...bytes); });
             return;
         }
         if (hoisted.has(expression) || rowIndependent(expression)) {
@@ -4786,7 +4806,7 @@ export const generateWasmOrReason = (
         switch (expression.kind) {
             case "pack": code.push(op.localGet, ...unsigned(expression.pack.local)); return;
             case "load": return loadWindow(expression.column, expression.window);
-            case "constant": code.push(...vectorConstant(expression.values)); return;
+            case "constant": return emitConstant(expression.values);
             case "splat": return emitSplat(expression.expression);
             case "binary":
                 emitVectorExpression(expression.left);
@@ -5075,7 +5095,7 @@ export const generateWasmOrReason = (
                 elementAddress(expression.column);
                 loadLanes(laneBytes * vector);
                 return;
-            case "constant": code.push(...vectorConstant([0, 1, 2, 3].map(lane => expression.values[((laneBytes * vector + leafBytes * lane) % stride) / leafBytes] ?? 0))); return;
+            case "constant": return emitConstant([0, 1, 2, 3].map(lane => expression.values[((laneBytes * vector + leafBytes * lane) % stride) / leafBytes] ?? 0));
             case "splat": {
                 const rows = spreads.get(expressionKey(expression.expression));
                 if (rows === undefined) return emitSplat(expression.expression);
@@ -5106,12 +5126,15 @@ export const generateWasmOrReason = (
         groupRows = 4;
         const vectorEnd = scratch(i32Type);
         code.push(op.localGet, 1, op.localGet, 0, op.i32Sub, op.i32Const, ...signed(-4), op.i32And, op.localGet, 0, op.i32Add, op.localSet, ...unsigned(vectorEnd));
+        const own: Invariants = invariants = { at: code.length, code: [], vectors: new Map() };
         code.push(op.block, 0x40, op.loop, 0x40);
         code.push(op.localGet, ...unsigned(rowLocal), op.localGet, ...unsigned(vectorEnd), op.i32GeS, op.brIf, 1);
         mask = null;
         elementsGroup({ groups, packs, skipped: skippedSets }, null);
         code.push(op.localGet, ...unsigned(rowLocal), op.i32Const, 4, op.i32Add, op.localSet, ...unsigned(rowLocal), op.br, 0);
         code.push(op.end, op.end);
+        code.splice(own.at, 0, ...own.code);
+        invariants = null;
     };
     /**
      * Four rows' elements from the row local. `rows` is the rows' mask, in vectors of rows as `rowsOf` gives values:
@@ -5280,6 +5303,8 @@ export const generateWasmOrReason = (
         let acrossOnly = false;
         const generate = (scalarCount: number, mode: Mode): void => {
             code.length = 0;
+            // A mode that gave up midway leaves its loop's.
+            invariants = null;
             extraLocals.length = 0;
             rowsLocals.length = 0;
             // With reductions, the partials' address follows the scalars.
