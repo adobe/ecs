@@ -10,6 +10,6 @@ of one, which is how a new material starts; `materialsRevision` counts their edi
 Paints are materials tagged `isPaint`: what a voxel is coated with rather than made of. `layer` is the mode editing is
 in, `"material"` or `"paint"`, which `setLayer` switches.
 
-`seedMaterials` spawns each standard material, asphalt among them, and each standard paint, white, safety yellow and
+`standardMaterials` are the materials and paints every document has. `seedMaterials` spawns each standard material, asphalt among them, and each standard paint, white, safety yellow and
 other common colors, that a world lacks by name, and selects the first of each where none is; `selectedMaterial` is the
-material new voxels are filled with and `selectedPaint` the paint painting coats them with. `Material.all` lists them, in the order they were spawned.
+material new voxels are filled with and `selectedPaint` the paint painting coats them with. `Material.all` lists them, in the order they were added, which `materialOrder` keeps.

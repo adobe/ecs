@@ -3,7 +3,7 @@ import { standard } from "./function.standard.js";
 import type { StandardMaterial } from "./standard-material/standard-material.js";
 
 /** The materials a new world starts with: colors to build with, metallic or not, smooth or rough. */
-export const standardMaterials: readonly StandardMaterial[] = [
+export const buildingMaterials: readonly StandardMaterial[] = [
     standard("stone", [0.45, 0.43, 0.40, 1], 0.05, 0.85),
     standard("wood", [0.55, 0.35, 0.20, 1], 0, 0.75),
     standard("grass", [0.30, 0.55, 0.22, 1], 0, 0.95),

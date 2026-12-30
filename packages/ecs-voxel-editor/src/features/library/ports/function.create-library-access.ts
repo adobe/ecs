@@ -1,7 +1,6 @@
 // © 2026 Adobe. MIT License. See /LICENSE for details.
 import { Entity, type World } from "@adobe/ecs";
-import { addReference, loadDocument, nameDocument, serializeDocument } from "../../document/model/index.js";
-import { newDocument } from "../../voxels/model/index.js";
+import { addReference, loadDocument, nameDocument, serializeDocument, type VoxelFile } from "../../document/model/index.js";
 import { type Library, type LibraryAccess, setLibrary } from "../model/index.js";
 import { folderStore } from "./function.create-library-access/constant.folder-store.js";
 import { listEntries } from "./function.create-library-access/function.list-entries.js";
@@ -90,7 +89,7 @@ export const createLibraryAccess = (world: Pick<World, "run">): LibraryAccess & 
             }
         },
         create: async () => {
-            await world.run(newDocument, { size: [16, 16, 16], scale: [1, 1, 1] });
+            await world.run(loadDocument, { path: "", files: [["", JSON.stringify(emptyDocument)]] });
             await world.run(nameDocument, { path: null });
         },
         reference: async path => {
@@ -108,6 +107,12 @@ export const createLibraryAccess = (world: Pick<World, "run">): LibraryAccess & 
             }
         },
     };
+};
+
+/** A new document: a main model 16 voxels a side, holding nothing. */
+const emptyDocument: VoxelFile = {
+    format: "adobe-voxel", version: 1, main: "main", materials: [],
+    models: { main: { size: [16, 16, 16], scale: [1, 1, 1], voxels: { palette: [], runs: [] }, instances: [] } },
 };
 
 declare global {

@@ -3,6 +3,7 @@ import { Entity, System } from "@adobe/ecs";
 import { Material } from "./material/material.js";
 import { baseColor } from "./component.base-color.js";
 import { isPaint } from "./component.is-paint.js";
+import { materialOrder } from "./component.material-order.js";
 import { metallic } from "./component.metallic.js";
 import { name } from "./component.name.js";
 import { roughness } from "./component.roughness.js";
@@ -26,7 +27,7 @@ export const copyMaterial: System<{ readonly entity: Entity }, Entity> = System.
     const base = source[name].replace(/ \d+$/, "");
     let wanted = base;
     for (let n = 2; nameProblem(wanted, taken) !== null; n++) wanted = `${base} ${n}`;
-    const values = { [name]: wanted, [baseColor]: source[baseColor], [metallic]: source[metallic], [roughness]: source[roughness] };
+    const values = { [name]: wanted, [baseColor]: source[baseColor], [metallic]: source[metallic], [roughness]: source[roughness], [materialOrder]: all.length };
     const paint = source[isPaint] === true;
     const copy = paint ? commands.spawn([...Material.components, isPaint])({ ...values, [isPaint]: true }) : commands.spawn(Material.components)(values);
     if (paint) resources[selectedPaint] = copy;
