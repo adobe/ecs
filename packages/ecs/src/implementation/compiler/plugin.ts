@@ -172,7 +172,7 @@ const buildHost = (resolver: () => Rollup.PluginContext): LinkHost => ({
 });
 
 /**
- * Compiles kernel systems (`kernel: true` or `"gpu"`). Runs after TypeScript is stripped and before minification, so it sees plain JS
+ * Compiles kernel systems (`kernel: true`, `"wasm"` or `"gpu"`). Runs after TypeScript is stripped and before minification, so it sees plain JS
  * with source names. Each kernel's `create` becomes its own module at `description.url`: served from a
  * root-absolute url in dev, and emitted as a chunk in a build.
  *
@@ -391,7 +391,9 @@ const compilePlugin = (automatic: boolean): Plugin => {
                 if (!serve) return `import.meta.ROLLUP_FILE_URL_${emitChunk(this, buildId(id, index), hash)}`;
                 // Served to node, a kernel's module is its url, so a pool's workers, which import it outside the server, read it too.
                 return JSON.stringify(ssr ? inlinePlaceholder(index, hash) : serveUrl(id, index, hash));
-            }, linker, automatic, moduleLabelOf(id, packageOf));
+            }, linker, automatic, moduleLabelOf(id, packageOf), undefined, undefined,
+            // Loads the WASM generator, which other builds don't need.
+            async (sites, nodes) => (await import("./describe.js")).withoutWasm(sites, nodes));
             const result = ssr && transformed !== null && !("failure" in transformed) ? { ...transformed, code: inlineKernels(transformed.code, transformed.kernels, hashes) } : transformed;
             const parent = id.split("?")[0] ?? id;
             if (result === null) {

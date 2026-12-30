@@ -225,6 +225,17 @@ System.create({
     components: { with: [velocity] },
 }, () => {});
 
+// A kernel requiring WASM takes all a kernel does.
+System.create({
+    kernel: "wasm",
+    components: { with: [target, position], changed: [target] },
+    lookup: { targets: { with: [velocity] } },
+}, (row, { lookup, commands }) => {
+    const found = lookup.targets(row[target]);
+    if (found === null) commands.despawn(row.entity);
+    else row[position] = found[velocity];
+});
+
 // GPU kernels: everything kernels can't do, and no lookups, change filters or commands.
 System.create({
     kernel: "gpu",
@@ -255,7 +266,7 @@ System.create({
 });
 
 System.create({
-    // @ts-expect-error a kernel is true, false or "gpu"
+    // @ts-expect-error a kernel is true, false, "wasm" or "gpu"
     kernel: "cpu",
 }, () => {});
 
@@ -266,6 +277,10 @@ System.create({ kernel: false, components: { with: [label, path] } }, () => {});
 System.create({
     // @ts-expect-error a system without components runs once, so there's nothing to compile
     kernel: true,
+}, () => {});
+System.create({
+    // @ts-expect-error a system without components runs once, so there's nothing to compile to WASM either
+    kernel: "wasm",
 }, () => {});
 System.create({
     // @ts-expect-error a system without components runs once, so there's nothing to compile, for the GPU either
@@ -444,6 +459,8 @@ System.create({ readonly: true }, ({ resources }) => {
 System.create({ readonly: true }, (_context, input: { readonly count: number }) => { void input; });
 // @ts-expect-error a readonly system isn't a kernel
 System.create({ readonly: true, kernel: true, components: { with: [position] } }, () => {});
+// @ts-expect-error a readonly system isn't a WASM kernel
+System.create({ readonly: true, kernel: "wasm", components: { with: [position] } }, () => {});
 // @ts-expect-error a readonly system isn't a GPU kernel
 System.create({ readonly: true, kernel: "gpu", components: { with: [position] } }, () => {});
 System.create({ readonly: true, kernel: false, components: { with: [position] } }, () => {});
@@ -468,3 +485,5 @@ System.create({ target: "entity", components: { with: [position] } }, row => { v
 System.create({ target: "entity" }, (_context, input: OnOne) => { void input; });
 // @ts-expect-error not a kernel
 System.create({ target: "entity", kernel: true, components: { with: [position] } }, (_row, _context, input: OnOne) => { void input; });
+// @ts-expect-error nor a WASM kernel
+System.create({ target: "entity", kernel: "wasm", components: { with: [position] } }, (_row, _context, input: OnOne) => { void input; });

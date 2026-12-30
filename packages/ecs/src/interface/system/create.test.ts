@@ -111,6 +111,7 @@ describe("System.create", () => {
             [{ readonly: true, resources: { write: [time] } }, "is readonly, so it writes nothing"],
             [{ readonly: true, components: { has: [position] }, resources: { reduce: [total] } }, "is readonly, so it reduces into nothing"],
             [{ readonly: true, kernel: true, components: { read: [position] } }, "is readonly, so it isn't a kernel"],
+            [{ readonly: true, kernel: "wasm", components: { read: [position] } }, "is readonly, so it isn't a kernel"],
             [{ readonly: true, components: { read: [position] }, up: { through: parent } }, "is readonly, so it has no up"],
             [{ readonly: true, resources: { read: [time] }, after: [System.create(() => {})] }, "is readonly, so it is ordered with nothing"],
             [{ readonly: true, resources: { read: [time] }, before: [System.create(() => {})] }, "is readonly, so it is ordered with nothing"],

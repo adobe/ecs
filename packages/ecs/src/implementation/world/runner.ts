@@ -257,7 +257,7 @@ export const createRunner = (state: State, leaf: Leaf, since = 0): Runner => {
     const lookupSince: Since = { value: since };
     let kernel: BoundKernel | null = null;
     const description = kernelOf(leaf);
-    if (description === undefined && (declaration.kernel === true || declaration.kernel === "gpu")) {
+    if (description === undefined && (declaration.kernel === true || declaration.kernel === "wasm" || declaration.kernel === "gpu")) {
         indexLookups.release();
         throw new Error(`System "${label}" is a kernel but wasn't compiled; add Compiler.plugin() to the Vite config.`);
     }

@@ -26,7 +26,7 @@ export type CompiledSystem = {
     readonly column: number;
     readonly binding: string | null;
     readonly kind: string;
-    readonly kernel: boolean | "gpu" | null;
+    readonly kernel: boolean | "wasm" | "gpu" | null;
     readonly runs: string;
     readonly js: CompiledBackend;
     readonly wasm: CompiledBackend;
@@ -56,7 +56,7 @@ const defaultBackend = (system: CompiledSystem): BackendKey =>
 
 const nameOf = (system: CompiledSystem): string => system.binding ?? `line ${system.line}`;
 const keyOf = (file: string, system: CompiledSystem): string => `${file}#${nameOf(system)}`;
-const kernelWords = (system: CompiledSystem): string => system.kernel === null ? "" : ` · kernel: ${system.kernel === "gpu" ? "\"gpu\"" : String(system.kernel)}`;
+const kernelWords = (system: CompiledSystem): string => system.kernel === null ? "" : ` · kernel: ${JSON.stringify(system.kernel)}`;
 
 const template = document.createElement("template");
 template.innerHTML = `

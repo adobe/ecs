@@ -2,7 +2,7 @@
 import { declaredSchemas, reductionsIn, type FileSchemas, registeredSchemasIn, registeredReductionsIn, registeredSharedIn, sharedIn, type AugmentationHost } from './augmentations.js';
 import { moduleOf } from './type-schemas.js';
 import { estreeOf } from './estree.js';
-import { describeSystems, type DescribedSystem } from './describe.js';
+import { describeSystems, withoutWasm, type DescribedSystem } from './describe.js';
 import { describeFailure } from './failure.js';
 import { identify, moduleIdOf, moduleLabelOf, type PackageOf } from './identify.js';
 import type { InputHost } from './input-schemas.js';
@@ -285,7 +285,7 @@ export const createMemoryCompiler = (host: MemoryHost): MemoryCompiler => {
             transformed = await transformKernels(code, file, parseJs, async (specifier, namespace) => {
                 const path = resolveFile(specifier, file);
                 return path === null ? null : packages.namespaceCopyOf(path, namespace);
-            }, kernelUrl, linker, true, moduleLabelOf(file, packageOf), undefined, describe ? async sites => { described = await describeSystems(sites, format); } : undefined);
+            }, kernelUrl, linker, true, moduleLabelOf(file, packageOf), undefined, describe ? async sites => { described = await describeSystems(sites, format); } : undefined, withoutWasm);
         } catch (error) {
             return parseFailure(error, locate);
         }

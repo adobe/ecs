@@ -1,6 +1,6 @@
 # Kernel subset
 
-What a kernel body (`kernel: true` or `"gpu"`) may contain. The build rejects anything else with a message at the
+What a kernel body (`kernel: true`, `"wasm"` or `"gpu"`) may contain. The build rejects anything else with a message at the
 offending code. It is plain TypeScript; types are stripped before compiling.
 
 ```
@@ -116,6 +116,13 @@ call        = Math-function | helper | lookup | command | reducer
   WASM issues `despawn`, `remove`, and an `add` that gives at most one of its components a number, which is always
   there, the others their starts, in the order the JS kernel would. A body that spawns, or gives a command anything
   else, runs as a JS kernel, as does one that only issues one command for every row.
+
+## Kernels requiring WASM
+
+Every kernel has a JS kernel, and one whose body WASM can run has WASM too; the notes above say what has none. With
+`kernel: "wasm"` the build fails at a system without WASM, giving the reason. Where the build can't see what WASM is
+generated from, as the layout of a key another module declares or of an index, registering the system fails instead, in a
+world that can run WASM.
 
 ## GPU kernels
 

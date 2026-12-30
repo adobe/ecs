@@ -15,6 +15,9 @@ import type { InputSchema, Leaf } from './leaf.js';
 
 type Key = symbol;
 
+/** Whether a declaration's `kernel` requires its body to be one. */
+const requiresKernel = (kernel: Leaf["declaration"]["kernel"]): boolean => kernel === true || kernel === "wasm" || kernel === "gpu";
+
 /** Throws if a key is in both `read` and `write`: `write` already makes it readable. */
 const checkLists = (name: string, what: string, lists: { readonly read?: readonly Key[]; readonly write?: readonly Key[] } | undefined): void => {
     const writes = new Set(lists?.write);
@@ -117,7 +120,7 @@ const checkPlacement = (leaf: Leaf): void => {
         }
     }
     const lookups = Object.values(lookup ?? {});
-    if (kernel === true || kernel === "gpu") {
+    if (requiresKernel(kernel)) {
         const unread = unreadByKernel(leaf);
         if (unread !== null) throw new Error(`Kernel "${name}": ${unread}.`);
     }
@@ -171,7 +174,7 @@ const checkReadonly = (leaf: Leaf): void => {
     const fail = (message: string): never => { throw new Error(`System "${name}" is readonly, so it ${message}.`); };
     if (readonly !== true) throw new Error(`System "${name}": readonly is true or left out.`);
     if (leaf.kind === "render") fail("records no GPU work");
-    if (declaration.kernel === true || declaration.kernel === "gpu") fail("isn't a kernel");
+    if (requiresKernel(declaration.kernel)) fail("isn't a kernel");
     if ((declaration.components?.write?.length ?? 0) + (declaration.resources?.write?.length ?? 0) > 0) fail("writes nothing");
     if (reducedBy(leaf).length > 0) fail("reduces into nothing");
     if (leaf.input !== undefined) fail("takes no input");
@@ -302,7 +305,7 @@ const checkTarget = (leaf: Leaf): void => {
     const field: Schema | undefined = input !== undefined && "properties" in input ? Reflect.get(input.properties, target) : undefined;
     if (field === undefined || !("format" in field) || field.format !== "entity") fail(`takes it from an input field "${target}" holding an entity`);
     if (components === undefined) fail("needs components");
-    if (kernel === true || kernel === "gpu") fail("isn't a kernel");
+    if (requiresKernel(kernel)) fail("isn't a kernel");
     if (up !== undefined || order !== undefined) fail("has no up or order");
     if ((resources?.reduce?.length ?? 0) > 0) fail("reduces into nothing");
 };

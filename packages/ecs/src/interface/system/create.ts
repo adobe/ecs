@@ -114,7 +114,7 @@ type Validate<D extends Declaration> =
     & (D extends { readonly up: object } ? { readonly order?: { readonly "error: up and order both decide the order of its rows": true } } : {})
     // GPU kernels don't read components an archetype may lack yet.
     & (D extends { readonly components: { readonly optional: readonly [unknown, ...unknown[]] } }
-        ? { readonly kernel?: boolean | { readonly "error: a GPU kernel can't have optional components yet": true } } : {})
+        ? { readonly kernel?: boolean | "wasm" | { readonly "error: a GPU kernel can't have optional components yet": true } } : {})
     & (D extends { readonly readonly: true } ? Readonly : {})
     // Tables are copies a readonly system without components reads.
     & (D extends { readonly tables: object } ? { readonly tables?: Known<Property<D, "tables">, TablesDeclaration> & QueryChecks<Property<D, "tables">, "archetype"> } : {})

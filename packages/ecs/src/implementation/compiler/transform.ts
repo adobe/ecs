@@ -253,6 +253,8 @@ export const transformKernels = async (
     packages: PackageCopies | null = linker?.packages ?? null,
     /** Reads what describing the module's systems needs, after its kernels compiled; the plugin never passes it. */
     describe?: (sites: TransformedSites) => Promise<void>,
+    /** Which of the calls declaring `kernel: "wasm"` have no WASM, and why (`describe.ts`); called only with such calls. */
+    withoutWasm?: (sites: TransformedSites, nodes: readonly SimpleCallExpression[]) => Promise<ReadonlyMap<SimpleCallExpression, string>>,
 ): Promise<TransformResult | null> => {
     if (!code.includes("System") || id.includes("\0")) return null;
     const program = parse(code);
@@ -477,9 +479,13 @@ export const transformKernels = async (
         const inner = nested || isFunction(node);
         for (const child of children(node)) visit(child, inner, outermost ?? (isFunction(node) ? node : null));
     };
-    /** For describing: each kernel compiled and each tried body's failure, by its call. */
+    /** For describing, and for kernels requiring WASM: each kernel compiled and each tried body's failure, by its call. */
     const compiledKernels = new Map<Node, { readonly kernel: CompiledKernel; readonly required: boolean }>();
     const tried = new Map<Node, Failure>();
+    /** Each kernel compiled, in the module's order. */
+    const linked: { readonly node: SimpleCallExpression; readonly kernel: CompiledKernel; readonly required: boolean; readonly used: Used }[] = [];
+    /** The calls declaring `kernel: "wasm"`. */
+    const requiringWasm: SimpleCallExpression[] = [];
     /** The keys kernels name that the module doesn't bind, which it imports, by local name. */
     const keyImports = new Map<string, KeyImport>();
     try {
@@ -499,30 +505,41 @@ export const transformKernels = async (
                 }
                 throw error;
             }
+            linked.push({ node, kernel, required: request.required, used });
+            if (describe !== undefined || request.wasm) compiledKernels.set(node, { kernel, required: request.required });
+            if (request.wasm) requiringWasm.push(node);
+        }
+        const sites: TransformedSites = {
+            program, module, locals, link, kernels: compiledKernels, tried,
+            compile: async (declaration, body, target) => {
+                try {
+                    const positions = positionsOf("system", declaration);
+                    const elements = readsArrays(body, isArray) ? arrayUsesOf(body, positions, module.bindings, arrayKind, unwritten) : null;
+                    const used = withElementWrites(inOrder(usedBy(declaration, body, module.bindings, positions), declaration, queryKeys), elements);
+                    if (!followsAll(used, declaration)) return fail(body, "a kernel's body indexes its row and context by key directly, or destructures them by key, so the build sees what it reads and writes; it can't pass them on, alias or spread them");
+                    return await compileLinked(resolvedDeclaration(declaration, used), body, module, { target, required: true, wasm: false }, link, packages);
+                } catch (error) {
+                    const failure = failureOf(error);
+                    if (failure === undefined) throw error;
+                    return failure;
+                }
+            },
+        };
+        if (requiringWasm.length > 0) {
+            if (withoutWasm === undefined) throw new Error("Compiling kernel: \"wasm\" needs withoutWasm.");
+            const reasons = await withoutWasm(sites, requiringWasm);
+            for (const [node, reason] of reasons) fail(node, `kernel: "wasm" requires WASM, and this system has none: ${reason}`);
+        }
+        // A build emits a kernel's chunk as its url is made, so only once every kernel compiled.
+        for (const { node, kernel, required, used } of linked) {
             for (const item of kernel.imports) keyImports.set(item.local, item);
             const source = `export const create = ${kernel.create};\n`;
-            compiled.set(node, { description: kernel.description(kernelUrl(kernels.length, `${kernel.description("")}\n${source}`)), required: request.required, used });
-            if (describe !== undefined) compiledKernels.set(node, { kernel, required: request.required });
+            compiled.set(node, { description: kernel.description(kernelUrl(kernels.length, `${kernel.description("")}\n${source}`)), required, used });
             kernels.push(source);
         }
         visit(program, false);
         if (describe !== undefined) {
-            await describe({
-                program, module, locals, link, kernels: compiledKernels, tried,
-                compile: async (declaration, body, target) => {
-                    try {
-                        const positions = positionsOf("system", declaration);
-                        const elements = readsArrays(body, isArray) ? arrayUsesOf(body, positions, module.bindings, arrayKind, unwritten) : null;
-                        const used = withElementWrites(inOrder(usedBy(declaration, body, module.bindings, positions), declaration, queryKeys), elements);
-                        if (!followsAll(used, declaration)) return fail(body, "a kernel's body indexes its row and context by key directly, or destructures them by key, so the build sees what it reads and writes; it can't pass them on, alias or spread them");
-                        return await compileLinked(resolvedDeclaration(declaration, used), body, module, { target, required: true }, link, packages);
-                    } catch (error) {
-                        const failure = failureOf(error);
-                        if (failure === undefined) throw error;
-                        return failure;
-                    }
-                },
-            });
+            await describe(sites);
         }
     } catch (error) {
         const failure = failureOf(error);

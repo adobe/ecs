@@ -111,8 +111,8 @@ const reductions = (node: Expression | Pattern, lists: Lists): readonly Reduced[
     }).map((entry, index, all) => all.findIndex(other => other.resource === entry.resource) === index ? entry : fail(node, `${entry.resource} is reduced twice`));
 };
 
-/** How a `System.create` declaration's body compiles: to `target`, and whether its `kernel` requires it or it's tried. */
-export type KernelRequest = { readonly target: "cpu" | "gpu"; readonly required: boolean };
+/** How a `System.create` declaration's body compiles: to `target`, whether its `kernel` requires it or it's tried, and whether it requires WASM. */
+export type KernelRequest = { readonly target: "cpu" | "gpu"; readonly required: boolean; readonly wasm: boolean };
 
 /** Whether a declaration has property `name`, written out. */
 const declares = (declaration: ObjectExpression, name: string): boolean => declaration.properties.some(property =>
@@ -131,8 +131,8 @@ const hasOptional = (declaration: ObjectExpression): Property | null => {
 };
 
 /**
- * How a `System.create` declaration compiles to a kernel, or null when it doesn't: `kernel: true` or `"gpu"` requires
- * it, `false` rules it out, and without it a system with components is tried, unless it observes, runs on one entity
+ * How a `System.create` declaration compiles to a kernel, or null when it doesn't: `kernel: true`, `"wasm"`
+ * or `"gpu"` requires it, `false` rules it out, and without it a system with components is tried, unless it observes, runs on one entity
  * or spreads what the build can't read.
  */
 export const kernelOf = (declaration: ObjectExpression): KernelRequest | null => {
@@ -141,15 +141,16 @@ export const kernelOf = (declaration: ObjectExpression): KernelRequest | null =>
         if (property.type === "Property" && !property.computed && property.key.type === "Identifier" && property.key.name === "kernel") {
             const { value } = property;
             if (value.type === "Literal" && value.value === "gpu" && optional !== null) return fail(optional, "a GPU kernel can't have optional components: WGSL has no undefined to read where an archetype lacks one, and a GPU kernel can't fail its system for one row; list them in with, or use kernel: true to run it on the CPU");
-            if (value.type === "Literal" && value.value === true) return { target: "cpu", required: true };
-            if (value.type === "Literal" && value.value === "gpu") return { target: "gpu", required: true };
+            if (value.type === "Literal" && value.value === true) return { target: "cpu", required: true, wasm: false };
+            if (value.type === "Literal" && value.value === "wasm") return { target: "cpu", required: true, wasm: true };
+            if (value.type === "Literal" && value.value === "gpu") return { target: "gpu", required: true, wasm: false };
             if (value.type === "Literal" && value.value === false) return null;
-            return fail(value, `kernel must be the literal true, false or "gpu"`);
+            return fail(value, `kernel must be the literal true, false, "wasm" or "gpu"`);
         }
     }
     if (declaration.properties.some(property => property.type === "SpreadElement")) return null;
     if (!declares(declaration, "components") || declares(declaration, "readonly") || declares(declaration, "target")) return null;
-    return { target: "cpu", required: false };
+    return { target: "cpu", required: false, wasm: false };
 };
 
 /** Reads and validates a kernel declaration; `lists` reads its lists of keys. */

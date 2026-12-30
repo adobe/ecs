@@ -6,6 +6,7 @@ import { dirname, resolve } from 'node:path';
 import { describe, expect, test } from 'vitest';
 import { parseAst } from 'vite';
 import { blockShift, chunkShift, type KernelDescription, type KernelModule, type Program } from '../world/kernel.js';
+import { withoutWasm } from './describe.js';
 import { transformKernels } from './transform.js';
 import { createLinker, type LinkHost } from './link.js';
 import { nodeCopies, ownCopy } from './paths.js';
@@ -58,7 +59,7 @@ const host = (files: { readonly [file: string]: string }, reduced: Reductions = 
 });
 
 const transform = (source: string, files: { readonly [file: string]: string } = {}, reduced: Reductions = reductions, automatic = true) => transformKernels(`${header}${source}`, "/test.js", parse,
-    async specifier => specifier === "ecs" ? ownCopy : null, index => JSON.stringify(`kernel:${index}`), createLinker(host(files, reduced), parse), automatic);
+    async specifier => specifier === "ecs" ? ownCopy : null, index => JSON.stringify(`kernel:${index}`), createLinker(host(files, reduced), parse), automatic, undefined, undefined, undefined, withoutWasm);
 
 /** A module's import statements, which evaluating it in a function leaves out. */
 const importStatements = /\bimport [^;"]* from "[^"]*";/g;
@@ -404,6 +405,23 @@ describe("kernels by default", () => {
             .toBe("a GPU kernel can't have optional components: WGSL has no undefined to read where an archetype lacks one, and a GPU kernel can't fail its system for one row; list them in with, or use kernel: true to run it on the CPU");
         expect(await failure(`const kernel = System.create({ components: { with: [score] } }, row => { row[score] = row[mass]; });`))
             .toBe("mass isn't in components with, where or optional, so the system doesn't require it: add it there to use it");
+    });
+    test("requires kernel: \"wasm\" to have WASM, failing at the system with the reason, where kernel: true takes a JS kernel", async () => {
+        const system = (kernel: string, body: string) => `const kernel = System.create({ kernel: ${kernel}, components: { with: [mass, score] } }, ${body});`;
+        const spawning = "(row, { commands }) => { if (row[mass] > 1) commands.spawn([score])({ [score]: 1 }); }";
+        expect(await attached(system("true", spawning))).toBe(true);
+        const source = system('"wasm"', spawning);
+        const result = await transform(source);
+        expect(result !== null && "failure" in result ? result.failure : null).toEqual({
+            message: 'kernel: "wasm" requires WASM, and this system has none: it spawns entities, which WASM and the GPU don\'t', position: `${header}${source}`.indexOf("System.create"), frames: [],
+        });
+        expect(await attached(system('"wasm"', "row => { row[score] = row[mass] * 2; }"))).toBe(true);
+        expect(await attached(system('"wasm"', "row => { row[score] = row[mass] * 2; }"), false)).toBe(true);
+    });
+    test("fails, saying why, a kernel: \"wasm\" system that can't be a kernel", async () => {
+        expect(await failure(`const log = []; const kernel = System.create({ kernel: "wasm", components: { with: [mass] } }, row => { log.push(row[mass]); });`))
+            .toBe(await failure(`const log = []; const kernel = System.create({ kernel: true, components: { with: [mass] } }, row => { log.push(row[mass]); });`));
+        expect(await failure(`const make = () => System.create({ kernel: "wasm", components: { with: [score] } }, row => { row[score] = 1; });`)).toBe("kernel systems must be declared at module scope");
     });
     test("fails, saying why, a system with kernel: true that can't compile", async () => {
         expect(await attached(`const kernel = System.create({ kernel: true }, ({ resources }) => { void resources[delta]; });`))
@@ -1117,7 +1135,7 @@ describe("subset", () => {
             .toBe("a GPU kernel can't issue commands or use values that aren't numbers or booleans");
         expect(await failure(gpu("components: { with: [mass, score] }", "let s = 0; for (let i = 0; i < 3; i++) s += i; row[score] = s;"))).toBe("compiled");
         expect(await failure(`const kernel = System.create({ kernel: "cpu", components: { with: [score] } }, (row) => {});`))
-            .toBe(`kernel must be the literal true, false or "gpu"`);
+            .toBe(`kernel must be the literal true, false, "wasm" or "gpu"`);
     });
 
     test("a GPU kernel fails where it can't tell a value is missing", async () => {

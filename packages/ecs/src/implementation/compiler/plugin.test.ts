@@ -562,6 +562,21 @@ test("a second instance of the plugin in one bundle does nothing, as when an app
     expect(runs(await import(/* @vite-ignore */ description.url), description)).toEqual([6, 8]);
 });
 
+test("a build failing for a kernel requiring WASM says only why, emitting no kernel", async () => {
+    const requiring = join(directory, "requiring-wasm.js");
+    writeFileSync(requiring, `import { System } from ${source("../../interface/system/system.ts")};
+import { score } from "./linked-keys.js";
+export const doubled = System.create({ kernel: true, components: { with: [score] } }, (row) => { row[score] = row[score] * 2; });
+export const spawning = System.create({ kernel: "wasm", components: { with: [score] } }, (row, { commands }) => { if (row[score] > 1) commands.spawn([score])({ [score]: 1 }); });
+`);
+    const failed: unknown = await build({
+        configFile: false, logLevel: "silent", root: directory, plugins: [plugin()],
+        build: { write: false, minify: false, rolldownOptions: { input: requiring } },
+    }).catch((error: unknown) => error);
+    expect(String(failed)).toContain('kernel: "wasm" requires WASM, and this system has none: it spawns entities');
+    expect(String(failed)).not.toContain("no kernel");
+});
+
 test("a build takes a name from a package external to it as one key, and registration rejects a list there", async () => {
     const outDir = join(directory, "dist-external");
     const output = await build({

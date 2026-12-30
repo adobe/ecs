@@ -94,7 +94,7 @@ export type BoundKernel = {
     readonly runsWasm: (archetype: Archetype) => boolean;
     /** For a WASM kernel with lookups: the entity table and directories, passed ahead of the scalars. */
     readonly lookupParameters: () => readonly number[];
-    /** Generates the WASM version for the components observed now, loading the generator on first use. */
+    /** Generates the WASM version for the components observed now, loading the generator on first use; rejects for a `kernel: "wasm"` system with none. */
     readonly generateWasm: () => Promise<WasmKernel | null>;
     /** The kernel as a compute shader for the components observed at the last load, or why it can't run on the GPU. */
     readonly gpu: () => Promise<WgslKernel | string>;
@@ -393,10 +393,12 @@ export const bindKernel = (state: State, leaf: Leaf, description: KernelDescript
     const filterCount = up !== undefined ? 0 : (query?.added?.length ?? 0) + (query?.changed?.length ?? 0);
     const generate = async (muted: readonly boolean[]): Promise<WasmKernel | null> => {
         if (!useWasm || description.program === null) return null;
-        const { generateWasm } = await import('./wasm.js');
-        return generateWasm(description.program, wasmColumns.map((column, k) => muted[k] ? { ...column, muted: true } : column), scalarType, state.simd, filterCount, wasmLookups, upWasmColumns,
+        const { generateWasmOrReason } = await import('./wasm.js');
+        const generated = generateWasmOrReason(description.program, wasmColumns.map((column, k) => muted[k] ? { ...column, muted: true } : column), scalarType, state.simd, filterCount, wasmLookups, upWasmColumns,
             description.reductions.map(reduction => reduction.operator), indexes.map(bound => bound?.wasm ?? null), (description.probes ?? []).map(probe => probe.lookup),
             true, arrays);
+        if (typeof generated !== "string") return generated;
+        return leaf.declaration.kernel === "wasm" ? fail(`its kernel: "wasm" requires WASM, and it has none: ${generated}.`) : null;
     };
     let muted = mutedNow();
     let index = state.kernelIndexes.get(description.url);

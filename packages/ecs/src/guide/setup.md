@@ -15,6 +15,19 @@ writes, compiles kernels, reads the schema of each value from its declared type,
 - Kernels run on workers loaded as separate chunks, so the plugin sets Vite's `worker.format` to `"es"` unless the
   config sets it.
 
+**Cross-origin isolation.** The world shares its memory with workers and WASM, which a page may do only when it's
+cross-origin isolated: served over HTTPS or from `localhost`, with two headers. Set them in Vite,
+and on the server you deploy to:
+
+```ts
+const headers = { "Cross-Origin-Opener-Policy": "same-origin", "Cross-Origin-Embedder-Policy": "require-corp" };
+export default defineConfig({ plugins: [Compiler.plugin()], server: { headers }, preview: { headers } });
+```
+
+Without them the same systems run, but kernels run as JS on the world's thread, with no WASM and no workers, and
+`world.share` and `World.join` fail. `crossOriginIsolated` in the page says which it is. An isolated page loads images,
+scripts and frames of other origins only where they allow it.
+
 Components and resources are keys, each declared once with its type: [Keys and declarations](keys.md).
 
 **Systems** declare only what their body can't show: the entities they run over, their change filters and

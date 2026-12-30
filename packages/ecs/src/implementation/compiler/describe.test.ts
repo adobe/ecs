@@ -79,7 +79,7 @@ describe("a module's systems described", () => {
         const system = described("automatic");
         expect(source.slice(system.start, system.end)).toMatch(/^System\.create\(\{ components: \{ with: \[velocity, position\] \} \}[\s\S]*\}\)$/);
         expect(source.split("\n")[system.line - 1]?.slice(system.column - 1)).toMatch(/^System\.create\(/);
-        expect([...systems.keys()]).toEqual(["automatic", "asserted", "shaded", "spawn", "observe", "named", "optional", "unflagged", "draw", "filtered", "looked", "summed", "inputs", "hypotenuse", "passed", "passedInput", "lacking", "interleaved", "commanding", "spawning", "uniform", "valued", "unguarded", null]);
+        expect([...systems.keys()]).toEqual(["automatic", "asserted", "shaded", "spawn", "observe", "named", "optional", "unflagged", "draw", "filtered", "looked", "lookupWriting", "summed", "inputs", "hypotenuse", "passed", "passedInput", "lacking", "interleaved", "commanding", "spawning", "uniform", "valued", "unguarded", null]);
     });
 
     it("gives an automatic kernel's JS, its WASM in f32 lanes at storage precision, and the shader it would be as a GPU kernel", () => {
@@ -150,6 +150,10 @@ describe("a module's systems described", () => {
         expect(reasonOf(described("spawning").wasm)).toBe("it spawns entities, which WASM and the GPU don't");
     });
 
+    it("gives WASM to a kernel writing through a lookup", () => {
+        expect(described("lookupWriting").wasm.kind).toBe("compiled");
+    });
+
     it("says why kernels with change filters, lookups and reductions can't be GPU kernels, from the GPU compile's own failures", () => {
         expect(reasonOf(described("filtered").wgsl)).toMatch(/a GPU kernel can't use change filters yet$/);
         expect(reasonOf(described("looked").wgsl)).toMatch(/a GPU kernel can't use lookups yet$/);
@@ -163,7 +167,7 @@ describe("a module's systems described", () => {
     });
 
     it("gives, for every kernel, the WASM and shader a world generates when it binds the kernel", async () => {
-        const kernels = { automatic: fixture.automatic, asserted: fixture.asserted, shaded: fixture.shaded, optional: fixture.optional, filtered: fixture.filtered, looked: fixture.looked, summed: fixture.summed, inputs: fixture.inputs, hypotenuse: fixture.hypotenuse };
+        const kernels = { automatic: fixture.automatic, asserted: fixture.asserted, shaded: fixture.shaded, optional: fixture.optional, filtered: fixture.filtered, looked: fixture.looked, lookupWriting: fixture.lookupWriting, summed: fixture.summed, inputs: fixture.inputs, hypotenuse: fixture.hypotenuse };
         for (const [binding, system] of Object.entries(kernels)) {
             const kernel = bound(system);
             const generated = await kernel.generateWasm();
@@ -185,6 +189,59 @@ describe("a module's systems described", () => {
         if ("failure" in compiled || "failure" in again) throw new Error("a failure");
         expect(again.code).toBe(compiled.code);
         expect(again.kernels).toEqual(compiled.kernels);
+    });
+});
+
+describe("systems requiring WASM", () => {
+    const module = (kernel: string, body: string, keys = "") => `import { System, type F32 } from "../../index.js";
+${keys === "" ? "" : `import { ${keys} } from "./describe.test-helper.js";`}
+const width = Symbol();
+declare module "@adobe/ecs" {
+    export interface Components {
+        [width]: { type: F32 };
+    }
+}
+export const system = System.create({ kernel: ${kernel}, components: { with: [width${keys === "" ? "" : `, ${keys}`}] } }, ${body});
+`;
+    const compile = (source: string) => compiler.compile(`${root}/src/implementation/compiler/requiring.test-helper.ts`, source, index => JSON.stringify(`kernel:${index}`), { describe: true });
+    const hypotenuse = "row => { row[width] = Math.hypot(row[width], 1, 2); }";
+
+    it("fail the build at the system where the WASM generator can't run a body its JS kernel runs", async () => {
+        const source = module('"wasm"', hypotenuse);
+        const line = source.split("\n").findIndex(text => text.includes("System.create"));
+        expect(await compile(source)).toEqual({
+            failure: 'kernel: "wasm" requires WASM, and this system has none: it calls Math.hypot with more than two arguments, and WASM imports it taking two',
+            location: { line: line + 1, column: "export const system = ".length + 1 },
+        });
+        expect(await compile(module("true", hypotenuse))).toMatchObject({ systems: [{ kernel: true, wasm: { kind: "none" } }] });
+    });
+
+    it("are described with their kernel and their WASM", async () => {
+        expect(await compile(module('"wasm"', "row => { row[width] = row[width] * 2; }"))).toMatchObject({ systems: [{ kernel: "wasm", js: { kind: "compiled" }, wasm: { kind: "compiled" }, wgsl: { kind: "eligible" } }] });
+    });
+
+    it("build where a struct's field has spaces in its name, in a row and through up", async () => {
+        const source = `import { Entity, System, type F32 } from "../../index.js";
+const size = Symbol();
+const above = Symbol();
+declare module "@adobe/ecs" {
+    export interface Components {
+        [size]: { type: { "line height": F32; "a  b": F32 } };
+        [above]: { type: Entity; reference: "weak" };
+    }
+}
+export const rows = System.create({ kernel: "wasm", components: { with: [size] } }, row => {
+    row[size] = { "line height": row[size]["line height"] * 2, "a  b": row[size]["a  b"] };
+});
+export const parents = System.create({ kernel: "wasm", components: { with: [size] }, up: { through: above } }, (row, { up }) => {
+    if (up !== null) row[size] = { "line height": up[size]["line height"], "a  b": up[size]["a  b"] };
+});
+`;
+        expect(await compile(source)).toMatchObject({ systems: [{ binding: "rows", wasm: { kind: "compiled" } }, { binding: "parents", wasm: { kind: "compiled" } }] });
+    });
+
+    it("build where only registering them tells, as with a key of another module", async () => {
+        expect(await compile(module('"wasm"', "row => { row[width] = Math.hypot(row[score], 1, 2); }", "score"))).toMatchObject({ systems: [{ kernel: "wasm", wasm: { kind: "registration" } }] });
     });
 });
 

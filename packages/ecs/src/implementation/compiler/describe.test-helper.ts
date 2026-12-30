@@ -84,6 +84,11 @@ export const looked = System.create({ components: { with: [target, aim] }, looku
     row[aim] = found === null ? 0 : found[flag] ? found[score] : -found[score];
 });
 
+export const lookupWriting = System.create({ components: { with: [target, aim] }, lookup: { other: { with: [flag], write: [score] } } }, (row, { lookup }) => {
+    const found = lookup.other(row[target]);
+    if (found !== null) found[score] = row[aim];
+});
+
 export const summed = System.create({ components: { with: [score] } }, (row, { reduce }) => {
     reduce[total](row[score]);
 });
