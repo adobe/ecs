@@ -2,7 +2,7 @@
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { Plugin } from "vite";
-import { filesOf, shippedBy } from "./src/compile/shipped.ts";
+import { filesOf, shippedBy } from "./shipped.ts";
 
 /**
  * A package with a guide section: one of this guide's dependencies whose package.json has a `guide` field. Its

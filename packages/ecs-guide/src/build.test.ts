@@ -17,10 +17,10 @@ it("the guide builds as a page served from anywhere, with its workers, its servi
     expect(page).toContain("<title>Guide</title>");
     expect(page).toMatch(/src="\.\/assets\/index-[\w-]+\.js"/);
     const assets = readdirSync(join(outDir, "assets"));
-    for (const name of ["compiler", "typescript", "runtime", "service-worker", "parser.wasm32-wasip1", "transform.wasm32-wasip1"]) {
+    for (const name of ["entry.compiler", "entry.typescript", "entry.runtime", "entry.service-worker", "parser.wasm32-wasip1", "transform.wasm32-wasip1"]) {
         expect([name, assets.some(asset => asset.startsWith(`${name}-`))]).toEqual([name, true]);
     }
-    const runtime = readFileSync(join(outDir, "assets", assets.find(asset => asset.startsWith("runtime-")) ?? ""), "utf8");
+    const runtime = readFileSync(join(outDir, "assets", assets.find(asset => asset.startsWith("entry.runtime-")) ?? ""), "utf8");
     // The runtime's world starts its workers from its own bundle.
     expect(runtime).toMatch(/new Worker\(new URL\(/);
 }, 120000);

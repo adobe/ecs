@@ -16,7 +16,7 @@ const pages = ["ecs-sample-browser/index.html", ...samples().map(sample => sampl
  * Where the dev server finds the dependencies to optimize before the first page asks: the pages, and every sample's
  * modules, its workers' among them, which a page's scan doesn't reach. A dependency found late reloads the page.
  */
-const entries = [...pages, ...samples().map(sample => `${sample.name}/src/**/*.ts`), "!**/*.test.ts", "!**/*.test-helper.ts", "!**/*.d.ts"];
+const entries = [...pages, ...samples().map(sample => `${sample.name}/src/**/*.ts`), "!**/*.test.ts", "!**/*.test-helper.ts", "!**/src/test/**", "!**/*.d.ts"];
 
 /** Sends the root of the dev and preview servers to the sample browser. */
 const redirect = (server: { readonly middlewares: Connect.Server }): void => {

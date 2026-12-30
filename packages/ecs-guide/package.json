@@ -9,6 +9,7 @@
     "build": "tsc && vite build",
     "dev": "test -n \"$ECS_DEPENDENCIES_BUILT\" || pnpm --filter \"$npm_package_name^...\" run build && vite",
     "typecheck": "tsc",
+    "architecture": "ecs-architecture map",
     "test": "pnpm exec playwright install chromium && vitest --run"
   },
   "dependencies": {
@@ -42,5 +43,8 @@
     "playwright": "^1.64.1",
     "vite": "^8.3.4",
     "vitest": "^5.0.5"
+  },
+  "ecsArchitecture": {
+    "agents": "../.."
   }
 }
