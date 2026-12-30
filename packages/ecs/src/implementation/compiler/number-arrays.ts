@@ -531,7 +531,9 @@ export const arrayUsesOf = (
             return slice => `${site}(${destination}, ${index}, ${entries.map(entry => entry.part.text(slice)).join(", ")});`;
         };
         const assigned = (slice: Slice): string => `${slice(target.start, target.end)} = ${destination};`;
-        const intoUsed = (): void => void sites.push(`function ${names.into}(s, n, inPlace) { if (s === null || s === undefined) return []; if (inPlace && s.length === n) return s; return typeof s.leaf === "function" ? new s.constructor(new ArrayBuffer(n * s.items.stride), 0, n, s.items) : ArrayBuffer.isView(s) ? new s.constructor(n) : new ${names.array}(n); }`);
+        const intoUsed = (): void => void sites.push(`function ${names.into}(s, n, inPlace) { if (inPlace && s.length === n) return s; return typeof s.leaf === "function" ? new s.constructor(new ArrayBuffer(n * s.items.stride), 0, n, s.items) : ArrayBuffer.isView(s) ? new s.constructor(n) : new ${names.array}(n); }`);
+        /** The storage filled where there may be no array yet, then a new one. A map has one, so it calls the function with no test, which costs it measurably. */
+        const storageOf = (count: string, inPlace: boolean): string => `${source} === null || ${source} === undefined ? [] : ${names.into}(${source}, ${count}, ${inPlace})`;
         if (right.type === "CallExpression" && right.callee.type === "MemberExpression" && !right.callee.computed && right.callee.property.type === "Identifier") {
             const [callback, ...others] = right.arguments.slice(-1);
             const fn = callback !== undefined && isFunctionNode(callback) && isSynchronous(callback) ? callback : null;
@@ -571,7 +573,7 @@ export const arrayUsesOf = (
                 return void rewrites.push({
                     start: statement.start, end: statement.end,
                     text: slice => `{ const ${source} = ${slice(target.start, target.end)}; const ${length} = ${slice(property.value.start, property.value.end)}; `
-                        + `const ${destination} = ${names.into}(${source}, ${length}, ${inPlace}); for (let ${at} = 0; ${at} < ${length}; ${at}++) { ${own}${stored(slice)} } ${assigned(slice)} }`,
+                        + `const ${destination} = ${storageOf(length, inPlace)}; for (let ${at} = 0; ${at} < ${length}; ${at}++) { ${own}${stored(slice)} } ${assigned(slice)} }`,
                 });
             }
             return;
@@ -598,7 +600,7 @@ export const arrayUsesOf = (
                 const held = parts.flatMap(part => part.spread === null ? [] : [`const ${part.spread} = ${slice(part.node.start, part.node.end)}; `]).join("");
                 const filled = parts.map(part => part.spread !== null ? `${count} = ${names.copyInto}(${destination}, ${count}, ${part.spread});`
                     : spreads.length === 0 ? part.stored?.(slice) ?? "" : `${part.stored?.(slice) ?? ""} ${count}++;`).join(" ");
-                return `{ const ${source} = ${slice(target.start, target.end)}; ${held}const ${destination} = ${names.into}(${source}, ${lengthOf}, ${inPlace}); `
+                return `{ const ${source} = ${slice(target.start, target.end)}; ${held}const ${destination} = ${storageOf(lengthOf, inPlace)}; `
                     + `${spreads.length === 0 ? "" : `let ${count} = 0; `}${filled} ${assigned(slice)} }`;
             },
         });
