@@ -298,6 +298,7 @@ export const transformKernels = async (
                 dependOnTypes(dependency);
                 return schema;
             },
+            objectOf: linker.objectOf,
         },
         packages: linker.packages,
     };

@@ -1,7 +1,7 @@
 // © 2026 Adobe. MIT License. See /LICENSE for details.
 import { describe, expect, test } from 'vitest';
 import { parseAst } from 'vite';
-import { arrayKindOf, augmentationInsertions, declaredSchemas, registeredReductionsIn, registeredSchemasIn } from './augmentations.js';
+import { arrayKindOf, augmentationInsertions, declaredSchemas, registeredReductionsIn, registeredSchemasIn, registeredTypesIn } from './augmentations.js';
 import { insertInto } from './source-map.js';
 import { hostOf } from './type-host.test-helper.js';
 import { moduleOf } from './type-schemas.js';
@@ -489,6 +489,17 @@ describe("registeredSchemasIn", () => {
     test("reads the types a library's built JavaScript registers", () => {
         const program = parseAst(`const spot = Symbol("spot"); declare$(spot, "component", { type: { type: "array", items: { type: "number" }, minItems: 2, maxItems: 2 } });`);
         expect([...registeredSchemasIn(program)]).toEqual([["spot", { type: "array", items: { type: "number" }, minItems: 2, maxItems: 2 }]]);
+    });
+});
+
+describe("registeredTypesIn", () => {
+    test("reads the package's own registrations, and which keys have no schema, so are objects", () => {
+        const types = registeredTypesIn(parseAst(`const clock = Symbol("clock"); registerResource(clock, { type: { type: "number" }, default: 0 });
+const device = Symbol("device"); registerResource(device, {});
+const canvas = Symbol("canvas"); declare$(canvas, "component", { thread: "main" });
+const read = Symbol("read"); declare$(read, "resource", { type: schemaOf(read) });`));
+        expect([...types.schemas]).toEqual([["clock", { type: "number" }]]);
+        expect([...types.objects ?? []].sort()).toEqual(["canvas", "device"]);
     });
 });
 

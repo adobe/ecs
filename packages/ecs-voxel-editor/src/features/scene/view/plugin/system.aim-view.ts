@@ -11,6 +11,7 @@ import { scene } from "./resource.scene.js";
  * and gives the sky the inverse of that projection and the eye, each only as it changes.
  */
 export const aimView: System = System.create({
+    kernel: false,
     components: { with: [sceneCamera, View.target, View.viewport, View.projection] },
     lookup: { targets: { with: [Target.size] }, models: { with: [model, size, scale] } },
     after: [followEditing],

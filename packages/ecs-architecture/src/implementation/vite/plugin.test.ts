@@ -2,13 +2,13 @@
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { build, createServer, type ViteDevServer } from 'vite';
+import { build, createServer, preview, type PreviewServer, type ViteDevServer } from 'vite';
 import { afterEach, describe, expect, it } from 'vitest';
 import { viewerFolder } from '../map/app.js';
 import { plugin } from './plugin.js';
 
 const folders: string[] = [];
-const servers: ViteDevServer[] = [];
+const servers: (ViteDevServer | PreviewServer)[] = [];
 afterEach(async () => {
     for (const server of servers.splice(0)) await server.close();
     for (const folder of folders.splice(0)) rmSync(folder, { recursive: true, force: true });
@@ -67,6 +67,40 @@ describe('Architecture.plugin', () => {
 
     it('leaves the map out when it\'s off', async () => {
         expect(plugin({ map: false }).some(each => each.name === 'ecs-architecture-map')).toBe(false);
+    });
+
+    it('sends the headers isolating a page from the dev and preview servers when asked, and not unless', async () => {
+        const folder = appFolder();
+        await built(folder);
+        /** The isolation headers of a page each server sends. */
+        const sent = async (crossOriginIsolation?: boolean): Promise<(string | null)[][]> => {
+            const config = { root: join(folder, 'src'), configFile: false, logLevel: 'silent', plugins: plugin({ map: false, ...(crossOriginIsolation === undefined ? {} : { crossOriginIsolation }) }), build: { outDir: join(folder, 'dist') } } as const;
+            const dev = await createServer({ ...config, server: { port: 0 } });
+            servers.push(dev);
+            await dev.listen();
+            const previewed = await preview({ ...config, preview: { port: 0 } });
+            servers.push(previewed);
+            return Promise.all([dev, previewed].map(async server => {
+                const address = server.httpServer?.address();
+                const { headers } = await fetch(`http://localhost:${typeof address === 'object' && address !== null ? address.port : 0}/`);
+                return [headers.get('cross-origin-opener-policy'), headers.get('cross-origin-embedder-policy')];
+            }));
+        };
+        expect(await sent(true)).toEqual([['same-origin', 'require-corp'], ['same-origin', 'require-corp']]);
+        expect(await sent()).toEqual([[null, null], [null, null]]);
+    });
+
+    it('sends them with the map too, its page, scripts, document and events', async () => {
+        const folder = appFolder();
+        const server = await createServer({ root: join(folder, 'src'), configFile: false, logLevel: 'silent', plugins: plugin({ crossOriginIsolation: true }), server: { port: 0 } });
+        servers.push(server);
+        await server.listen();
+        const address = server.httpServer?.address();
+        for (const path of ['', '/', '/viewer.js', '/map.js', '/events']) {
+            const response = await fetch(`http://localhost:${typeof address === 'object' && address !== null ? address.port : 0}/architecture${path}`, { redirect: 'manual' });
+            expect([path, response.headers.get('cross-origin-opener-policy'), response.headers.get('cross-origin-embedder-policy')]).toEqual([path, 'same-origin', 'require-corp']);
+            await response.body?.cancel();
+        }
     });
 
     it('serves the map in dev, linking to VS Code, and tells open maps when the source changes', async () => {

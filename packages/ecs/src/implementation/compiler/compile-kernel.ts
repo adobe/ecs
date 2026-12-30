@@ -15,11 +15,12 @@ import { printProgram, programDeclarations, type LookupLeaf } from './print-prog
 import { toProgram, type Refusal } from './program.js';
 import type { Inlined } from './single-values.js';
 import { serialize } from './serialize.js';
-import { unstored } from './shapes.js';
+import { layoutOfKey, unstored } from './shapes.js';
 import { unconditionalChunks } from './stamps.js';
 import { blockShift, chunkShift, type Program } from '../world/kernel.js';
 import { rootScope } from './scope.js';
 import { signature, type Signature } from './signature.js';
+import type { Layout } from '../../interface/registry/layout.js';
 import type { Reduction } from '../../interface/resource/reduction.js';
 import { rowLabel, statement } from './statement.js';
 import { createUnit } from './unit.js';
@@ -129,6 +130,8 @@ export type KernelExplanation = {
     readonly signature: Signature;
     /** Each accumulator's operator, in its description's `reductions` order. */
     readonly operators: readonly Reduction[];
+    /** The layout of a key it names, wherever it's declared (`layoutOfKey`). Throws a `Pending` while what declares it loads. */
+    readonly layout: (name: string) => Layout | string | undefined;
 };
 
 /**
@@ -294,6 +297,7 @@ export const compileKernel = (declaration: ObjectExpression, body: Node, module:
         upColumns: [...unit.upColumnIndex.keys()],
         signature: unit.signature,
         operators: unit.accumulators.map(entry => unit.signature.reduced[entry.reduced]?.operator ?? fail(declaration, "unknown reduction")),
+        layout: name => layoutOfKey(unit.lists, name),
     });
     return {
         explain,

@@ -1143,3 +1143,57 @@ describe('TypeSpaces', () => {
         });
     });
 });
+
+describe('systems over rows without WASM', () => {
+    const file = 'features/thing/model/system.weigh.ts';
+    /** What's reported of `source`'s systems, where the build gives none of them WASM. */
+    const reported = async (source: string, path = file): Promise<string[]> => {
+        const text = `import { System } from '@adobe/ecs';\nimport { thing } from './component.thing.js';\n\n${source}\n`;
+        const starts = [...text.matchAll(/System\.\w+\(/g)].map(match => match.index);
+        const violations = await check({ ...valid(), [path]: text }, undefined, undefined, async () => new Map(starts.map(start => [start, 'it spawns entities'])));
+        return violations.filter(violation => violation.rule === 'system-without-wasm').map(violation => violation.problem);
+    };
+
+    it('are reported with the compiler\'s reason when their declaration doesn\'t say how they run', async () => {
+        expect(await reported('export const weigh = System.create({ components: { with: [thing] } }, () => {});')).toEqual(['system `weigh` has no WASM: it spawns entities.']);
+        expect(await reported('export const weighing = () => [System.create({ components: { with: [thing] } }, () => {})];')).toEqual(['a system (line 4) has no WASM: it spawns entities.']);
+    });
+
+    it('aren\'t when it does, whatever it says', async () => {
+        for (const kernel of ['true', 'false', '"wasm"', '"gpu"']) {
+            expect(await reported(`export const weigh = System.create({ kernel: ${kernel}, components: { with: [thing] } }, () => {});`)).toEqual([]);
+        }
+        expect(await reported('const base = { kernel: false } as const;\nexport const weigh = System.create({ ...base, components: { with: [thing] } }, () => {});')).toEqual([]);
+    });
+
+    it('are when their declaration is, or spreads, a constant that doesn\'t say, and not when it does or can\'t be read', async () => {
+        const problem = ["system `weigh` has no WASM: its declaration isn't all written in its call, where the build reads it."];
+        const spread = 'export const weigh = System.create({ ...base, components: { with: [thing] } }, () => {});';
+        expect(await reported(`const base = { after: [] } as const;\n${spread}`)).toEqual(problem);
+        expect(await reported('const base = { components: { with: [thing] } } as const;\nexport const weigh = System.create(base, () => {});')).toEqual(problem);
+        expect(await reported('const run = { kernel: false } as const;\nconst base = { ...run, components: { with: [thing] } } as const;\nexport const weigh = System.create(base, () => {});')).toEqual([]);
+        expect(await reported(`const base = make();\n${spread}`)).toEqual([]);
+        expect(await reported('export const make = (base: object) => System.create({ ...base, components: { with: [thing] } }, () => {});')).toEqual([]);
+    });
+
+    it('aren\'t when they can never be kernels, or run over no rows', async () => {
+        for (const system of [
+            'System.create({ readonly: true, components: { with: [thing] } }, () => {})', 'System.create({ target: true, components: { with: [thing] } }, () => {})',
+            'System.create({}, () => {})', 'System.create(() => {})', 'System.create({ systems: [] })',
+            'System.render({ components: { with: [thing] } }, () => {})', 'System.entered({ components: { with: [thing] } }, () => {})', 'System.exited({ components: { with: [thing] } }, () => {})',
+            'System.changes({ components: { with: [thing] } }, () => {})',
+        ]) expect(await reported(`export const weigh = ${system};`)).toEqual([]);
+    });
+
+    it('aren\'t in tests', async () => {
+        expect(await reported('const weigh = System.create({ components: { with: [thing] } }, () => {});', 'features/thing/model/system.weigh.test.ts')).toEqual([]);
+    });
+
+    it('aren\'t when the build has WASM for them, or can\'t tell, and it\'s asked only of files with systems that don\'t say', async () => {
+        const asked: string[] = [];
+        const violations = await check({ ...valid(), [file]: "import { System } from '@adobe/ecs';\nimport { thing } from './component.thing.js';\n\nexport const weigh = System.create({ components: { with: [thing] } }, () => {});\n" },
+            undefined, undefined, async path => { asked.push(path); return new Map(); });
+        expect(violations.map(violation => violation.rule)).not.toContain('system-without-wasm');
+        expect(asked).toEqual([file]);
+    });
+});

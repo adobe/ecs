@@ -188,7 +188,7 @@ const leafType = (layout: Layout, path: readonly (number | string)[]): Type | nu
     return leaf === undefined ? null : leaf.scalar === "boolean" ? "boolean" : "number";
 };
 
-/** What the columns and scalars of a kernel are where every component and resource it names is declared here, or why the build can't tell. */
+/** What the columns and scalars of a kernel are where the build can read the type of every component and resource it names, or why it can't tell. */
 type Placed = {
     readonly columns: readonly WasmColumn[];
     readonly upColumns: readonly WasmColumn[];
@@ -204,7 +204,7 @@ const clause = (message: string): string => /^[A-Z][a-z]/.test(message) ? `${mes
 /** What the systems of a transformed module compile to, read once per module. */
 type Describer = {
     readonly systems: () => Promise<readonly DescribedSystem[]>;
-    readonly withoutWasm: (node: SimpleCallExpression) => string | null;
+    readonly withoutWasm: (node: SimpleCallExpression) => Promise<string | null>;
 };
 
 const createDescriber = (sites: TransformedSites, format: (code: string) => string): Describer => {
@@ -213,9 +213,9 @@ const createDescriber = (sites: TransformedSites, format: (code: string) => stri
     const bindings = bindingsIn(program);
     /** Layouts by key binding, made once; a schema the world would reject gives its reason. */
     const layouts = new Map<string, Layout | string>();
-    const layoutNamed = (key: string): Layout | string | undefined => {
+    const layoutNamed = (explanation: KernelExplanation, key: string): Layout | string | undefined => {
         const declared = declarations.get(key);
-        if (declared === undefined) return undefined;
+        if (declared === undefined) return explanation.layout(key);
         let layout = layouts.get(key);
         if (layout === undefined) {
             try {
@@ -250,6 +250,25 @@ const createDescriber = (sites: TransformedSites, format: (code: string) => stri
         for (const child of children(node)) observe(child);
     };
     observe(program);
+    /** Loads the modules declaring the keys a kernel names, whose layouts the rest reads. */
+    const loadLayouts = async (explanation: KernelExplanation): Promise<void> => {
+        const { signature } = explanation;
+        const keys = [
+            ...explanation.columns.flatMap(identity => identity.split(" ", 2)[1] ?? []), ...explanation.upColumns.map(identity => identity.split(" ", 1)[0] ?? ""),
+            ...signature.lookups.flatMap(lookup => lookup.read), ...signature.resources, ...signature.shared,
+        ];
+        for (const key of keys) {
+            for (;;) {
+                try {
+                    layoutNamed(explanation, key);
+                    break;
+                } catch (error) {
+                    if (!isPending(error)) throw error;
+                    await error.pending;
+                }
+            }
+        }
+    };
     /** Why a kernel can't read a value of a layout that isn't linear, as registration says (`unreadByKernels`). */
     const unread = (layout: Layout): string => layout.kind === "string" ? "a string, which kernels don't read yet"
         : layout.kind === "array" ? "an array of numbers, which kernels don't read yet" : "which isn't stored in linear memory";
@@ -263,18 +282,18 @@ const createDescriber = (sites: TransformedSites, format: (code: string) => stri
             ...explanation.upColumns.map(identity => identity.split(" ", 1)[0] ?? ""),
         ];
         for (const key of reads) {
-            const layout = layoutNamed(key);
+            const layout = layoutNamed(explanation, key);
             if (typeof layout === "string") return layout;
             if (layout !== undefined && layout.kind !== "linear") return `it reads ${key}, ${unread(layout)}`;
         }
         for (const key of explanation.signature.lookups.flatMap(lookup => lookup.read)) {
-            const layout = layoutNamed(key);
+            const layout = layoutNamed(explanation, key);
             if (typeof layout === "string") return layout;
             if (layout !== undefined && layout.kind !== "linear") return `a lookup reads ${key}, ${unread(layout)}`;
         }
         return null;
     };
-    const elsewhere = (key: string): string => `it reads ${key}, declared in another module, whose layout the world reads when it registers the system`;
+    const elsewhere = (key: string): string => `it reads ${key}, whose type the build can't read, so the world lays it out when it registers the system`;
 
     /** Places a kernel's columns, lookups and scalars as the world would (`bindKernel` in `world/kernels.ts`). */
     const place = (explanation: KernelExplanation, inputSchema: Schema | undefined, watchedBy: (lookup: string) => number): Placed => {
@@ -287,7 +306,7 @@ const createDescriber = (sites: TransformedSites, format: (code: string) => stri
         const dense: WasmColumn = { view: "f64", stride: 8, offset: 0, boolean: false, component: -1 };
         const ticks: WasmColumn = { view: "u32", stride: 4, offset: 0, boolean: false, component: -1 };
         const field = (key: string, json: string, id: number): WasmColumn | { readonly registration: string } | { readonly none: string } => {
-            const layout = layoutNamed(key);
+            const layout = layoutNamed(explanation, key);
             if (layout === undefined) return { registration: elsewhere(key) };
             if (typeof layout === "string") return { none: layout };
             if (layout.kind !== "linear") return { none: `it reads ${key}, ${unread(layout)}` };
@@ -301,7 +320,7 @@ const createDescriber = (sites: TransformedSites, format: (code: string) => stri
             const [kind = "", key = ""] = identity.split(" ", 2);
             const json = identity.slice(kind.length + key.length + 2);
             if (kind === "array") {
-                const layout = layoutNamed(key);
+                const layout = layoutNamed(explanation, key);
                 if (layout === undefined) return { registration: elsewhere(key) };
                 if (typeof layout === "string") return { none: layout };
                 if (layout.kind !== "array") return { none: `it reads ${key} as an array of numbers, which it isn't` };
@@ -332,7 +351,7 @@ const createDescriber = (sites: TransformedSites, format: (code: string) => stri
         const lookups: WasmLookup[] = [];
         for (const lookup of signature.lookups) {
             for (const key of lookup.read) {
-                const layout = layoutNamed(key);
+                const layout = layoutNamed(explanation, key);
                 if (layout === undefined) return { registration: elsewhere(key) };
             }
             lookups.push({
@@ -340,18 +359,18 @@ const createDescriber = (sites: TransformedSites, format: (code: string) => stri
                 watched: lookup.watches ? watchedBy(lookup.name) : 0,
                 written: lookup.write.map(key => lookup.read.indexOf(key)),
                 leaf: (read, path) => {
-                    const layout = layoutNamed(lookup.read[read] ?? "");
+                    const layout = layoutNamed(explanation, lookup.read[read] ?? "");
                     if (layout === undefined || typeof layout === "string" || layout.kind !== "linear") return null;
                     const found = layout.leaves.find(leaf => samePath(leaf.path, path));
                     return found === undefined ? null : { view: found.view, stride: layout.stride, offset: found.offset, boolean: found.scalar === "boolean" };
                 },
                 structured: read => {
-                    const layout = layoutNamed(lookup.read[read] ?? "");
+                    const layout = layoutNamed(explanation, lookup.read[read] ?? "");
                     return layout !== undefined && typeof layout !== "string" && layout.kind === "linear" && !layout.leaves.some(leaf => leaf.path.length === 0);
                 },
             });
         }
-        for (const resource of signature.resources) if (layoutNamed(resource) === undefined) return { registration: elsewhere(resource) };
+        for (const resource of signature.resources) if (layoutNamed(explanation, resource) === undefined) return { registration: elsewhere(resource) };
         let inputLayout: Layout | null = null;
         if (inputSchema !== undefined) {
             try {
@@ -363,7 +382,7 @@ const createDescriber = (sites: TransformedSites, format: (code: string) => stri
         }
         const scalarType = (scalar: WasmScalar): Type | null => {
             if (scalar.source === "args") return inputLayout === null ? null : leafType(inputLayout, scalar.path);
-            const layout = layoutNamed((scalar.source === "shared" ? signature.shared : signature.resources)[scalar.index] ?? "");
+            const layout = layoutNamed(explanation, (scalar.source === "shared" ? signature.shared : signature.resources)[scalar.index] ?? "");
             if (layout === undefined || typeof layout === "string") return null;
             // A typed array's in-place view gives its address and length; on the GPU, its copy's word address.
             if ((layout.kind === "linear" && layout.array !== undefined) || layout.kind === "array") return scalar.path.length === 1 && (scalar.path[0] === "byteOffset" || scalar.path[0] === "length" || scalar.path[0] === "address") ? "number" : null;
@@ -371,7 +390,7 @@ const createDescriber = (sites: TransformedSites, format: (code: string) => stri
         };
         const scalarKind = (scalar: WasmScalar): ScalarKind => {
             if (scalar.source === "resource" && arraysOf(explanation)(scalar.index) !== null) return "u32";
-            const layout = scalar.source === "shared" ? layoutNamed(signature.shared[scalar.index] ?? "") : undefined;
+            const layout = scalar.source === "shared" ? layoutNamed(explanation, signature.shared[scalar.index] ?? "") : undefined;
             const leaf = layout === undefined || typeof layout === "string" || layout.kind !== "linear" ? undefined : layout.leaves.find(candidate => samePath(candidate.path, scalar.path));
             return leaf === undefined ? "f32" : leaf.scalar === "boolean" ? "bool" : leaf.scalar === "i32" || leaf.scalar === "u32" || leaf.scalar === "f64" ? leaf.scalar : "f32";
         };
@@ -410,7 +429,7 @@ const createDescriber = (sites: TransformedSites, format: (code: string) => stri
 
     /** By resource, the typed array a kernel's resource is, from its layout; null for any other. */
     const arraysOf = (explanation: KernelExplanation) => (resource: number): WasmArray | null => {
-        const layout = layoutNamed(explanation.signature.resources[resource] ?? "");
+        const layout = layoutNamed(explanation, explanation.signature.resources[resource] ?? "");
         // An array of numbers' length is its view's, read at each call.
         if (typeof layout === "object" && layout.kind === "array") return layout.element === null ? { name: "Uint8Array", length: 0, items: itemsOf(layout.items) } : { name: arrayConstructorNames[layout.element], length: 0 };
         return typeof layout === "object" && layout.kind === "linear" ? layout.array ?? null : null;
@@ -444,7 +463,9 @@ const createDescriber = (sites: TransformedSites, format: (code: string) => stri
         }
         const compiled = await sites.compile(declaration, body, "gpu");
         if (!("explain" in compiled)) return { kind: "none", reason: `${need}: ${clause(compiled.message)}` };
-        const shader = wgslOf(compiled.explain(), inputSchema);
+        const explanation = compiled.explain();
+        await loadLayouts(explanation);
+        const shader = wgslOf(explanation, inputSchema);
         if ("code" in shader) return { kind: "eligible", code: shader.code, reason: "With `kernel: \"gpu\"`, it would run as this compute shader in a world with a GPU device" };
         return shader.registration === true ? { kind: "registration", reason: shader.reason } : { kind: "none", reason: `${need}: ${clause(shader.reason)}` };
     };
@@ -530,6 +551,7 @@ const createDescriber = (sites: TransformedSites, format: (code: string) => stri
             return asWritten(reason, thread, wgsl);
         }
         const explanation = compiled.kernel.explain();
+        await loadLayouts(explanation);
         const mismatch = mismatchOf(explanation);
         if (mismatch !== null && !compiled.required) return asWritten(`its body isn't a kernel: ${mismatch}`, thread, await wouldBeGpu(declaration, body, inputSchema));
         if (mismatch !== null) {
@@ -555,12 +577,13 @@ const createDescriber = (sites: TransformedSites, format: (code: string) => stri
             await visit(program, false, described);
             return described;
         },
-        withoutWasm: node => {
+        withoutWasm: async node => {
             const compiled = sites.kernels.get(node);
             const [first, body, input] = node.arguments;
             const declaration = literalOf(first);
             if (compiled === undefined || declaration === undefined || body === undefined) return null;
             const explanation = compiled.kernel.explain();
+            await loadLayouts(explanation);
             const mismatch = mismatchOf(explanation);
             if (mismatch !== null) return mismatch;
             const generated = generatedOf(explanation, declaration, body, inputSchemaOf(input));
@@ -591,8 +614,10 @@ export const describeSystems = async (sites: TransformedSites, format: (code: st
  */
 export const withoutWasm = async (sites: TransformedSites, nodes: readonly SimpleCallExpression[]): Promise<ReadonlyMap<SimpleCallExpression, string>> => {
     const describer = await describerOf(sites, code => code);
-    return new Map(nodes.flatMap(node => {
-        const reason = describer.withoutWasm(node);
-        return reason === null ? [] : [[node, reason] as const];
-    }));
+    const reasons = new Map<SimpleCallExpression, string>();
+    for (const node of nodes) {
+        const reason = await describer.withoutWasm(node);
+        if (reason !== null) reasons.set(node, reason);
+    }
+    return reasons;
 };

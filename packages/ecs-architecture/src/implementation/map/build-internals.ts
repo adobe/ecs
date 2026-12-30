@@ -4,9 +4,9 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 /*
- * A prototype: the map reads the build's own inference and descriptions from `@adobe/ecs`'s compiled internals by path,
- * so it shows exactly what the build sees. It works only beside a workspace copy of `@adobe/ecs`; the map moves to a
- * public `Compiler.describe` before it's published.
+ * The map and `check` read the build's own inference and descriptions from `@adobe/ecs`'s compiled internals by path,
+ * so they show exactly what the build sees. They're in the published package as in a workspace's, but not public, so
+ * they fit only the version this package's peer dependency names, until a public `Compiler.describe` replaces them.
  */
 
 /** The folder of the `@adobe/ecs` this package resolves. */

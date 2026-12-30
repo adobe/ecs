@@ -236,6 +236,11 @@ TypeSpace owns what its layer holds and, where the layer passes it on, what the 
 - **A system nothing in the source reaches is a violation:** each is in a plugin's `systems`, a composite, or passed
   to `world.run` or `world.add`, and a test doing so doesn't count. A layer's root holds only the systems others add to
   a world, run by name or order against; the rest are the parts of their plugin or composite. (check)
+- **A system over rows is a kernel by default,** compiled to WASM. One without WASM says how it runs: `kernel: false`,
+  as written, for one that can't be a kernel, as it reads an object or the DOM, or `kernel: true` for one whose JS
+  kernel is right, as one that spawns. One that says nothing and has no WASM is a violation, reported with the
+  compiler's reason. Readonly and render systems, those with a `target`, and entered, exited and changes systems are
+  never kernels, so say nothing. (check, where the build can tell)
 - **A model system never names a view system.** Order them with the view system's `before` or `after`, or with a
   phase: an empty system that systems written apart run `during`, and what needs their result runs `after`.
 - **An elements layer owns its tags:** it exports the elements a view defines, by their tags, as
@@ -272,7 +277,10 @@ TypeSpace owns what its layer holds and, where the layer passes it on, what the 
   or the feature, using it. A mutable pattern that's faster in general is a finding about the ECS, to design for: the
   aim is to stay semantically immutable and gain its speed underneath, as compiled systems do, assigning new tuples in
   source and allocating none.
-- **Hot paths allocate nothing per frame,** and have a benchmark.
+- **Hot paths allocate nothing per frame,** and have a benchmark. A kernel's tuples and structs are compiled to numbers,
+  so they're written whole, never unpacked by hand.
+- **Systems over many rows read numbers,** in components, resources and arrays of them: a `Map`, a `Set`, a string or an
+  object keeps every system reading it from being a kernel.
 - **Model components for the systems that use them,** as `@adobe/ecs`'s component rules say: a tuple for fields every
   system treats alike, scalar components for fields combined with each other or used apart, `F32` unless the precision
   is needed.

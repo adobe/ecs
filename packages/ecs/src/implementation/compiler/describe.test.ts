@@ -193,7 +193,7 @@ describe("a module's systems described", () => {
 });
 
 describe("systems requiring WASM", () => {
-    const module = (kernel: string, body: string, keys = "") => `import { System, type F32 } from "../../index.js";
+    const module = (kernel: string, body: string, keys = "") => `import { clock, Index, System, type F32 } from "../../index.js";
 ${keys === "" ? "" : `import { ${keys} } from "./describe.test-helper.js";`}
 const width = Symbol();
 declare module "@adobe/ecs" {
@@ -240,8 +240,51 @@ export const parents = System.create({ kernel: "wasm", components: { with: [size
         expect(await compile(source)).toMatchObject({ systems: [{ binding: "rows", wasm: { kind: "compiled" } }, { binding: "parents", wasm: { kind: "compiled" } }] });
     });
 
-    it("build where only registering them tells, as with a key of another module", async () => {
-        expect(await compile(module('"wasm"', "row => { row[width] = Math.hypot(row[score], 1, 2); }", "score"))).toMatchObject({ systems: [{ kernel: "wasm", wasm: { kind: "registration" } }] });
+    it("fail the build by the types of another module's keys, and of the package's own", async () => {
+        const failure = expect.stringContaining("requires WASM, and this system has none: it calls Math.hypot");
+        expect(await compile(module('"wasm"', "row => { row[width] = Math.hypot(row[score], 1, 2); }", "score"))).toMatchObject({ failure });
+        expect(await compile(module('"wasm"', "(row, { resources }) => { row[width] = Math.hypot(resources[clock].delta, 1, 2); }"))).toMatchObject({ failure });
+        expect(await compile(module('"wasm"', "(row, { resources }) => { row[width] = row[score] * resources[clock].delta; }", "score"))).toMatchObject({ systems: [{ kernel: "wasm", wasm: { kind: "compiled" } }] });
+    });
+
+    it("build where only registering them tells, as with a lookup through an index", async () => {
+        const source = module('"wasm", lookup: { same: { index: byWidth } }', "(row, { lookup }) => { row[width] = Math.hypot(lookup.same(row[width]).length, 1, 2); }")
+            .replace("export const system", "const byWidth = Index.create({ key: [width] });\nexport const system");
+        expect(await compile(source)).toMatchObject({ systems: [{ kernel: "wasm", wasm: { kind: "registration" } }] });
+    });
+});
+
+describe("the keys of another module", () => {
+    const keys = `${root}/src/implementation/compiler/apart.test-helper.ts`;
+    const declared = `import type { F32 } from "../../index.js";
+export const width = Symbol();
+export const box = Symbol();
+export const canvas = Symbol();
+export const samples = Symbol();
+declare module "@adobe/ecs" {
+    export interface Components { [width]: { type: F32 }; [box]: { type: Box } }
+    export interface Resources { [canvas]: { type: HTMLCanvasElement | null; thread: "main" }; [samples]: { type: Float32Array; length: 16 } }
+}
+interface Box { readonly low: F32; readonly high: F32 }
+`;
+    const describeOne = async (body: string): Promise<SystemDescription> => {
+        const apart = createMemoryCompiler({ files: new Map([...files, [keys, declared]]), packageRoot: root, ...await wasmHost() });
+        const compiled = await apart.compile(`${root}/src/implementation/compiler/reading.test-helper.ts`, `import { System } from "../../index.js";
+import * as Keys from "./apart.test-helper.js";
+export const system = System.create({ components: { with: [Keys.width, Keys.box] } }, ${body});
+`, index => JSON.stringify(`kernel:${index}`), { describe: true });
+        const [system] = "failure" in compiled ? [] : compiled.systems ?? [];
+        if (system === undefined) throw new Error("failure" in compiled ? compiled.failure : "no system");
+        return system;
+    };
+
+    it("are laid out by their types there: a struct's, and a typed array's of its length", async () => {
+        expect((await describeOne("row => { row[Keys.width] = row[Keys.box].high - row[Keys.box].low; }")).wasm).toMatchObject({ kind: "compiled" });
+        expect((await describeOne("(row, { resources }) => { row[Keys.width] = resources[Keys.samples][Math.floor(row[Keys.width])]; }")).wasm).toMatchObject({ kind: "compiled" });
+    });
+
+    it("are objects where their types aren't data, which WASM can't read", async () => {
+        expect((await describeOne("(row, { resources }) => { row[Keys.width] = resources[Keys.canvas].width; }")).wasm).toMatchObject({ kind: "none" });
     });
 });
 

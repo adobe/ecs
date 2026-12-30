@@ -10,6 +10,7 @@ import { refreshMaterialTable } from "./system.refresh-material-table.js";
 
 /** Gives each voxel without them its material's slot and its paint's, so it can be drawn. */
 export const addSlots: System = System.create({
+    kernel: false,
     components: { with: [voxel, material, paint, paintedFaces], not: [materialSlot] },
     resources: { is: [materialTable] },
     after: [bindMaterialTable, refreshMaterialTable],

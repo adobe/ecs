@@ -1,5 +1,5 @@
 // © 2026 Adobe. MIT License. See /LICENSE for details.
-import { declaredSchemas, reductionsIn, type FileSchemas, registeredSchemasIn, registeredReductionsIn, registeredSharedIn, sharedIn, type AugmentationHost } from './augmentations.js';
+import { declaredSchemas, reductionsIn, type FileSchemas, registeredTypesIn, registeredReductionsIn, registeredSharedIn, sharedIn, type AugmentationHost } from './augmentations.js';
 import { moduleOf } from './type-schemas.js';
 import { estreeOf } from './estree.js';
 import { describeSystems, withoutWasm, type DescribedSystem } from './describe.js';
@@ -204,7 +204,7 @@ export const createMemoryCompiler = (host: MemoryHost): MemoryCompiler => {
         const code = files.get(file);
         if (lang === null || code === undefined) return noSchemas;
         if (lang !== "js") return declaredSchemas(moduleOf(file, code, typeHost.parse(code, file)), typeHost);
-        return code.includes("Symbol(") && code.includes("type") ? { schemas: registeredSchemasIn(parse(code, { lang }, file)), files: [] } : noSchemas;
+        return code.includes("Symbol(") ? registeredTypesIn(parse(code, { lang }, file)) : noSchemas;
     };
 
     const linker = createLinker({

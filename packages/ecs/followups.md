@@ -90,6 +90,11 @@ correctness, then optimization. Remove an item once it's decided or done.
 - **Arrays of structs in kernels: whole new arrays:** a kernel replaces an array whole only by a same-length map of
   itself reading no other element; literals, `Array.from` and spreads run the system as written, where the build fills
   storage straight from them.
+- **Keys in a bundled library's namespaces:** a library's build turns `export * as View` into a runtime object of
+  getters, `__exportAll({ target: () => target })`, which the compiler can't read, so a system naming `View.target` of
+  `@adobe/ecs-gpu` runs as written, and fails the build with `kernel: true`. It's the first thing that keeps the GPU
+  views sample's `aim` and the voxel editor's `aimView` from being kernels; both also have bodies outside the subset.
+  Read that form in `lists.ts`, or build libraries with their modules preserved.
 - **The input's structs passed to a kernel's helpers whole** have no WASM: the build reads components' and resources'
   types for their leaves, and not yet the input's schema, which it has.
 - **Whole values written as written: more of their sources:** the build reads a tuple or struct literal, a map's
@@ -163,10 +168,10 @@ correctness, then optimization. Remove an item once it's decided or done.
 - **Transactions, future:** never by default, since they would cost every run. An explicit declarative option on a
   one-off system, making its run all or nothing.
 
-- **Describing systems** (`compiler/describe.ts`, for the guide) lays out only the keys its module declares: a kernel
-  reading a key of another module, or looking up through an index, whose key layout the world builds, gets its WASM
-  and WGSL only at registration, and a system's thread comes only from its module's declarations. Reading them through
-  the build's type converter would close both.
+- **Describing systems** (`compiler/describe.ts`): a kernel looking up through an index, whose key layout the world
+  builds, gets its WASM only at registration, so `kernel: "wasm"` without it fails there rather than in the build, and
+  `ecs-architecture check` doesn't report one that says nothing. A system's thread comes only from its module's
+  declarations.
 - **An array destructured into a name a function holds is copied late:** `const { [items]: all } = row; keep(() => all[0]);`
   in a system only reading it copies `all` each time the function runs, not before the run ends as
   `const all = row[items]` does, so one called after the run reads the storage as it is then. The build would have to

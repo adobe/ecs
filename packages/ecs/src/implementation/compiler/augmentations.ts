@@ -87,14 +87,17 @@ const propertyNamed = (object: Extract<Expression, { readonly type: "ObjectExpre
     return null;
 };
 
+/** The functions the package's own modules register their built-in keys with, by kind. */
+const registrars = { component: "registerComponent", resource: "registerResource" } as const;
+
 /**
- * The literal value of `trait` each key of `kind` a module's generated declarations give, by its key's binding: what a
+ * What a module's generated declarations declare each key of `kind` with, by its key's binding: what a
  * library's build in library mode leaves of its declarations in its JavaScript. They record `key, kind, { ..., trait }`
  * through the function appended to the module, under any name a bundle gives it, or, inlined, set
- * `{ kind, declaration }` on the declarations map; the key is a top-level `Symbol()` constant,
- * which a bundle may declare `var`.
+ * `{ kind, declaration }` on the declarations map; the package's own modules register theirs by name (`registrars`).
+ * The key is a top-level `Symbol()` constant, which a bundle may declare `var`.
  */
-const registeredTraitsIn = (program: TypedProgram, kind: "component" | "resource", trait: string): ReadonlyMap<string, unknown> => {
+const registeredIn = (program: TypedProgram, kind: "component" | "resource"): readonly { readonly key: string; readonly declaration: Extract<Expression, { readonly type: "ObjectExpression" }> }[] => {
     const symbols = new Set<string>();
     for (const statement of program.body) {
         const declaration = statement.type === "ExportNamedDeclaration" ? statement.declaration : statement;
@@ -108,6 +111,7 @@ const registeredTraitsIn = (program: TypedProgram, kind: "component" | "resource
     const recorded = ({ callee, arguments: parameters }: Call): { readonly key: string; readonly declaration: Expression } | null => {
         const [key, second, third] = parameters;
         if (key?.type !== "Identifier" || !symbols.has(key.name)) return null;
+        if (callee.type === "Identifier" && callee.name === registrars[kind] && second?.type === "ObjectExpression") return { key: key.name, declaration: second };
         if (second?.type === "Literal" && second.value === kind && third?.type === "ObjectExpression") return { key: key.name, declaration: third };
         const setsEntry = callee.type === "MemberExpression" && !callee.computed && callee.property.type === "Identifier" && callee.property.name === "set";
         if (!setsEntry || second?.type !== "ObjectExpression") return null;
@@ -115,16 +119,19 @@ const registeredTraitsIn = (program: TypedProgram, kind: "component" | "resource
         const declaration = propertyNamed(second, "declaration");
         return recordedKind?.type === "Literal" && recordedKind.value === kind && declaration !== null ? { key: key.name, declaration } : null;
     };
+    return program.body.flatMap(statement => statement.type !== "ExpressionStatement" ? [] : callsOf(statement.expression).flatMap(call => {
+        const entry = recorded(call);
+        return entry?.declaration.type === "ObjectExpression" ? [{ key: entry.key, declaration: entry.declaration }] : [];
+    }));
+};
+
+/** The literal value of `trait` each key of `kind` a module's generated declarations give, by its key's binding (`registeredIn`). */
+const registeredTraitsIn = (program: TypedProgram, kind: "component" | "resource", trait: string): ReadonlyMap<string, unknown> => {
     const found = new Map<string, unknown>();
-    for (const statement of program.body) {
-        if (statement.type !== "ExpressionStatement") continue;
-        for (const call of callsOf(statement.expression)) {
-            const entry = recorded(call);
-            if (entry === null || entry.declaration.type !== "ObjectExpression") continue;
-            const value = propertyNamed(entry.declaration, trait);
-            if (value?.type === "Literal") found.set(entry.key, value.value);
-            else if (value !== null && (value.type === "ObjectExpression" || value.type === "ArrayExpression")) found.set(entry.key, literalValue(value));
-        }
+    for (const { key, declaration } of registeredIn(program, kind)) {
+        const value = propertyNamed(declaration, trait);
+        if (value?.type === "Literal") found.set(key, value.value);
+        else if (value !== null && (value.type === "ObjectExpression" || value.type === "ArrayExpression")) found.set(key, literalValue(value));
     }
     return found;
 };
@@ -182,6 +189,13 @@ export const registeredSchemasIn = (program: TypedProgram): ReadonlyMap<string, 
     return found;
 };
 
+/** The types a module's generated declarations give its components and resources: their schemas, and those without one, which are objects. */
+export const registeredTypesIn = (program: TypedProgram): FileSchemas => ({
+    schemas: registeredSchemasIn(program),
+    objects: new Set((["component", "resource"] as const).flatMap(kind => registeredIn(program, kind).flatMap(({ key, declaration }) => propertyNamed(declaration, "type") === null ? [key] : []))),
+    files: [],
+});
+
 type QueryName = Exclude<Extract<TypeNode, { readonly type: "TSTypeQuery" }>["exprName"], { readonly type: "TSImportType" }>;
 
 type TypeName = Extract<TypeNode, { readonly type: "TSTypeReference" }>["typeName"];
@@ -205,8 +219,21 @@ export type ArrayKind = "numbers" | "structs";
 export const arrayKindOf = (schema: Schema): ArrayKind | undefined =>
     arrayElementOf(schema) !== null ? "numbers" : arrayItemsOf(schema) !== null ? "structs" : undefined;
 
-/** The schemas a file declares its components' and resources' types with, by their keys' bindings, and the other files they were read from. */
-export type FileSchemas = { readonly schemas: ReadonlyMap<string, Schema>; readonly files: readonly string[] };
+/**
+ * The schemas a file declares its components' and resources' types with, by their keys' bindings, those whose types
+ * aren't data, which are stored as objects, and the other files they were read from.
+ */
+export type FileSchemas = { readonly schemas: ReadonlyMap<string, Schema>; readonly objects?: ReadonlySet<string>; readonly files: readonly string[] };
+
+/** The `length` a typed array's declaration gives, or undefined without a literal one. */
+const lengthOf = (declaration: Extract<TypeNode, { readonly type: "TSTypeLiteral" }>): number | undefined => {
+    for (const property of declaration.members) {
+        if (property.type !== "TSPropertySignature" || property.computed || property.key.type !== "Identifier" || property.key.name !== "length") continue;
+        const type = property.typeAnnotation?.typeAnnotation;
+        if (type?.type === "TSLiteralType" && type.literal.type === "Literal" && typeof type.literal.value === "number") return type.literal.value;
+    }
+    return undefined;
+};
 
 /**
  * The components and resources a module's `declare module "@adobe/ecs"` blocks declare, by their
@@ -215,6 +242,7 @@ export type FileSchemas = { readonly schemas: ReadonlyMap<string, Schema>; reado
  */
 export const declaredSchemas = async (module: Module, host: AugmentationHost): Promise<FileSchemas> => {
     const found = new Map<string, Schema>();
+    const objects = new Set<string>();
     if (!module.code.includes("declare module")) return { schemas: found, files: [] };
     const converter = createConverter(host, module.file);
     for (const { interfaces } of augmentationsOf(module)) {
@@ -229,17 +257,19 @@ export const declaredSchemas = async (module: Module, host: AugmentationHost): P
                     const type = property.typeAnnotation?.typeAnnotation;
                     if (type === undefined) continue;
                     try {
-                        found.set(member.key.name, await converter.convert(type, module, new Set(), "declaration"));
+                        const schema = await converter.convert(type, module, new Set(), "declaration");
+                        found.set(member.key.name, isTypedArray(schema) ? { ...schema, length: lengthOf(declaration) } : schema);
                     }
                     catch (error) {
-                        // A type that isn't data, or fails, has no schema: registering it says why.
-                        if (!isNotData(error) && !isThrown(error)) throw error;
+                        // A type that isn't data has no schema, nor has one that fails: registering it says why.
+                        if (isNotData(error)) objects.add(member.key.name);
+                        else if (!isThrown(error)) throw error;
                     }
                 }
             }
         }
     }
-    return { schemas: found, files: [...converter.read] };
+    return { schemas: found, objects, files: [...converter.read] };
 };
 
 /** The platform's Transferable classes, which `transfer` takes. */

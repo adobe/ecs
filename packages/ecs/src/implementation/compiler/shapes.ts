@@ -4,6 +4,7 @@ import { arrayItemsOf, layoutOf, type Layout, type LinearLayout } from '../../in
 import type { Schema } from '../../interface/schema/schema.js';
 import { arrayComponentOf } from './columns.js';
 import type { ArraySource, Expression } from './ir.js';
+import type { Lists } from './lists.js';
 import type { Snapshot } from './snapshot.js';
 import type { Unit } from './unit.js';
 import type { Value } from './value.js';
@@ -65,6 +66,12 @@ export const layoutFor = (schema: Schema): Layout | string => {
         layouts.set(schema, layout);
     }
     return layout;
+};
+
+/** The layout of the component or resource a kernel names, as the world lays it out, or why it can't; undefined for one the build can't read. */
+export const layoutOfKey = (lists: Lists, name: string): Layout | string | undefined => {
+    const schema = lists.schema(name);
+    return schema !== undefined ? layoutFor(schema) : lists.object(name) ? layoutOf(undefined) : undefined;
 };
 
 const linearShape = (layout: LinearLayout): Shape => {

@@ -9,7 +9,7 @@ import { describeFailure } from './failure.js';
 import { identify as identifyModule, moduleIdOf, moduleLabelOf, type PackageOf } from './identify.js';
 import { buildId, kernelHash, parseKernelId, serveUrl } from './kernel-id.js';
 import { createLinker, type LinkHost, type Linker } from './link.js';
-import { declaredSchemas, reductionsIn, registeredSchemasIn, type FileSchemas, registeredReductionsIn, registeredSharedIn, sharedIn, type AugmentationHost } from './augmentations.js';
+import { declaredSchemas, reductionsIn, registeredTypesIn, type FileSchemas, registeredReductionsIn, registeredSharedIn, sharedIn, type AugmentationHost } from './augmentations.js';
 import type { InputHost } from './input-schemas.js';
 import { inputPass, mayHaveInput } from './passes.js';
 import { copyForImporter, namespaceCopyOf, nodeCopies, packagePathOf, typesFileOf } from './paths.js';
@@ -150,7 +150,7 @@ const schemasOfFile = async (file: string, host: InputHost & AugmentationHost): 
         return noSchemas;
     }
     if (lang === "ts" || lang === "tsx") return code.includes("declare module") ? declaredSchemas(moduleOf(file, code, host.parse(code, file)), host) : noSchemas;
-    return code.includes("Symbol(") && code.includes("type") ? { schemas: registeredSchemasIn(parseTypes(code, { lang }, file)), files: [] } : noSchemas;
+    return code.includes("Symbol(") ? registeredTypesIn(parseTypes(code, { lang }, file)) : noSchemas;
 };
 
 /** Resolves imports through the build, from whichever transform runs. */

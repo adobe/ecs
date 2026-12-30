@@ -50,6 +50,8 @@ export type Link = {
      * function where the linker reads no types at all.
      */
     readonly schemaOf?: (file: string, binding: string) => Schema | undefined;
+    /** Whether the component or resource `binding` of `file` has a type that isn't data, so it's stored as an object. */
+    readonly objectOf?: (file: string, binding: string) => boolean;
     /** The files the schemas a file declares were read from, once they're loaded. */
     readonly schemaFilesOf?: (file: string) => readonly string[];
     /** The copies of the package the modules are in. */
@@ -150,6 +152,7 @@ export const createLinker = (host: LinkHost, parse: (code: string) => Program): 
         if (version === (versions.get(file) ?? 0)) declaredTypes.set(file, read);
         return read.files;
     };
+    const typesOf = (file: string): FileSchemas => declaredTypes.get(file) ?? pending(loadSchemas(file).then(() => undefined));
     return {
         module: file => modules.get(file) ?? pending(startLoad(file)),
         reductionOf: (file, binding) => {
@@ -169,7 +172,8 @@ export const createLinker = (host: LinkHost, parse: (code: string) => Program): 
         loadSchemas,
         schemaFilesOf: file => declaredTypes.get(file)?.files ?? [],
         ...host.schemas === undefined ? {} : {
-            schemaOf: (file: string, binding: string) => (declaredTypes.get(file) ?? pending(loadSchemas(file).then(() => undefined))).schemas.get(binding),
+            schemaOf: (file: string, binding: string) => typesOf(file).schemas.get(binding),
+            objectOf: (file: string, binding: string) => typesOf(file).objects?.has(binding) === true,
         },
         resolve: (specifier, importer) => resolutions.get(`${importer}\0${specifier}`) ?? pending(prefetch(specifier, importer)),
         packages: host.packages,

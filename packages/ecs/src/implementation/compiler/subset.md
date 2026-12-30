@@ -121,7 +121,7 @@ call        = Math-function | helper | lookup | command | reducer
 
 Every kernel has a JS kernel, and one whose body WASM can run has WASM too; the notes above say what has none. With
 `kernel: "wasm"` the build fails at a system without WASM, giving the reason. Where the build can't see what WASM is
-generated from, as the layout of a key another module declares or of an index, registering the system fails instead, in a
+generated from, as an index's layout or the type of a key from a package external to it, registering the system fails instead, in a
 world that can run WASM.
 
 ## GPU kernels

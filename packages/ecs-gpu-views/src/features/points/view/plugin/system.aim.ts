@@ -5,6 +5,7 @@ import { camera } from '../internal/component.camera.js';
 
 /** Aims each view's camera, its projection fitting the view's shape on its surface. */
 export const aim: System = System.create({
+    kernel: false,
     components: { with: [camera, View.target, View.viewport, View.projection] },
     lookup: { targets: { with: [Target.size] } },
     before: [Frame.update],

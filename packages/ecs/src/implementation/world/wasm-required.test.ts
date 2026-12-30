@@ -1,11 +1,12 @@
 // © 2026 Adobe. MIT License. See /LICENSE for details.
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { Index } from "../../interface/indexes/index-type.js";
 import { Query } from "../../interface/query/query-type.js";
 import { workers } from "../../interface/resources/workers.js";
 import { System } from "../../interface/system/system.js";
 import { createWorld } from "./create.js";
 import { readEach, select } from "./reads.test-helper.js";
-import { height, width } from "./wasm-required.test-helper.js";
+import { height, tag, width } from "./wasm-required.test-helper.js";
 
 const seed = System.create(({ commands }) => {
     commands.spawn([width])({ [width]: 2 });
@@ -13,9 +14,14 @@ const seed = System.create(({ commands }) => {
 });
 const doubled = System.create({ kernel: "wasm", components: { with: [width] } }, row => { row[width] = row[width] * 2; });
 const raised = System.create({ kernel: "wasm", components: { with: [width], optional: [height] } }, row => { row[width] = row[width] + (row[height] ?? 1); });
-/** Has no WASM, which the build can't tell without the layout of `width`. */
-const hypotenuse = System.create({ kernel: "wasm", components: { with: [width] } }, row => { row[width] = Math.hypot(row[width], 1, 2); });
-const hypotenuseAsJs = System.create({ kernel: true, components: { with: [width] } }, row => { row[width] = Math.hypot(row[width], 1, 2); });
+const tagged = Index.create({ key: [tag] });
+/** Has no WASM, which the build can't tell, since it looks up through an index. */
+const hypotenuse = System.create({ kernel: "wasm", components: { with: [width] }, lookup: { same: { index: tagged } } }, (row, { lookup }) => {
+    row[width] = Math.hypot(row[width], 1, 2) + lookup.same(1).length;
+});
+const hypotenuseAsJs = System.create({ kernel: true, components: { with: [width] }, lookup: { same: { index: tagged } } }, (row, { lookup }) => {
+    row[width] = Math.hypot(row[width], 1, 2) + lookup.same(1).length;
+});
 
 const widths = async (world: ReturnType<typeof createWorld>) => (await readEach(world, await select(world, Query.create({ with: [width] })), width)).sort();
 

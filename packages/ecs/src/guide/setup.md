@@ -11,7 +11,8 @@ The plugin is part of the API, not an optimization. It reads each system's body 
 writes, compiles kernels, reads the schema of each value from its declared type, and gives every key and system an id.
 
 - A library builds with `Compiler.plugin({ library: true })`, so its build ships the registrations its declarations
-  give.
+  give. It compiles no kernels: the application's build does, for its own and its libraries'. So leave `library` out of
+  an application's config, its tests' too, and of a package an application's Vite builds from source.
 - Kernels run on workers loaded as separate chunks, so the plugin sets Vite's `worker.format` to `"es"` unless the
   config sets it.
 
@@ -27,6 +28,12 @@ export default defineConfig({ plugins: [Compiler.plugin()], server: { headers },
 Without them the same systems run, but kernels run as JS on the world's thread, with no WASM and no workers, and
 `world.share` and `World.join` fail. `crossOriginIsolated` in the page says which it is. An isolated page loads images,
 scripts and frames of other origins only where they allow it.
+
+**What a system runs as.** The build makes kernels of the systems it can, and runs the others as written without a word:
+[Kernels](kernels.md) says which, and how to require one. `@adobe/ecs-architecture` shows it for an app: its map, on the
+dev server at `/architecture/`, has what each system runs as and its compiled code, and `ecs-architecture check` reports
+each system over rows without WASM, with the reason. `ecs-architecture agents` writes this package's rules where coding
+agents read them; run it once, and again after an upgrade.
 
 Components and resources are keys, each declared once with its type: [Keys and declarations](keys.md).
 

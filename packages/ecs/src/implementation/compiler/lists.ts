@@ -50,6 +50,8 @@ export type Lists = {
     readonly imports: () => readonly KeyImport[];
     /** The schema of the component or resource a key the kernel names declares; undefined for one the build can't read. */
     readonly schema: (name: string) => Schema | undefined;
+    /** Whether a key the kernel names is of a type that isn't data, as its declaration's module says, so it's stored as an object. */
+    readonly object: (name: string) => boolean;
     /** The binding its own module gives a key the kernel names, or null where it can't be followed. */
     readonly bindingOf: (name: string) => string | null;
     /** The kind of array a key the kernel names is, as its declaration's module says; undefined for any other key. */
@@ -430,6 +432,10 @@ export const createLists = (kernel: Module, link: Link | null, nodes: readonly N
         const [file = "", defined = ""] = identity.split("\0");
         return link?.schemaOf?.(file, defined);
     };
+    const object = (name: string): boolean => {
+        const [file, defined] = identityOf(name)?.split("\0") ?? [];
+        return file !== undefined && defined !== undefined && link?.objectOf?.(file, defined) === true;
+    };
     const bindingOf = (name: string): string | null => identityOf(name)?.split("\0")[1] ?? null;
-    return { schema, bindingOf, names, component, key, query, imports: () => [...imported.values()], reduction, shared, array };
+    return { schema, object, bindingOf, names, component, key, query, imports: () => [...imported.values()], reduction, shared, array };
 };

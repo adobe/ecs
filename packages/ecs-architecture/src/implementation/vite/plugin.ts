@@ -16,6 +16,12 @@ export type Options = {
         /** Where the dev server shows the map, `/architecture/` unless given; the build writes it in `architecture/` in its output folder. */
         readonly path?: string;
     };
+    /**
+     * Whether the dev and preview servers send the two headers that isolate a page across origins, which shared memory
+     * needs: for WASM kernels, workers and joined threads. Off unless given, since an isolated page loads what other
+     * origins serve only where they allow it. The host you deploy to sends its own.
+     */
+    readonly crossOriginIsolation?: boolean;
 };
 
 /**
@@ -24,7 +30,20 @@ export type Options = {
  * `architecture/` in its output folder, its links to the source on GitHub, as the package's `repository` names it.
  */
 export const plugin = (options: Options = {}): Plugin[] =>
-    [...Compiler.plugin(options.compiler), ...options.map === false ? [] : [mapPlugin(options.map?.path ?? '/architecture/')]];
+    [
+        ...Compiler.plugin(options.compiler),
+        ...options.map === false ? [] : [mapPlugin(options.map?.path ?? '/architecture/')],
+        ...options.crossOriginIsolation === true ? [isolation] : [],
+    ];
+
+const isolationHeaders = { 'Cross-Origin-Opener-Policy': 'same-origin', 'Cross-Origin-Embedder-Policy': 'require-corp' };
+
+/** Sends the headers isolating a page on every response of the dev, preview and browser test servers. */
+const isolation: Plugin = {
+    name: 'ecs-architecture-isolation',
+    enforce: 'pre',
+    config: () => ({ server: { headers: isolationHeaders }, preview: { headers: isolationHeaders } }),
+};
 
 /** How long the source must be still before the map follows it, in milliseconds. */
 const settle = 150;
@@ -125,15 +144,21 @@ const serve = (server: ViteDevServer, base: string, app: App, viewer: string | u
         clearTimeout(timer);
         for (const listener of listeners) listener.end();
     });
+    /** Vite sends the server's configured headers only with what it serves itself; an isolated page's scripts need them too. */
+    const sendServerHeaders = (response: ServerResponse): void => {
+        for (const [name, value] of Object.entries(server.config.server.headers ?? {})) if (value !== undefined) response.setHeader(name, value);
+    };
     server.middlewares.use((request, response, next) => {
         const url = (request.url ?? '').split('?')[0] ?? '';
         if (`${url}/` === base) {
+            sendServerHeaders(response);
             response.statusCode = 302;
             response.setHeader('Location', `${base}${(request.url ?? '').slice(url.length)}`);
             response.end();
             return;
         }
         if (!url.startsWith(base) || viewer === undefined) return next();
+        sendServerHeaders(response);
         const name = url.slice(base.length) || 'index.html';
         if (url === events) {
             response.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });
