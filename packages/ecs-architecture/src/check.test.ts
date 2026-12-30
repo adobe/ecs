@@ -1097,4 +1097,49 @@ describe('TypeSpaces', () => {
         expect(violations.map(violation => [violation.file, violation.rule])).toEqual([['features/thing/model/system.weigh.ts', 'archetype-owns']]);
         expect(violations[0]?.fix).toContain('Move it to `Item`');
     });
+
+    describe('a component several archetypes hold', () => {
+        /** The model's TypeSpace `name`, an archetype of `list`. */
+        const archetype = (name: string, list: string): Files => {
+            const folder = `features/thing/model/${name.toLowerCase()}`;
+            return {
+                [`${folder}/${name.toLowerCase()}.ts`]:
+                    `import type { Archetype } from '@adobe/ecs';\nimport type { components } from './components.js';\n\nexport type ${name} = Archetype.Row<typeof components>;\nexport * as ${name} from './index.js';\n`,
+                [`${folder}/index.ts`]: "export * from './components.js';\n",
+                [`${folder}/components.ts`]:
+                    `import type { Archetype } from '@adobe/ecs';\nimport { thing } from '../component.thing.js';\nimport { size } from '../component.size.js';\nimport { Item } from '../item/item.js';\n\n/** What it spawns with. */\nexport const components = [${list}] as const satisfies Archetype;\n`,
+            };
+        };
+        /** What `archetype-owns` reports of `measure`, declared by `source` outside the TypeSpaces, beside `Item` and `archetypes`. */
+        const owned = async (archetypes: Readonly<Record<string, string>>, source: string, members: Files = {}): Promise<string[]> => {
+            const names = Object.keys(archetypes);
+            const files = app(members, Object.assign({
+                'features/thing/model/index.ts': ['component.thing', 'component.size', 'component.weight', 'item/item', 'declaration.measure',
+                    ...names.map(name => `${name.toLowerCase()}/${name.toLowerCase()}`)].map(path => `export * from './${path}.js';\n`).join(''),
+                'features/thing/model/declaration.measure.ts':
+                    `import { Index, System } from '@adobe/ecs';\nimport { size } from './component.size.js';\nimport { Item } from './item/item.js';\n\n/** Measures. */\nexport const measure = ${source};\n`,
+            }, ...names.map(name => archetype(name, archetypes[name] ?? ''))));
+            return (await check(files)).filter(violation => violation.rule === 'archetype-owns').map(violation => `${violation.file}: ${violation.problem}`);
+        };
+        const system = 'System.create({ components: { with: [size] } }, () => {})';
+        const index = 'Index.create({ key: size })';
+        const itemOwns = (kind: string, what: string): string[] => [`features/thing/model/declaration.measure.ts: ${kind} \`measure\` uses only what \`Item\` owns: ${what}.`];
+
+        it('gives a system or index using only it no owner where none is the base of the rest', async () => {
+            expect(await owned({ Crate: 'size, thing' }, system)).toEqual([]);
+            expect(await owned({ Crate: 'size, thing' }, index)).toEqual([]);
+            expect(await owned({ Crate: '...Item.components, thing', Label: 'size, thing' }, system)).toEqual([]);
+        });
+
+        it('is the base\'s where every other extends it', async () => {
+            expect(await owned({ Crate: '...Item.components, thing' }, system)).toEqual(itemOwns('system', 'its components'));
+            expect(await owned({ Crate: '...Item.components, thing' }, index)).toEqual(itemOwns('index', 'its components'));
+        });
+
+        it('is the archetype\'s whose index is used with it', async () => {
+            const bySize = "import { Index } from '@adobe/ecs';\nimport { size } from '../component.size.js';\n\n/** Items by size. */\nexport const bySize = Index.create({ key: size });\n";
+            expect(await owned({ Crate: 'size, thing' }, 'System.create({ components: { with: [size] }, indexes: { items: Item.bySize } }, () => {})',
+                { 'features/thing/model/item/by-size.ts': bySize })).toEqual(itemOwns('system', 'its components and indexes'));
+        });
+    });
 });

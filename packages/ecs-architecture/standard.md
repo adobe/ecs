@@ -205,9 +205,10 @@ as a `parent`, stays at the layer's root, which the TypeSpace's members import b
 **An archetype's TypeSpace holds its operations,** whichever feature first needed them; a later feature needing a
 general one writes it back there. A system or index whose queries, lookups and indexes use only the components of one
 archetype, and indexes its TypeSpace declares, is a member of that TypeSpace, the base's where one archetype extends
-another and only the base's components are used; one reading a resource, or a component the archetype lacks, keeps the
-lowest-common-feature placement. A TypeSpace owns what its layer holds and, where the layer passes it on, what the
-same layer of any feature holds. (check)
+another and only the base's components are used. One reading a resource, a component the archetype lacks, or only
+components several archetypes hold, none of them the base of the rest, keeps the lowest-common-feature placement. A
+TypeSpace owns what its layer holds and, where the layer passes it on, what the same layer of any feature holds.
+(check)
 
 ## Systems and plugins
 

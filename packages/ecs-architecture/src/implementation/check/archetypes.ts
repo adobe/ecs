@@ -26,8 +26,9 @@ const ownedKind = (module: Module, init: Node | null | undefined): 'system' | 'i
 
 /**
  * An archetype's operations live in its TypeSpace: a system or index whose queries, lookups and indexes use only the
- * components of one archetype's TypeSpace, and indexes it declares, is a member of it, the smallest one where an
- * archetype extends another; outside its layer, a TypeSpace owns nothing.
+ * components of one archetype's TypeSpace, and indexes it declares, is a member of it, the base's where an archetype
+ * extends another; what several archetypes hold, none of them the base of the rest, belongs to none. Outside its layer, a
+ * TypeSpace owns nothing.
  */
 export const checkArchetypeOwnership = ({ graph, violate }: Context): void => {
     const owners = ownersOf(graph);
@@ -45,9 +46,8 @@ export const checkArchetypeOwnership = ({ graph, violate }: Context): void => {
                 const keys = keysOf(file, declarator.init);
                 const indexes = indexesIn(graph, file, module, declarator.init);
                 if (keys.length === 0 || keys.some(key => resources.has(key))) continue;
-                const owner = owners
-                    .filter(each => reaches(graph, component, each) && keys.every(key => each.components.has(key)) && indexes.every(index => each.indexes.has(index)))
-                    .sort((a, b) => a.components.size - b.components.size)[0];
+                const owner = baseOf(owners
+                    .filter(each => reaches(graph, component, each) && keys.every(key => each.components.has(key)) && indexes.every(index => each.indexes.has(index))));
                 if (owner === undefined || isWithin(component, owner.component)) continue;
                 const name = declarator.id.name;
                 violate(file, 'archetype-owns', `${kind} \`${name}\` uses only what \`${owner.name}\` owns: its components${indexes.length > 0 ? ' and indexes' : ''}.`,
@@ -56,6 +56,10 @@ export const checkArchetypeOwnership = ({ graph, violate }: Context): void => {
         }
     }
 };
+
+/** The one archetype every other extends, holding all its components and more; undefined where there's none. */
+const baseOf = (owners: readonly Owner[]): Owner | undefined => owners.find(base => owners.every(each => each === base
+    || (each.components.size > base.components.size && [...base.components].every(key => each.components.has(key)))));
 
 /**
  * Whether `owner`'s TypeSpace holds what `component` declares: in the same layer, or, where the layer passes it on, in a
