@@ -206,6 +206,8 @@ const inStorageOrder = System.create({ components: { with: [amount] } }, row => 
 const changedInRankOrder = System.create({ components: { with: [amount], changed: [amount] }, order: byRank }, row => {
     accumulated = (accumulated * 31 + row[amount]) % 1000003;
 });
+/** Kernels giving each row its amount scaled, in rank order: `marked` rows, a hundredth, are an archetype of their own. */
+const scaledInRankOrder = System.create({ kernel: true, components: { with: [amount] }, order: byRank }, row => { row[amount] = row[amount] * 0.5 + 1; });
 const bumpMarked = System.create({ kernel: false, components: { with: [amount, marked] } }, row => { row[amount] += 1; });
 
 let pushed = 0;
@@ -696,6 +698,21 @@ export const indexBenchmarks: readonly Benchmark[] = [
             const world = inline();
             await world.run(seedRanked);
             const best = await fastest(() => world.run(inRankOrder), 2000, 3);
+            await world.dispose();
+            return best;
+        },
+    },
+    {
+        name: "order kernel 100K",
+        operation: "A kernel writing 100K rows in the order of a sorted index whose ranks are scattered through storage, a hundredth of them an archetype of their own.",
+        per: "rows",
+        n: orderedRows,
+        typical: [100, 100_000],
+        best: { bytes: 28, basis: "Each row reads its 12-byte entry in key order and reads and writes its 8-byte value." },
+        run: async () => {
+            const world = inline();
+            await world.run(seedRanked);
+            const best = await fastest(() => world.run(scaledInRankOrder), 2000, 3);
             await world.dispose();
             return best;
         },

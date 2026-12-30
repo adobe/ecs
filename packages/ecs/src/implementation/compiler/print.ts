@@ -97,7 +97,7 @@ export const printExpression = (unit: Unit, expression: Expression, observed: bo
 
 /** Whether a test, of a value's presence or of a local, always passes, whose other branch is left out. */
 const isCertain = (unit: Unit, test: Expression): boolean => (test.kind === "defined" || test.kind === "local")
-    && alwaysTrue(test, { valuesOf: local => unit.assignments.get(local), optional: column => unit.optionalColumns.has(column), leaves: false });
+    && alwaysTrue(test, { valuesOf: local => unit.assignments.get(local), optional: column => unit.optionalColumns.get(column), leaves: false });
 
 type Labels = ReadonlyMap<number, "block" | "loop">;
 

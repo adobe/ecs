@@ -70,6 +70,10 @@ call        = Math-function | helper | lookup | command | reducer
   can't read a component's type, as of a key from a package external to it, its value used whole is taken as a number,
   and registering the kernel rejects a tuple or struct: destructure it. The input's fields are given on whole only to a
   component, a command or the JS kernel's helpers.
+- **An optional component** of the row reads `undefined` where the entity lacks it. With `up`, WASM runs rows with it and
+  without, so where the body assigns one, a test must show it's there, `if (row[local] !== undefined) row[local] = v`;
+  otherwise the JS kernel runs, which fails the system for an entity lacking it. With `order`, a body with optional
+  components runs as a JS kernel.
 - **`a ?? b`** gives `a`, or `b` where `a` is `null` or `undefined`, evaluating `b` only there. Tuples and structs are
   chosen leaf by leaf: `row[local] ?? none` for an optional component, `lookup.name(entity)?.[component] ?? none`,
   `up?.[component] ?? none` and `values[i] ?? none` for an array's element, with `none` a constant or another such

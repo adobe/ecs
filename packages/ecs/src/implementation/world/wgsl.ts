@@ -529,6 +529,7 @@ export const generateWgsl = (
             case "column": return read(expression.column);
             case "upLeaf": return readUp(expression.column);
             case "upFound": return bool(`(${upWord(2)} != 0u)`);
+            case "present": throw new Error("A GPU kernel has no optional components.");
             case "resource": case "args": case "shared": {
                 const scalar = scalarOfExpression(expression);
                 const word = `parameters[${1 + columns.length + upWords + scalarOf(scalar)}]`;

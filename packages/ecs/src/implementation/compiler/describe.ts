@@ -159,6 +159,8 @@ const unprogrammable = ({ statements, refused }: KernelExplanation): string => {
         }
         return null;
     };
+    if (refused?.kind === "lacking") return "it writes an optional component where no test shows the entity has it, which fails the system, as WASM can't: test it against undefined first";
+    if (refused?.kind === "interleaved") return "it has optional components and runs in an index's order, which interleaves rows with and without them, where a JS kernel is faster";
     const shown = inStatements(statements);
     if (shown !== null) return shown;
     switch (refused?.kind) {
@@ -367,7 +369,7 @@ export const describeSystems = async (sites: TransformedSites, format: (code: st
 
     /** A kernel's WASM, as WAT, with how it runs its rows, or why there's none. */
     const wasmOf = (explanation: KernelExplanation, declaration: ObjectExpression, inputSchema: Schema | undefined, count: (node: Node) => number): { readonly backend: Backend; readonly lanes: string | null } => {
-        if (explanation.program === null) return { backend: { kind: "none", reason: explanation.unprogrammed ?? unprogrammable(explanation) }, lanes: null };
+        if (explanation.program === null) return { backend: { kind: "none", reason: unprogrammable(explanation) }, lanes: null };
         const placed = place(explanation, inputSchema, lookup => listLength(declaration, ["lookup", lookup, "changed"], count));
         if ("registration" in placed) return { backend: { kind: "registration", reason: placed.registration }, lanes: null };
         if ("none" in placed) return { backend: { kind: "none", reason: placed.none }, lanes: null };
@@ -395,7 +397,7 @@ export const describeSystems = async (sites: TransformedSites, format: (code: st
 
     /** A GPU kernel's compute shader, or why there's none. */
     const wgslOf = (explanation: KernelExplanation, inputSchema: Schema | undefined): { readonly code: string } | { readonly reason: string; readonly registration?: true } => {
-        if (explanation.program === null) return { reason: explanation.unprogrammed ?? unprogrammable(explanation) };
+        if (explanation.program === null) return { reason: unprogrammable(explanation) };
         // GPU kernels have no lookups, so watch nothing.
         const placed = place(explanation, inputSchema, () => 0);
         if ("registration" in placed) return { reason: placed.registration, registration: true };

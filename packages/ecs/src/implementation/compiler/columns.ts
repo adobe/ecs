@@ -12,11 +12,16 @@ const column = (unit: Unit, identity: string, description: string): number => {
     return unit.columns.length - 1;
 };
 
+/** Records a column of a component the row may lack. */
+const noteOptional = (unit: Unit, component: string, index: number): void => {
+    if (unit.signature.optional.has(component) && !unit.optionalColumns.has(index)) unit.optionalColumns.set(index, keyIndex(unit, component));
+};
+
 /** The column of a scalar leaf of a component. */
 export const fieldColumn = (unit: Unit, component: string, path: Path): number => {
     const json = JSON.stringify(path);
     const index = column(unit, `field ${component} ${json}`, `{ kind: "field", component: ${component}, path: ${json} }`);
-    if (unit.signature.optional.has(component) && !unit.optionalColumns.has(index)) unit.optionalColumns.set(index, keyIndex(unit, component));
+    noteOptional(unit, component, index);
     return index;
 };
 
@@ -27,7 +32,7 @@ export const fieldColumn = (unit: Unit, component: string, path: Path): number =
 export const presence = (unit: Unit, component: string): Expression => {
     const index = column(unit, `present ${component}`, `{ kind: "present", component: ${component} }`);
     unit.presences.set(component, index);
-    keyIndex(unit, component);
+    noteOptional(unit, component, index);
     return { kind: "present", column: index };
 };
 
@@ -49,6 +54,7 @@ export const changedColumns = (unit: Unit, component: string): { readonly column
     const blocks = column(unit, `blocks ${component}`, `{ kind: "blocks", component: ${component} }`);
     unit.chunks.add(chunks);
     unit.blocks.add(blocks);
+    for (const index of [changed, chunks, blocks]) noteOptional(unit, component, index);
     return { column: changed, chunks, blocks };
 };
 

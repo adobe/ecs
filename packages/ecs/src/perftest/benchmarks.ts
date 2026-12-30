@@ -126,7 +126,7 @@ const runBest = { bytes: 64, basis: "A run reads at least one cache line of its 
 const ignore = (): void => {};
 
 /** The pool's benchmarks node runs too, on `worker_threads`. */
-const pooledInNode = new Set(["move workers", "follow workers", "emit workers", "spawn bulk kernel workers", "sync point grow 100 archetypes workers"]);
+const pooledInNode = new Set(["move workers", "follow workers", "emit workers", "spawn bulk kernel workers", "sync point grow 100 archetypes workers", "up optional workers"]);
 
 /** Benchmarks shared by vitest (`*.perf-test.ts`) and the bundled node runner (`run.ts`). */
 export const benchmarks: readonly Benchmark[] = [
@@ -794,7 +794,7 @@ export const benchmarks: readonly Benchmark[] = [
             return best;
         },
     },
-    ...placed([main]).filter(benchmark => benchmark.name === "emit main"),
+    ...placed([main]).filter(benchmark => benchmark.name === "emit main" || benchmark.name === "up optional main"),
     ...placed([pooled]).filter(benchmark => pooledInNode.has(benchmark.name)),
     wake,
     ...remoteBenchmarks,

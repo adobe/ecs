@@ -128,6 +128,11 @@ export namespace Program {
         | { readonly kind: "boolean"; readonly value: boolean }
         /** `columns[column][row]`, an entity or field column. */
         | { readonly kind: "column"; readonly column: number }
+        /**
+         * Whether the call's archetype has the optional component `column` is of, whose address is 0 where it doesn't: in
+         * a program running a list of rows, where such a column is read or written only under a test proving it.
+         */
+        | { readonly kind: "present"; readonly column: number }
         /** A scalar inside `resources[index]`, or inside `args`. */
         | { readonly kind: "resource"; readonly index: number; readonly path: Path }
         /**

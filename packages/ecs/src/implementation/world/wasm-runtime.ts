@@ -31,6 +31,8 @@ export type WasmColumn = {
     readonly muted?: boolean;
     /** The least and greatest integer an integer column's values are declared to hold; a value outside them is unspecified. */
     readonly range?: readonly [number, number];
+    /** A column of a component the call's archetype may lack, read and written only where `present` proves it's there. */
+    readonly optional?: true;
     /** The entity column, whose values are integers below 2^53. */
     readonly entity?: boolean;
     /** An array of numbers' column of its records' handles, and the view its elements are stored in. */

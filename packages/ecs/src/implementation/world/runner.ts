@@ -690,29 +690,38 @@ export const createRunner = (state: State, leaf: Leaf, since = 0): Runner => {
         });
     };
 
+    const noColumns: readonly TypedArray[] = [];
+
     /** The kernel applies the change filters itself, chunk by chunk, so a range runs in one call. */
     /** A WASM call's arguments, filled in place for each call, so a call allocates nothing. */
     const wasmArguments: number[] = [];
 
-    const runWasm = (bound: BoundKernel, archetype: Archetype, start: number, end: number, since: number, values: readonly unknown[], args: unknown, tick: number, partials: number): void => {
-        const compiled = bound.compiled();
-        if (compiled === null || bound.wasm === null) return;
+    /** A WASM kernel's addresses of an archetype's columns, and of its filters' where it applies them: kept per archetype version and load. */
+    const addressesOf = (bound: BoundKernel, wasm: WasmKernel, archetype: Archetype, filtering: boolean): readonly number[] => {
         const entry = filteredOf(archetype);
-        // Column and filter addresses: the columns are kept per archetype version and load too.
-        if (entry.addressed !== bound.wasm) {
+        if (entry.addressed !== wasm) {
+            const filters = filtering ? entry.filters : noFilters;
             entry.addresses = [
                 ...bound.columnsOf(archetype).map(column => column.byteOffset),
-                ...entry.filters.map(filter => filter.ticks.byteOffset),
-                ...entry.filters.map(filter => filter.chunks.byteOffset),
-                ...entry.filters.map(filter => filter.blocks.byteOffset),
+                ...filters.map(filter => filter.ticks.byteOffset),
+                ...filters.map(filter => filter.chunks.byteOffset),
+                ...filters.map(filter => filter.blocks.byteOffset),
             ];
-            entry.addressed = bound.wasm;
+            entry.addressed = wasm;
         }
-        const { addresses } = entry;
+        return entry.addresses;
+    };
+
+    /** Calls a kernel's WASM over rows of an archetype: with `rows`, over that list's, whose parents are rows `parents` of `parentArchetype`, or -1. */
+    const runWasm = (bound: BoundKernel, archetype: Archetype, start: number, end: number, since: number, values: readonly unknown[], args: unknown, tick: number, partials: number, rows: Int32Array | null = null, parents: Int32Array | null = null, parentArchetype = -1): void => {
+        const compiled = bound.compiled();
+        if (compiled === null || bound.wasm === null) return;
+        const addresses = addressesOf(bound, bound.wasm, archetype, rows === null);
         const lookups = bound.lookupParameters();
         const { scalars } = bound.wasm;
+        const ups = rows === null ? 0 : bound.description.upColumns?.length ?? 0;
         const call = wasmArguments;
-        call.length = 4 + addresses.length + lookups.length + indexParameters.length + scalars.length + (partials < 0 ? 0 : 1);
+        call.length = 4 + addresses.length + lookups.length + indexParameters.length + (rows === null ? 0 : 3 + ups) + scalars.length + (partials < 0 ? 0 : 1);
         call[0] = start;
         call[1] = end;
         call[2] = tick;
@@ -721,6 +730,13 @@ export const createRunner = (state: State, leaf: Leaf, since = 0): Runner => {
         for (let k = 0; k < addresses.length; k++) call[at++] = addresses[k];
         for (let k = 0; k < lookups.length; k++) call[at++] = lookups[k];
         for (let k = 0; k < indexParameters.length; k++) call[at++] = indexParameters[k];
+        if (rows !== null && parents !== null) {
+            call[at++] = rows.byteOffset;
+            call[at++] = parents.byteOffset;
+            call[at++] = parentArchetype < 0 ? 0 : 1;
+            const parentColumns = parentArchetype < 0 ? noColumns : bound.upColumnsOf(state.archetypes[parentArchetype]);
+            for (let k = 0; k < ups; k++) call[at++] = parentArchetype < 0 ? 0 : parentColumns[k].byteOffset;
+        }
         const shared = bound.sharedOf(archetype);
         for (let k = 0; k < scalars.length; k++) call[at++] = scalarValue(scalars[k], values, args, shared);
         if (partials >= 0) call[at] = partials;
@@ -736,7 +752,7 @@ export const createRunner = (state: State, leaf: Leaf, since = 0): Runner => {
 
     const runKernelLocally = (bound: BoundKernel, archetype: Archetype, since: number, values: readonly unknown[], args: unknown, tick: number): void => {
         const slot = partialCount === 0 ? 0 : takeSlots(1);
-        if (bound.compiled() !== null && bound.wasm !== null && bound.allPresent(archetype)) return runWasm(bound, archetype, 0, archetype.count, since, values, args, tick, partialAddress(slot));
+        if (bound.compiled() !== null && bound.wasm !== null && bound.runsWasm(archetype)) return runWasm(bound, archetype, 0, archetype.count, since, values, args, tick, partialAddress(slot));
         const columns = bound.columnsOf(archetype);
         const filters = filtersOf(archetype);
         const run = bound.kernel();
@@ -746,26 +762,12 @@ export const createRunner = (state: State, leaf: Leaf, since = 0): Runner => {
             run(columns, start, end, values, bound.lookups, bound.description.keys, args, kernelCommands, tick, slots, slot * partialCount, undefined, undefined, undefined, undefined, shared, arrays));
     };
 
-    const noColumns: readonly TypedArray[] = [];
-
     /**
      * Runs rows `rows[start]` to `rows[end - 1]` of one archetype, whose parents are rows `parents[n]` of the archetype
      * with id `parentArchetype`, or -1 when they have none with every component `up` reads.
      */
     const runUpRows = (archetype: Archetype, parentArchetype: number, rows: Int32Array, parents: Int32Array, start: number, end: number, values: readonly unknown[], args: unknown, tick: number, slot: number): void => {
-        if (kernel !== null && kernel.compiled() !== null && kernel.wasm !== null) {
-            const parentColumns = parentArchetype < 0 ? noColumns : kernel.upColumnsOf(state.archetypes[parentArchetype]);
-            const ups = kernel.description.upColumns ?? [];
-            kernel.compiled()?.run(start, end, tick, -1,
-                ...kernel.columnsOf(archetype).map(column => column.byteOffset),
-                ...kernel.lookupParameters(),
-                ...indexParameters,
-                rows.byteOffset, parents.byteOffset, parentArchetype >= 0 ? 1 : 0,
-                ...ups.map((_, k) => parentColumns[k]?.byteOffset ?? 0),
-                ...scalarValues(kernel.wasm.scalars, values, args, kernel.sharedOf(archetype)),
-                ...partialCount === 0 ? [] : [partialAddress(slot)]);
-            return;
-        }
+        if (kernel !== null && kernel.compiled() !== null && kernel.wasm !== null) return runWasm(kernel, archetype, start, end, -1, values, args, tick, partialAddress(slot), rows, parents, parentArchetype);
         if (kernel !== null) {
             const parentColumns = parentArchetype < 0 ? noColumns : kernel.upColumnsOf(state.archetypes[parentArchetype]);
             kernel.kernel()(kernel.columnsOf(archetype), start, end, values, kernel.lookups, kernel.description.keys, args, kernelCommands, tick, slots, slot * partialCount, rows, parents, parentColumns, parentArchetype >= 0, kernel.sharedOf(archetype), kernel.arraysOf(archetype));
@@ -964,7 +966,7 @@ export const createRunner = (state: State, leaf: Leaf, since = 0): Runner => {
     const measured = (): boolean => state.timing && splitsByCost && isFast(kernel);
     /** An archetype's cost as a run over it starts, or null where only its number of rows splits it. */
     const costOf = (of: (Cost | undefined)[], archetype: Archetype): Cost | null => {
-        if (archetype.count < timedRows || !measured() || kernel?.allPresent(archetype) !== true) return null;
+        if (archetype.count < timedRows || !measured() || kernel?.runsWasm(archetype) !== true) return null;
         const cost = of[archetype.id] ??= createCost();
         beginRun(cost, state.workers);
         return cost;
@@ -1033,7 +1035,7 @@ export const createRunner = (state: State, leaf: Leaf, since = 0): Runner => {
         const { pool } = workers;
         const bound = kernel;
         const scalars = bound !== null && bound.wasm !== null ? [...bound.lookupParameters(), ...indexParameters, ...scalarValues(bound.wasm.scalars, values, args, bound.sharedOf(archetype))] : [];
-        const fast = isFast(bound) && bound !== null && bound.allPresent(archetype);
+        const fast = isFast(bound) && bound !== null && bound.runsWasm(archetype);
         const timed = timedOn(cost, count);
         const aligned = (rows: number): number => Math.ceil(rows / chunkAlignment) * chunkAlignment;
         // WASM chunks go through shared memory. The main thread doesn't take one: measured, it finishes later than an

@@ -23,23 +23,28 @@ const union = (a: Guards, b: Guards): Guards => new Set([...a, ...b]);
 const none: Guards = new Set();
 /** The handle standing for `up`, which isn't looked up. */
 const upHandle = -1;
+/** The guard that the call's archetype has the optional component whose presence column `column` tells. */
+const presenceGuard = (column: number): number => 2 ** 30 + column;
 /** The guard that the entity found into `handle` holds its lookup's optional read `read`: negative, below `upHandle`. */
 const holdsGuard = (handle: number, read: number): number => -2 - handle * 1024 - read;
 
 /**
  * Why a body has no program, where its statements alone don't show it: it reads a lookup's result or `up` untested, it
- * tests whether a value is missing where nothing tells, or it reads into `local`, a plain value held whole.
+ * tests whether a value is missing where nothing tells, it writes an optional component no test shows is there, its
+ * rows run in an index's order, interleaving archetypes with its optional components and without, or it reads into
+ * `local`, a plain value held whole.
  */
-export type Refusal = { readonly kind: "unguarded" } | { readonly kind: "untold" } | { readonly kind: "whole"; readonly local: number };
+export type Refusal = { readonly kind: "unguarded" } | { readonly kind: "lacking" } | { readonly kind: "interleaved" } | { readonly kind: "untold" } | { readonly kind: "whole"; readonly local: number };
 
 /**
  * Derives a `Program` from the lowered body, or null if it uses what WASM kernels don't support. Locals are renumbered
  * densely, branch labels become depths counting enclosing blocks and loops, and each lookup call site gets a handle.
  * A lookup result may only be null-tested or read by a static leaf access; a non-optional access must be under a
  * guard proving the lookup found its entity, since JS would throw where WASM reads NaN. With `nameOf`, the program
- * carries each local's name.
+ * carries each local's name. `presences` gives, for a kernel whose WASM also runs archetypes lacking optional
+ * components, each of their columns' presence column; without it, WASM runs only those with every one.
  */
-export const toProgram = (statements: readonly Statement[], nameOf?: (local: number) => string, accumulators: readonly number[] = [], upLocal: number | null = null, listed = upLocal !== null, optionalReads: (lookup: number) => ReadonlySet<number> = () => new Set(), refuse: (refusal: Refusal) => void = () => {}): Program | null => {
+export const toProgram = (statements: readonly Statement[], nameOf?: (local: number) => string, accumulators: readonly number[] = [], upLocal: number | null = null, listed = upLocal !== null, optionalReads: (lookup: number) => ReadonlySet<number> = () => new Set(), refuse: (refusal: Refusal) => void = () => {}, presences: ReadonlyMap<number, number> = new Map()): Program | null => {
     const locals = new Map<number, number>();
     const localIndex = (local: number): number => {
         const existing = locals.get(local);
@@ -134,7 +139,12 @@ export const toProgram = (statements: readonly Statement[], nameOf?: (local: num
         const handle = isNull(node.right) ? handleOf(node.left) : isNull(node.left) ? handleOf(node.right) : undefined;
         return handle === undefined ? undefined : { handle, found: node.operator === "!==" || node.operator === "!=" };
     };
-    const known: Known = { valuesOf: local => values.get(local), optional: () => false, leaves: true };
+    const known: Known = { valuesOf: local => values.get(local), optional: column => presences.get(column), leaves: true };
+    /** The presence column of an optional component's column no test proves its archetype has; undefined for any other. */
+    const unproven = (column: number, guards: Guards): number | undefined => {
+        const presence = presences.get(column);
+        return presence === undefined || guards.has(presenceGuard(presence)) ? undefined : presence;
+    };
     /** The handle a value that may be missing comes from, and its read there: null for what the lookup or `up` found itself. */
     const missingOf = (node: Expression): { readonly handle: number; readonly read: number | null; readonly optional: boolean } | undefined => {
         const handle = handleOf(node);
@@ -156,6 +166,11 @@ export const toProgram = (statements: readonly Statement[], nameOf?: (local: num
         if (test !== undefined) return test.found === truthy ? new Set([test.handle]) : none;
         const held = optionalRead(inner);
         if (held !== undefined) return truthy ? new Set([held.handle, holdsGuard(held.handle, held.read)]) : none;
+        if (inner.kind === "present" || inner.kind === "column" || (inner.kind === "defined" && unwrap(inner.value).kind === "column")) {
+            const column = inner.kind === "defined" ? unwrap(inner.value) : inner;
+            const presence = column.kind === "present" || column.kind === "column" ? presences.get(column.column) : undefined;
+            return presence === undefined || !truthy ? none : new Set([presenceGuard(presence)]);
+        }
         if (inner.kind === "defined") {
             const source = missingOf(inner.value);
             if (source === undefined || !truthy || (source.read === null && inner.missing === "undefined")) return none;
@@ -169,6 +184,8 @@ export const toProgram = (statements: readonly Statement[], nameOf?: (local: num
     };
     /** Refuses a read of a lookup's result, or of `up`, no test proves there. */
     const unguarded = (): undefined => { refuse({ kind: "unguarded" }); };
+    /** Refuses a write of an optional component no test proves is there, which JS throws at where the entity lacks it. */
+    const lacking = (): undefined => { refuse({ kind: "lacking" }); };
     /** A static leaf access into a lookup result, or undefined if `node` isn't one. */
     const leaf = (node: Expression, guards: Guards): Program.Expression | null | undefined => {
         const access = accessOf(node);
@@ -209,6 +226,10 @@ export const toProgram = (statements: readonly Statement[], nameOf?: (local: num
         };
         switch (node.kind) {
             case "nullish": return { kind: "boolean", value: false };
+            case "column": {
+                const presence = unproven(node.column, guards);
+                return presence === undefined ? always : { kind: "present", column: presence };
+            }
             case "rowLeaf": case "rowEntity": return found(handleFor(node.row));
             case "arrayElement": return expression(hasElement(node.array, node.element), guards, true);
             case "conditional": return chosen(node.test, node.consequent, node.alternate);
@@ -239,10 +260,17 @@ export const toProgram = (statements: readonly Statement[], nameOf?: (local: num
             return holds.holds ? tested : { kind: "unary", operator: "!", operand: tested };
         }
         switch (node.kind) {
-            case "number": case "boolean": case "column": case "resource": case "args": case "shared":
+            case "number": case "boolean": case "resource": case "args": case "shared":
                 return node;
-            // WASM runs only archetypes with every optional component; the others run the JS kernel.
-            case "present": return { kind: "boolean", value: true };
+            // One the archetype lacks has no column to read: it's NaN, as `undefined` in arithmetic.
+            case "column": {
+                const presence = unproven(node.column, guards);
+                return presence === undefined ? node : { kind: "conditional", test: { kind: "present", column: presence }, consequent: node, alternate: { kind: "number", value: NaN } };
+            }
+            case "present": {
+                const presence = unproven(node.column, guards);
+                return presence === undefined ? { kind: "boolean", value: true } : { kind: "present", column: presence };
+            }
             // JS throws reading a parent that isn't there, so WASM reads one only where a test proves it is.
             case "upColumn": return guards.has(upHandle) ? { kind: "upLeaf", column: node.column } : unguarded();
             // A local holding a found component reads as the result does: a scalar one as itself, a struct through its leaves.
@@ -346,6 +374,7 @@ export const toProgram = (statements: readonly Statement[], nameOf?: (local: num
                 for (const item of node.locals) localIndex(item);
                 return [];
             case "store": {
+                if (unproven(node.column, guards) !== undefined) return lacking();
                 const value = expression(node.value, guards, false);
                 return value && [{ kind: "store", column: node.column, value }];
             }
@@ -359,8 +388,8 @@ export const toProgram = (statements: readonly Statement[], nameOf?: (local: num
                 const value = expression(node.value, guards, false);
                 return element && value && [{ kind: "arrayStore", array: node.array, element, value, checked: node.checked, path: node.path }];
             }
-            case "stamp": case "next":
-                return [node];
+            case "next": return [node];
+            case "stamp": return unproven(node.column, guards) !== undefined ? lacking() : [node];
             case "if": {
                 const test = expression(node.test, guards, true);
                 const consequent = block(resolve(node.consequent), labels, union(guards, proves(node.test, true)));

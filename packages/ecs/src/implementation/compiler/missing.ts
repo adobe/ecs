@@ -5,8 +5,8 @@ import type { Expression, Missing } from './ir.js';
 export type Known = {
     /** Every value assigned to a local; undefined for one no assignment sets, such as a lookup's result. */
     readonly valuesOf: (local: number) => readonly Expression[] | undefined;
-    /** Whether a column's component is one the row may lack. */
-    readonly optional: (column: number) => boolean;
+    /** What stands for a column's component where the row may lack it, the same for each of its columns; undefined for any other. */
+    readonly optional: (column: number) => number | undefined;
     /** Whether the leaves read of resources, shared values and the input are always there, as where registering checks they are numbers. */
     readonly leaves: boolean;
 };
@@ -18,7 +18,7 @@ export const neverMissing = (expression: Expression, missing: Missing, known: Kn
         case "nullish": return expression.value === "null" && missing === "undefined";
         // `true` or `null`.
         case "rowFound": return missing === "undefined";
-        case "column": return !known.optional(expression.column);
+        case "column": return known.optional(expression.column) === undefined;
         case "resource": case "args": case "shared": return known.leaves;
         case "resourceElement": case "element": case "rowLeaf": case "rowEntity": return false;
         case "arrayElement": return !expression.checked;
@@ -31,8 +31,12 @@ export const neverMissing = (expression: Expression, missing: Missing, known: Kn
         }
         // `||` and `??` give the left only where it isn't missing.
         case "logical": return never(expression.right) && (expression.operator !== "&&" || never(expression.left));
-        case "conditional":
-            return never(expression.consequent, expression.test.kind === "present" ? { ...known, optional: () => false } : known) && never(expression.alternate);
+        case "conditional": {
+            // A test of one component's presence tells nothing of another's.
+            const tested = expression.test.kind === "present" ? known.optional(expression.test.column) : undefined;
+            const within: Known = tested === undefined ? known : { ...known, optional: column => known.optional(column) === tested ? undefined : known.optional(column) };
+            return never(expression.consequent, within) && never(expression.alternate);
+        }
         case "observe": case "lane": return never(expression.value);
         default: return true;
     }

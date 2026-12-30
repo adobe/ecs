@@ -318,6 +318,8 @@ Step figures marked (vitest) are from the node vitest lane: read them as relativ
 - Tick columns only for components some system filters on, started at the current tick when the first one registers: create 1M 325 → 296 ms, retag 1M 79 → 68 ms, churn 1M 54 → 50 ms. For the particle fixture, ticks were 80 of 112 bytes per entity.
 - Exact integer `%` in WASM instead of a JS import.
 
+**Optional components with `up`.** Its WASM runs archetypes with an optional component and without, testing an address a call takes, so a chain of parents mixing both needn't run as JS. Node, seven workers, five runs each, alternating with `a89d126`: new `up optional main`, 1M rows in chains of 10 whose every other row has no transform of its own, 7.46–7.53 → 2.61–2.78 ms, and `up optional workers` 7.39–7.48 → 0.43–0.44, as a JS kernel with `up` runs on the world's thread alone. Chains of 1,000 in runs of 5 rows of an archetype, 10K rows, 0.177–0.181 → 0.149–0.157. Kernels without optional components compile to the same programs: `up depth 10` 1.15–1.18 against 1.15–1.22. A call over listed rows fills one array of arguments rather than spreading new ones: `up depth 1000` 1.66–1.78 → 1.40–1.44, and new `order kernel 100K` 0.68–0.70 → 0.50–0.51.
+
 **Dispatch.** A task ring per worker in shared memory with `Atomics.notify`, and fast kernels split at half the minimum chunk: chain on workers 0.485 → 0.255 ms, then 0.16 ms with the kernel gains.
 
 **Claimed splits.** Workers claim pieces of a WASM kernel's rows from a shared counter instead of taking even shares, so the slowest core no longer sets the finish time: on the default pool, move 0.055 → 0.030 ms, follow 0.15 → 0.075 ms, chain 0.16 → 0.115 ms, sparse changed 0.30 → ~0.22 ms.
@@ -475,6 +477,7 @@ The component rules (`rules/component.x.ts.md`) rest on these, WASM, one thread,
 
 ## Tried and not kept
 
+- **WASM for optional components in an index's order,** as with `up`: 100K rows, half of them with the component, scattered through the order, 0.80–0.81 ms as a JS kernel and 0.86–0.87 in WASM, and with a body of a square root and some twenty operations 0.89–0.90 and 1.01–1.03, as each call covers the few rows in a row of one archetype. With one row in a hundred having it, 0.54–0.55 and 0.52–0.53. Worth revisiting if one call could run several archetypes' rows.
 - **A lower minimum chunk, instead of measuring cost:** at 256 rows, a light kernel over 2,000 to 8,000 rows went from about 0.01 ms to 0.35–0.44.
 - **Timing every task on workers,** two clock reads each: chromium's `wake` 4.9 → 7.0 ms, 0.2 µs a round trip, and `up depth 1000 workers` 1.8 → 2.1 ms. Tasks are timed only in runs that are. A task's time in a 33rd word of its payload took `move workers` in node from 13.1 to 13.8 µs, a line more for each worker to pass back; it's beside the task's status instead, whose line the world's thread reads anyway.
 - **Splitting by cost over more workers,** each taken to add 0.08 ms rather than 0.2: back to back `heavy 1K workers` took 0.95 ms rather than 1.26, but 8 ms apart a kernel of 20,000 rows of 4 sines took about 1.9 ms, against 1.75 before and 1.6 at 0.2.

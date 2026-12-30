@@ -202,7 +202,7 @@ const interpret = (program: Program, columns: readonly (Float64Array | Uint32Arr
                     return typeof result === "number" ? result : NaN;
                 }
                 case "lane": return evaluate(node.value);
-                case "upFound": case "upLeaf": throw new Error("programs reading up aren't interpreted here");
+                case "upFound": case "upLeaf": case "present": throw new Error("programs run over a list of rows aren't interpreted here");
                 case "listLength": case "listChanged": case "rowLeaf": case "rowEntity": throw new Error("lookups through indexes aren't interpreted here");
             }
         };

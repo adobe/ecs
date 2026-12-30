@@ -120,10 +120,8 @@ export type CompiledKernel = {
 export type KernelExplanation = {
     readonly statements: readonly Statement[];
     readonly program: Program | null;
-    /** Why it has no program, when it has none for a reason other than its statements. */
-    readonly unprogrammed: string | null;
     /** What its statements hold that WASM and the GPU can't run, where they alone don't show it; `name` is the local's. */
-    readonly refused: { readonly kind: "unguarded" | "untold" } | { readonly kind: "whole"; readonly name: string } | null;
+    readonly refused: { readonly kind: "unguarded" | "untold" | "lacking" | "interleaved" } | { readonly kind: "whole"; readonly name: string } | null;
     /** Each column by its identity: `entity`, `field <key> <path>`, or `changed`, `chunks`, `blocks` or `present` and its key. */
     readonly columns: readonly string[];
     readonly upColumns: readonly string[];
@@ -210,16 +208,27 @@ export const compileKernel = (declaration: ObjectExpression, body: Node, module:
     // A body that only gives each row's entity the same command issues it for the call's rows at once.
     const uniform = listed || unit.presences.size > 0 || unit.stampedPerCall.size > 0 || unit.accumulators.length > 0 ? null
         : uniformCommand(perRow, unit.columnIndex.get("entity"), perCall);
-    // WASM doesn't read components an archetype may lack yet, so such a kernel runs as JS.
-    // WASM reads a lookup's rows only where every component it reads is there.
-    const optionalListed = unit.optionalColumns.size + unit.presences.size > 0 && listed;
+    // A chain of parents mixes archetypes with and without an optional component, so the WASM of a kernel with `up` runs
+    // both, telling them apart by a column of the component, whose address is 0 where the archetype lacks it. Other
+    // kernels' WASM runs only archetypes with every one, and a GPU kernel has none.
+    const presences = new Map<number, number>();
+    if (up !== null) {
+        const telling = new Map<number, number>();
+        for (const [identity, column] of unit.columnIndex) {
+            const key = unit.optionalColumns.get(column);
+            if (key !== undefined && (identity.startsWith("present ") || (identity.startsWith("field ") && !telling.has(key)))) telling.set(key, column);
+        }
+        for (const [column, key] of unit.optionalColumns) presences.set(column, telling.get(key) ?? column);
+    }
     /** By lookup, the indexes in its read of the components an entity it finds may lack. */
     const optionalReads = (lookup: number): ReadonlySet<number> => {
         const declared = unit.signature.lookups[lookup];
         return new Set(declared === undefined ? [] : declared.read.flatMap((name, read) => declared.optionalComponents.includes(name) ? [read] : []));
     };
-    let refused: Refusal | null = null as Refusal | null;
-    const program = optionalListed ? null : toProgram(statements, target === "gpu" ? local => localName(unit, local) : undefined, accumulators, unit.up, listed, optionalReads, refusal => { refused ??= refusal; });
+    // An index's order interleaves the archetypes, a call to each few rows, which JS makes faster than WASM.
+    const interleaved = up === null && ordered && unit.optionalColumns.size > 0;
+    let refused: Refusal | null = interleaved ? { kind: "interleaved" } : null as Refusal | null;
+    const program = interleaved ? null : toProgram(statements, target === "gpu" ? local => localName(unit, local) : undefined, accumulators, unit.up, listed, optionalReads, refusal => { refused ??= refusal; }, presences);
     if (target === "gpu") {
         if (lookups.length > 0) fail(declaration, "a GPU kernel can't use lookups yet");
         if (filtered) fail(declaration, "a GPU kernel can't use change filters yet");
@@ -245,7 +254,7 @@ export const compileKernel = (declaration: ObjectExpression, body: Node, module:
             ...unit.upColumns.map((_, index) => `const u${index} = upColumns[${index}];`),
         ],
     ];
-    const presences = [...unit.presences.values()];
+    const tested = [...unit.presences.values()];
     /** The row loop around a body. */
     const loop = (body: string): string => [
         listed
@@ -278,8 +287,7 @@ export const compileKernel = (declaration: ObjectExpression, body: Node, module:
     };
     const explain = (): KernelExplanation => ({
         statements,
-        program: program === null ? null : target === "gpu" ? program : toProgram(statements, local => localName(unit, local), accumulators, unit.up, listed, optionalReads),
-        unprogrammed: optionalListed ? "WASM doesn't read optional components of rows run as a list, in `up`'s or an index's order, yet" : null,
+        program: program === null ? null : target === "gpu" ? program : toProgram(statements, local => localName(unit, local), accumulators, unit.up, listed, optionalReads, undefined, presences),
         refused: refused === null ? null : refused.kind === "whole" ? { kind: "whole", name: unit.names.get(refused.local) ?? "a value" } : refused,
         columns: [...unit.columnIndex.keys()],
         upColumns: [...unit.upColumnIndex.keys()],
@@ -351,8 +359,8 @@ export const compileKernel = (declaration: ObjectExpression, body: Node, module:
                 ...(program?.reductions ?? []).map((local, k) => `${localName(unit, accumulators[k] ?? -1)} = p${local};`),
                 "} else {", loop(kernel), "}",
             ] : uniform !== null ? [uniformRows(uniform)] : specialized === null ? [loop(kernel)] : [
-                `if (${presences.map(index => `q${index}`).join(" && ")}) {`, loop(specialized[0]),
-                `} else if (${presences.map(index => `!q${index}`).join(" && ")}) {`, loop(specialized[1]),
+                `if (${tested.map(index => `q${index}`).join(" && ")}) {`, loop(specialized[0]),
+                `} else if (${tested.map(index => `!q${index}`).join(" && ")}) {`, loop(specialized[1]),
                 "} else {", loop(kernel), "}",
             ],
             ...accumulators.map((local, k) => `partials[partial + ${k}] = ${localName(unit, local)};`),

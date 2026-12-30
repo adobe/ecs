@@ -89,7 +89,7 @@ const rowsOnly = (statements: readonly Statement[]): boolean => statements.every
 });
 const pure = (expression: Expression): boolean => {
     switch (expression.kind) {
-        case "args": case "shared": case "found": case "lookupLeaf": case "lookupHas": case "lookupTruthy": case "upFound": case "upLeaf": case "listLength": case "listChanged": case "rowLeaf": case "rowEntity": case "resourceElement": case "arrayElement": case "arrayLength": return false;
+        case "args": case "shared": case "found": case "lookupLeaf": case "lookupHas": case "lookupTruthy": case "upFound": case "upLeaf": case "present": case "listLength": case "listChanged": case "rowLeaf": case "rowEntity": case "resourceElement": case "arrayElement": case "arrayLength": return false;
         case "unary": return pure(expression.operand);
         case "binary": case "logical": return pure(expression.left) && pure(expression.right);
         case "conditional": return pure(expression.test) && pure(expression.consequent) && pure(expression.alternate);

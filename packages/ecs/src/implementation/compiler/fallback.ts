@@ -22,7 +22,7 @@ const nowhere: Node = { type: "EmptyStatement", start: 0, end: 0 };
 
 /** Whether an expression is never missing, by itself: a local may be, as what it's assigned later isn't known yet. */
 const surelyThere = (expression: Expression, missing: Missing, scope: Scope): boolean =>
-    neverMissing(expression, missing, { valuesOf: () => undefined, optional: column => scope.unit.optionalColumns.has(column), leaves: false });
+    neverMissing(expression, missing, { valuesOf: () => undefined, optional: column => scope.unit.optionalColumns.get(column), leaves: false });
 
 /** Whether a plain value is a resource's or a shared component's, which a call reads. */
 export const isConstant = (value: Value): boolean => value.kind === "dynamic" && (value.expression.kind === "resource" || value.expression.kind === "shared");

@@ -115,6 +115,12 @@ const unsupported = (reason: string): Error => {
     reasons.set(error, reason);
     return error;
 };
+/** What an `unsupported` error says; any other is thrown on. */
+const reasonOf = (error: unknown): string => {
+    const reason = typeof error === "object" && error !== null ? reasons.get(error) : undefined;
+    if (reason === undefined) throw error;
+    return reason;
+};
 /** Thrown when a program can't run four rows at a time; the scalar loop handles every row instead. */
 const notVectorizable = Symbol("notVectorizable");
 
@@ -350,6 +356,14 @@ export const generateWasmOrReason = (
         }
     };
 
+    // A leaf's type is its lookup's, so the lookups come before the types of the locals holding what they found.
+    try {
+        collectFinds(program.body);
+    }
+    catch (error) {
+        return reasonOf(error);
+    }
+
     // Local types, to a fixed point over assignments.
     const localTypes: (Type | undefined)[] = new Array(program.locals);
     const typeOf = (expression: Expression): Type => {
@@ -366,7 +380,7 @@ export const generateWasmOrReason = (
             case "logical": return join(typeOf(expression.left), typeOf(expression.right));
             case "conditional": return join(typeOf(expression.consequent), typeOf(expression.alternate));
             case "math": return "number";
-            case "found": case "upFound": case "lookupHas": case "lookupTruthy": return "boolean";
+            case "found": case "upFound": case "present": case "lookupHas": case "lookupTruthy": return "boolean";
             case "upLeaf": return upColumns[expression.column]?.boolean === true ? "boolean" : "number";
             case "lookupLeaf": {
                 const lookup = lookupOfHandle.get(expression.handle);
@@ -582,7 +596,9 @@ export const generateWasmOrReason = (
     const cheap = (expression: Expression, budget = { left: 24 }): boolean => {
         if (--budget.left < 0) return false;
         switch (expression.kind) {
-            case "number": case "boolean": case "local": case "column": case "resource": case "args": case "shared": case "found": case "upFound": return true;
+            case "number": case "boolean": case "local": case "resource": case "args": case "shared": case "found": case "upFound": case "present": return true;
+            // One the archetype may lack has no address to read where a test doesn't prove it's there.
+            case "column": return columns[expression.column].optional !== true;
             case "unary": return cheap(expression.operand, budget);
             case "binary":
                 if (expression.operator === "**" || (expression.operator === "%" && !(expression.right.kind === "number" && expression.right.value !== 0 && exactInteger(expression.left) && integral(expression.right)))) return false;
@@ -1343,6 +1359,10 @@ export const generateWasmOrReason = (
             code.push(op.i32Load8u, 0, ...unsigned(columnOffset(expression.column)), op.i32Const, 0, op.i32Ne);
             return;
         }
+        if (expression.kind === "present") {
+            code.push(op.localGet, ...unsigned(columnParameter(expression.column)), op.i32Const, 0, op.i32Ne);
+            return;
+        }
         if (!hoisted.has(expression)) {
             if (expression.kind === "binary" && expression.operator in comparisons) {
                 const leftType = typeOf(expression.left);
@@ -1429,6 +1449,7 @@ export const generateWasmOrReason = (
                 return;
             }
             case "upFound": code.push(op.localGet, ...unsigned(upParameter(2)), op.f64ConvertI32U); return;
+            case "present": code.push(op.localGet, ...unsigned(columnParameter(expression.column)), op.i32Const, 0, op.i32Ne, op.f64ConvertI32U); return;
             case "upLeaf": case "column": {
                 const { view, boolean } = expression.kind === "upLeaf" ? upColumns[expression.column] : columns[expression.column];
                 const offset = expression.kind === "upLeaf" ? upColumns[expression.column].offset : columnOffset(expression.column);
@@ -2883,8 +2904,9 @@ export const generateWasmOrReason = (
         const fits = (statements: readonly Statement[]): boolean => statements.every(inner => {
             if (--budget.left < 0) return false;
             switch (inner.kind) {
-                case "stamp": return true;
-                case "store": return columns[inner.column].component >= 0 && rowAddresses.has(inner.column) && cheap(inner.value);
+                // Both arms' columns are read and written back whichever runs, so one the archetype may lack branches.
+                case "stamp": return columns[inner.column].optional !== true;
+                case "store": return columns[inner.column].optional !== true && columns[inner.column].component >= 0 && rowAddresses.has(inner.column) && cheap(inner.value);
                 case "set": return !accumulators.includes(inner.local) && cheap(inner.value);
                 case "resourceStore": return cheap(inner.element) && cheap(inner.value);
                 case "arrayStore": return false;
@@ -5121,7 +5143,6 @@ export const generateWasmOrReason = (
 
     try {
         const parameterCount = beforeLookups + lookupParameters + indexParameters + upParameters;
-        collectFinds(program.body);
         /** Leaves 1 if any filter's tick at `(row >> shift) * 4` in its `parameter` array is newer than `lastRun`. */
         const anyNewer = (parameter: (filter: number) => number, shift: number): void => {
             for (let filter = 0; filter < filters; filter++) {
@@ -5500,8 +5521,6 @@ export const generateWasmOrReason = (
         return { bytes, scalars, imports, vectorized, lanes: !vectorized ? null : mode === "interleaved" ? "interleaved" : wide ? "f64" : "f32" };
     }
     catch (error) {
-        const reason = typeof error === "object" && error !== null ? reasons.get(error) : undefined;
-        if (reason !== undefined) return reason;
-        throw error;
+        return reasonOf(error);
     }
 };

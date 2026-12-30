@@ -83,8 +83,11 @@ export type BoundKernel = {
      * where each worker would hold a view of every array. WASM reads them by address on any thread.
      */
     readonly local: () => boolean;
-    /** Whether an archetype has every optional component, the only archetypes its WASM runs: JS runs the rest. */
-    readonly allPresent: (archetype: Archetype) => boolean;
+    /**
+     * Whether its WASM runs an archetype: one with every optional component, JS running the rest, or any where the
+     * kernel runs a list of rows, whose WASM tells which it has.
+     */
+    readonly runsWasm: (archetype: Archetype) => boolean;
     /** For a WASM kernel with lookups: the entity table and directories, passed ahead of the scalars. */
     readonly lookupParameters: () => readonly number[];
     /** Generates the WASM version for the components observed now, loading the generator on first use. */
@@ -287,6 +290,9 @@ export const bindKernel = (state: State, leaf: Leaf, description: KernelDescript
         cache.set(archetype, { version: archetype.version, columns });
         return columns;
     };
+    /** Whether its program runs a list of rows, of archetypes with optional components and without. */
+    const listed = description.program?.up === true;
+    if (listed) sources.forEach((source, k) => { if (source.kind !== "entity" && source.kind !== "present" && optional.has(source.id)) wasmColumns[k] = { ...wasmColumns[k], optional: true }; });
     const arrayed = sources.some(source => source.kind === "array");
     /** Each leaf of its rows' arrays of structs, as JS kernels read and write it. */
     const arrayLeaves = (description.arrayLeaves ?? []).map(leaf => {
@@ -411,7 +417,8 @@ export const bindKernel = (state: State, leaf: Leaf, description: KernelDescript
         arraysOf,
         wasm: null,
         generateWasm: () => generate(muted),
-        allPresent: archetype => {
+        runsWasm: archetype => {
+            if (listed) return true;
             for (const id of setup.optional) if (archetype.storageById[id] === undefined) return false;
             return true;
         },
