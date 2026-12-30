@@ -5,6 +5,8 @@ import { isComparable, isEntity, isString, isStruct, isTypedArray, matchesSchema
 import type { Schema } from '../../interface/schema/schema.js';
 import { declarationsName } from '../../interface/registry/ids.js';
 import type { PassResult } from './input-schemas.js';
+import { codeOf } from './literals.js';
+import { unassignable } from './single-values.js';
 import type { Insertion } from './source-map.js';
 import { createConverter, isNotData, isThrown, type Declarator, type Module, type Node, type Statement, type TypedProgram, type TypeHost, type TypeNode } from './type-schemas.js';
 
@@ -271,15 +273,6 @@ const uniqueName = (code: string, base: string): string => {
 const allowsNullSchema = (schema: Schema): boolean =>
     ("type" in schema && schema.type === "null") || ("const" in schema && schema.const === null) || ("anyOf" in schema && schema.anyOf.some(allowsNullSchema));
 
-/** A value as code: JSON, but -0 and the numbers JSON can't write as themselves. */
-const codeOf = (value: unknown): string => {
-    if (Object.is(value, -0)) return "-0";
-    if (typeof value === "number" && !Number.isFinite(value)) return Number.isNaN(value) ? "NaN" : value > 0 ? "Infinity" : "-Infinity";
-    if (Array.isArray(value)) return `[${value.map(codeOf).join(",")}]`;
-    if (typeof value === "object" && value !== null) return `{${Object.entries(value).map(([field, item]) => `${JSON.stringify(field)}:${codeOf(item)}`).join(",")}}`;
-    return JSON.stringify(value);
-};
-
 /** Whether a schema's value is one a literal default can be: what the build reads from literal types. */
 const isValue = (value: unknown): value is Value =>
     value === null || typeof value === "string" || typeof value === "number" || typeof value === "boolean"
@@ -474,6 +467,8 @@ export const augmentationInsertions = async (module: Module, host: AugmentationH
         const reduce = builtIns.get("reduce");
         if (reduce !== undefined && kind !== "resource") fail(module, reduce.node, `${name} is a component: only a resource is reduced`);
         if (reduce !== undefined && !reductionOperators.some(operator => JSON.stringify(operator) === reduce.text)) fail(module, reduce.node, `${name}'s reduce is one of ${reductionOperators.map(operator => `"${operator}"`).join(", ")}`);
+        const single = reduce === undefined || schema === undefined ? null : unassignable(name, schema, "reduces into");
+        if (reduce !== undefined && single !== null) fail(module, reduce.node, single);
         const placed = builtIns.get("thread");
         if (placed !== undefined && !/^"[^"]+"$/.test(placed.text)) fail(module, placed.node, `${name}'s thread is a thread's name`);
         if (placed !== undefined && schema !== undefined && isString(schema)) fail(module, placed.node, `${name} is a string: a string lives in shared memory, so it has no thread`);

@@ -469,6 +469,31 @@ one thread (`workers: 0`), M4 Max, fastest run:
   whose rows all take its arm one frame in ten, 0.95 → 0.76 ns a row at 1M; its 7-system frame 4.20 → 4.08. Loading
   every span up front, the arm skipped, took 1.13.
 
+## Resources of one value
+
+What inlining a resource whose type is one literal, `{ type: -9.8 }`, would gain. The same system with a module
+constant, a resource of type `F32` or `I32`, and one of the literal type as it runs today: `workers: 0`, M4 Max, node,
+median ns a row of five processes of `pnpm perf` each, whose kernels vary by at most 14% and bodies as written by 11%.
+The benchmarks aren't kept.
+
+| Over 100K / 1M rows | Constant | `F32` or `I32` resource | Literal resource |
+| --- | --- | --- | --- |
+| Kernel branching on it, both arms arithmetic | 0.082 / 0.079 | 0.21 / 0.22 | 2.5 / 3.7 |
+| Kernel branching on it, the arm not taken `Math.sin` and `Math.exp` | 0.082 / 0.078 | 36 / 36 | 2.6 / 3.7 |
+| Kernel, `x * a + v * b` | 0.100 / 0.097 | 0.085 / 0.080 | 0.68 / 0.67 |
+| Kernel, `x * a + v * a`, `a` 1 | 0.117 / 0.114 | 0.084 / 0.079 | 0.68 / 0.68 |
+| Kernel, `(n + 7) % a` of an `I32` | 0.158 / 0.154 | 5.2 / 5.6 | 0.61 / 0.61 |
+| As written, branching on it | 2.7 / 3.5 | 6.0 / 6.4 | 5.6 / 5.9 |
+| As written, `x * a + v * b` | 3.4 / 4.2 | 14.6 / 15.2 | 11.3 / 12.0 |
+
+- **A literal resource costs a kernel its WASM today:** its layout is a constant, which holds no scalar, so the
+  generator takes it for a value that isn't a number and the JS kernel runs.
+- **Branches gain** from the arm not taken going: a kernel evaluates both arms of a branch on a resource in every row,
+  imports included, though the test is the same for the whole call.
+- **Remainders gain** from the divisor being known, which a multiply replaces.
+- **Plain arithmetic loses** 18–44% to the constant, and nothing folds: a resource is already one parameter a call.
+- **Bodies as written gain** 1.8–4.3×, the resource read in every row going.
+
 ## Modeling components
 
 The component rules (`rules/component.x.ts.md`) rest on these, WASM, one thread, 1M rows, M4 Max:
@@ -649,6 +674,9 @@ The component rules (`rules/component.x.ts.md`) rest on these, WASM, one thread,
 
 ## Next
 
+- Branches on a value the same for a whole call, a resource or an input: choosing the arm once a call, before the rows,
+  would give any resource what a constant gives a branch ("Resources of one value"), up to 36 → 0.08 ns a row where the
+  arm not taken calls an import.
 - `grid neighbors 100K main`, 3.66 µs a row against about 1.6 µs for the kernel on one worker: each neighbor costs about 10 ns in loads of the list's state, the pool and the row's slots; rows whose values carry their index and views as their own fields would save a few of them.
 - Index refreshes, 141 ns a moved entity: two ordered bucket edits and a probe, in cache.
 - `editor load tick 50K`, 18 ms: the shared tree's build and its order's take about 1.5 ms each, 30 ns an entity, spread over linking, settling levels and grouping; the `up` bodies through accessor rows take about 2 ms a system, the 50K ordered paint rows about 2 ms, and each index's rebuild about 1.5 ms, 28 ns an entity listing and encoding its key.

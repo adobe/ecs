@@ -7,11 +7,13 @@ import { children, declaredIn, isFunction } from './estree.js';
 import { fail, failureOf, type Failure } from './failure.js';
 import { isPending, type Link, type Linker } from './link.js';
 import { createModule, locateIn, type Module, type ModuleBinding } from './module-scope.js';
+import type { Schema } from '../../interface/schema/schema.js';
 import type { PackageCopies, PackageCopy } from './package-copies.js';
 import { archetypeFunction } from './archetypes.js';
 import { despawnSites, listSites, spawnSites } from './spawns.js';
 import { kernelOf, type KernelRequest } from './signature.js';
-import { usedBy, type Used } from './body-access.js';
+import { usedBy, type Assignment, type Used } from './body-access.js';
+import { unassignable } from './single-values.js';
 import { arrayUsesOf, escapeRewrites, mapFunction } from './number-arrays.js';
 import { rewritten, withWholeNodes, wrapping, type Rewrite } from './rewrites.js';
 import type { ArrayKind } from './augmentations.js';
@@ -492,6 +494,7 @@ export const transformKernels = async (
         await checkPredicates(program, module, locals, link, whereReads);
         queries = await readQueries(program, module, locals, link);
         arrayKeys = await readArrayKeys(program, module, locals, link);
+        await checkAssignments(program, module, locals, link);
         for (const { node, declaration, body, request, used } of kernelSites(program, locals, automatic, module, queryKeys, arrayKind)) {
             let kernel: CompiledKernel;
             try {
@@ -641,6 +644,81 @@ const readArrayKeys = async (program: Program, module: Module, locals: ReadonlyM
         }
     }
     return arrays;
+};
+
+/** A list of keys a declaration's `resources` gives as written or reduced into, which types leave to the build. */
+type ListedAssignments = { readonly list: Node; readonly declaration: ObjectExpression; readonly verb: Assignment["verb"] };
+
+const listedAssignments = (declaration: ObjectExpression): readonly ListedAssignments[] => {
+    const property = (object: ObjectExpression, name: string): Node | undefined => object.properties.flatMap(item =>
+        item.type === "Property" && !item.computed && item.key.type === "Identifier" && item.key.name === name ? [item.value] : [])[0];
+    const resources = property(declaration, "resources");
+    if (resources?.type !== "ObjectExpression") return [];
+    return ([["write", "assigns"], ["reduce", "reduces into"]] as const).flatMap(([name, verb]) => {
+        const list = property(resources, name);
+        return list === undefined ? [] : [{ list, declaration, verb }];
+    });
+};
+
+/**
+ * Fails the build where a system gives a resource whose declared type is one value a value, even that one, since its
+ * readers may take it as constant. Loads what declares the resources as checking reaches it.
+ */
+const checkAssignments = async (program: Program, module: Module, locals: ReadonlyMap<string, "System">, link: Link | null): Promise<void> => {
+    if (link?.schemaOf === undefined) return;
+    const { schemaOf } = link;
+    const assignments: Assignment[] = [];
+    const listed: ListedAssignments[] = [];
+    const collect = (node: Node): void => {
+        const created = node.type === "CallExpression" ? createdBy(node, locals) : null;
+        if (node.type === "CallExpression" && created !== null) {
+            const [first, second] = node.arguments;
+            const declaration = literalOf(first);
+            const given = declaration === undefined && second === undefined ? first : second;
+            const body = given?.type === "Identifier" ? functionOf(module.bindings.get(given.name)) : given;
+            if (declaration !== undefined) listed.push(...listedAssignments(declaration));
+            if (body !== undefined && isFunction(body)) {
+                // A system made from its body alone takes only its context.
+                usedBy(declaration ?? empty, body, module.bindings, positionsOf(created, declaration ?? empty), assignments);
+            }
+        }
+        for (const child of children(node)) collect(child);
+    };
+    collect(program);
+    /** Runs a check again once what it waits for has loaded. */
+    const loaded = async (check: () => void): Promise<void> => {
+        for (;;) {
+            try {
+                return check();
+            } catch (error) {
+                if (!isPending(error)) throw error;
+                await error.pending;
+            }
+        }
+    };
+    const checkType = (at: Node, name: string, schema: Schema | undefined, verb: Assignment["verb"]): void => {
+        const why = schema === undefined ? null : unassignable(name, schema, verb);
+        if (why !== null) fail(at, why);
+    };
+    for (const { list, declaration, verb } of listed) {
+        await loaded(() => {
+            const lists = createLists(module, link, [declaration]);
+            const names = lists.names(list);
+            if ("error" in names) return;
+            // A key written in the list is where it fails; one of a list it names or spreads, that list.
+            const written = list.type === "ArrayExpression" ? list.elements.filter(element => element !== null) : [];
+            for (const name of names) {
+                const key = written.find(element => writtenName(element) === name);
+                checkType(key ?? list, key === undefined ? lists.bindingOf(name) ?? name : name, lists.schema(name), verb);
+            }
+        });
+    }
+    for (const { key, verb } of assignments) {
+        await loaded(() => {
+            const [file, binding] = keyDefinitionOf(key, module, link)?.split("\0") ?? [];
+            if (file !== undefined && binding !== undefined) checkType(key, writtenName(key) ?? "the resource", schemaOf(file, binding), verb);
+        });
+    }
 };
 
 /** The specifiers a module imports the package's `System` from: the package's own, whose values are fixed. */
